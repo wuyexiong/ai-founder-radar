@@ -4,11 +4,19 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import AboutPage, {
+  generateMetadata as generateAboutMetadata,
+  generateStaticParams as generateAboutStaticParams,
+} from "../src/app/(localized)/[locale]/about/page";
 import {
   generateMetadata as generateDailyMetadata,
   generateStaticParams as generateDailyStaticParams,
 } from "../src/app/(localized)/[locale]/daily/[date]/page";
 import { generateMetadata as generateHomeMetadata } from "../src/app/(localized)/[locale]/page";
+import PrivacyPage, {
+  generateMetadata as generatePrivacyMetadata,
+  generateStaticParams as generatePrivacyStaticParams,
+} from "../src/app/(localized)/[locale]/privacy/page";
 import SourceHubPage, {
   generateMetadata as generateSourceMetadata,
   generateStaticParams as generateSourceStaticParams,
@@ -17,6 +25,11 @@ import {
   generateMetadata as generateTopicMetadata,
   generateStaticParams as generateTopicStaticParams,
 } from "../src/app/(localized)/[locale]/topic/[tag]/page";
+import { GET as getDynamicOgImage } from "../src/app/og/[...slug]/route";
+import { HubBenchmarkTable } from "../src/components/hub-benchmark-table";
+import { getDictionary } from "../src/i18n/dictionaries";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import manifest from "../src/app/manifest";
 import robots from "../src/app/robots";
 import sitemap from "../src/app/sitemap";
@@ -140,13 +153,18 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
               `https://radar.aibuildon.com/en/daily/${sampleDate}`
             );
 
-            // JSON-LD structure & javascript: URL sanitization
+            // JSON-LD structure: valid sig-* items point to in-site semantic /signal/[slug]; non-sig items sanitize javascript: to pageUrl
             const itemsWithEvilUrl = [
               {
                 ...payload.items[0],
                 sourceUrl: "javascript:alert(document.cookie)",
               },
-              ...payload.items.slice(1, 3),
+              {
+                ...payload.items[1],
+                id: "legacy-local-entry-99",
+                slug: undefined,
+                sourceUrl: "javascript:alert(document.cookie)",
+              },
             ];
             const jsonLd = buildRadarJsonLd({
               locale,
@@ -176,9 +194,18 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
               itemsWithEvilUrl.length
             );
             assert.equal(collectionNode.mainEntity.itemListElement[0].position, 1);
-            // Unsafe javascript: URL sanitized to archive page URL
+            // Valid sig-* item points directly to in-site canonical detail page (passing link equity internally)
+            assert.ok(
+              collectionNode.mainEntity.itemListElement[0].url.startsWith(
+                `https://radar.aibuildon.com/${locale}/signal/`
+              ) &&
+                collectionNode.mainEntity.itemListElement[0].url.endsWith(
+                  payload.items[0].id
+                )
+            );
+            // Fallback non-sig item sanitizes unsafe javascript: URL to archive page URL
             assert.equal(
-              collectionNode.mainEntity.itemListElement[0].url,
+              collectionNode.mainEntity.itemListElement[1].url,
               `https://radar.aibuildon.com/${locale}/daily/${sampleDate}`
             );
             assert.equal(
@@ -236,6 +263,7 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         mapEntries.length,
         LOCALES.length *
           (1 +
+            2 + // /about & /privacy across 4 locales
             dates.length +
             hubIndex.topics.length +
             hubIndex.sources.length +
@@ -243,7 +271,18 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       );
       assert.ok(
         mapEntries.some(
-          (e) => e.url === "https://radar.aibuildon.com/en/signal/sig-20261123-01"
+          (e) =>
+            e.url.startsWith("https://radar.aibuildon.com/en/signal/") &&
+            e.url.endsWith("-sig-20261123-01") &&
+            e.url.includes("podcast-show-notes")
+        )
+      );
+      assert.ok(
+        mapEntries.some((e) => e.url === "https://radar.aibuildon.com/en/about")
+      );
+      assert.ok(
+        mapEntries.some(
+          (e) => e.url === "https://radar.aibuildon.com/zh/privacy"
         )
       );
 
@@ -389,6 +428,28 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       assert.equal(
         signalRes.headers.get("location"),
         "https://radar.aibuildon.com/zh/signal/sig-20261123-01"
+      );
+
+      const aboutRes = middleware(
+        new NextRequest("https://radar.aibuildon.com/about", {
+          headers: { "accept-language": "ja-JP,ja;q=0.9" },
+        })
+      );
+      assert.equal(aboutRes.status, 307);
+      assert.equal(
+        aboutRes.headers.get("location"),
+        "https://radar.aibuildon.com/ja/about"
+      );
+
+      const privacyRes = middleware(
+        new NextRequest("https://radar.aibuildon.com/privacy", {
+          headers: { "accept-language": "zh-TW,zh;q=0.9" },
+        })
+      );
+      assert.equal(privacyRes.status, 307);
+      assert.equal(
+        privacyRes.headers.get("location"),
+        "https://radar.aibuildon.com/zh-TW/privacy"
       );
     });
 
@@ -664,7 +725,7 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         {}
       );
 
-      // Hub JSON-LD includes BreadcrumbList + CollectionPage and sanitizes javascript: URLs
+      // Hub JSON-LD includes BreadcrumbList + CollectionPage with in-site signal URLs and sanitizes javascript: URLs
       const hubLd = buildHubJsonLd({
         locale: "zh",
         kind: "topic",
@@ -684,7 +745,147 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       assert.equal(hubLd["@graph"].length, 3);
       assert.equal(hubLd["@graph"][1]["@type"], "BreadcrumbList");
       assert.equal(hubLd["@graph"][2]["@type"], "CollectionPage");
+      const hubFirstUrl = (
+        hubLd["@graph"][2] as {
+          mainEntity: { itemListElement: Array<{ url: string }> };
+        }
+      ).mainEntity.itemListElement[0].url;
+      assert.ok(
+        hubFirstUrl.startsWith("https://radar.aibuildon.com/zh/signal/") &&
+          hubFirstUrl.endsWith(zhChrome.items[0].id)
+      );
       assert.equal(JSON.stringify(hubLd).includes("javascript:"), false);
+
+      // Topic Hub SSR renders indexable HTML <table> benchmark summary with semantic detail links & zero EN CJK leaks
+      for (const loc of LOCALES) {
+        const hubPayload = await getTopicHubPayload(loc, "chrome-extension");
+        const tableHtml = renderToStaticMarkup(
+          React.createElement(HubBenchmarkTable, {
+            locale: loc,
+            hubLabel: hubPayload.hub!.label,
+            rows: hubPayload.items.slice(0, 8),
+            dict: getDictionary(loc),
+          })
+        );
+        assert.ok(tableHtml.includes("<table"));
+        assert.ok(tableHtml.includes(`href="/${loc}/signal/`));
+        assert.ok(tableHtml.includes(hubPayload.items[0].id));
+        if (loc === "en") {
+          assert.ok(tableHtml.includes("Benchmark Summary"));
+          assert.equal(cjkRe.test(tableHtml), false);
+        }
+      }
+
+      const boardSource = readFileSync(
+        join(process.cwd(), "src/components/radar-board.tsx"),
+        "utf8"
+      );
+      assert.ok(boardSource.includes("<HubBenchmarkTable"));
+      assert.ok(boardSource.includes("/about"));
+      assert.ok(boardSource.includes("/privacy"));
+      assert.ok(boardSource.includes("/sitemap.xml"));
+    });
+  });
+
+  describe("7. 4-Locale Trust & Compliance Pages (/[locale]/about & /[locale]/privacy)", () => {
+    it("renders symmetric 4-locale About & Privacy pages, JSON-LD, OG PNGs, and zero CJK leaks in English", async () => {
+      const cjkRe = /[\u4e00-\u9fff\u3040-\u30ff]/;
+      assert.equal(generateAboutStaticParams().length, LOCALES.length);
+      assert.equal(generatePrivacyStaticParams().length, LOCALES.length);
+
+      assert.deepEqual(
+        await generateAboutMetadata({
+          params: Promise.resolve({ locale: "fr" }),
+        }),
+        {}
+      );
+      assert.deepEqual(
+        await generatePrivacyMetadata({
+          params: Promise.resolve({ locale: "fr" }),
+        }),
+        {}
+      );
+
+      await assert.rejects(
+        () => AboutPage({ params: Promise.resolve({ locale: "fr" }) }),
+        /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/
+      );
+      await assert.rejects(
+        () => PrivacyPage({ params: Promise.resolve({ locale: "fr" }) }),
+        /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/
+      );
+
+      for (const locale of LOCALES) {
+        const aboutMeta = await generateAboutMetadata({
+          params: Promise.resolve({ locale }),
+        });
+        assert.equal(
+          aboutMeta.alternates?.canonical,
+          `https://radar.aibuildon.com/${locale}/about`
+        );
+        const aboutLangs = aboutMeta.alternates?.languages as Record<
+          string,
+          string
+        >;
+        assert.equal(
+          aboutLangs["x-default"],
+          "https://radar.aibuildon.com/en/about"
+        );
+
+        const privacyMeta = await generatePrivacyMetadata({
+          params: Promise.resolve({ locale }),
+        });
+        assert.equal(
+          privacyMeta.alternates?.canonical,
+          `https://radar.aibuildon.com/${locale}/privacy`
+        );
+
+        const aboutEl = await AboutPage({
+          params: Promise.resolve({ locale }),
+        });
+        const aboutHtml = renderToStaticMarkup(aboutEl);
+        assert.ok(aboutHtml.includes("TrustMRR"));
+        assert.ok(aboutHtml.includes("Acquire.com"));
+        assert.ok(aboutHtml.includes("6.3"));
+        assert.ok(aboutHtml.includes("8.5"));
+        assert.ok(aboutHtml.includes('"@type":"AboutPage"'));
+
+        const privacyEl = await PrivacyPage({
+          params: Promise.resolve({ locale }),
+        });
+        const privacyHtml = renderToStaticMarkup(privacyEl);
+        assert.ok(privacyHtml.includes("afr-saved-items"));
+        assert.ok(privacyHtml.includes("SHA-256"));
+        assert.ok(privacyHtml.includes("RFC 8058"));
+
+        if (locale === "en") {
+          assert.equal(
+            cjkRe.test(aboutHtml),
+            false,
+            "CJK leaked into English /en/about page"
+          );
+          assert.equal(
+            cjkRe.test(privacyHtml),
+            false,
+            "CJK leaked into English /en/privacy page"
+          );
+        }
+      }
+
+      // Dynamic OG images for /og/en/about & /og/zh/privacy
+      const aboutOg = await getDynamicOgImage(
+        new NextRequest("https://radar.aibuildon.com/og/en/about"),
+        { params: Promise.resolve({ slug: ["en", "about"] }) }
+      );
+      assert.equal(aboutOg.status, 200);
+      assert.match(aboutOg.headers.get("content-type") ?? "", /image\/png/);
+
+      const privacyOg = await getDynamicOgImage(
+        new NextRequest("https://radar.aibuildon.com/og/zh/privacy"),
+        { params: Promise.resolve({ slug: ["zh", "privacy"] }) }
+      );
+      assert.equal(privacyOg.status, 200);
+      assert.match(privacyOg.headers.get("content-type") ?? "", /image\/png/);
     });
   });
 });

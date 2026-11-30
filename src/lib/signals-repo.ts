@@ -26,6 +26,7 @@ import {
   TOPIC_SLUGS,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
+import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
 import { deriveTraditionalFields, toTraditionalTw } from "@/lib/zh-convert";
 import type {
   DailyOverview,
@@ -192,8 +193,16 @@ function resolveLocalizedSignal(
     meta: translations._meta,
   });
 
+  const seoSlug = buildSignalSeoSlug({
+    id: base.id,
+    enTitle: translations.en?.title,
+    titleOrig: base.titleOrig,
+    metricsBadge: translations.en?.metricsBadge || base.metricsBadge,
+  });
+
   return {
     id: base.id,
+    slug: seoSlug,
     dateKey: base.dateKey,
     title: localized.title || base.titleOrig || base.titleZh,
     titleZh: base.titleZh,
@@ -1206,12 +1215,21 @@ export async function searchSignalsCorpus(
 }
 
 const VALID_SIGNAL_ID_RE = /^sig-[a-zA-Z0-9_-]{2,80}$/;
+export const SITEMAP_SIGNALS_LIMIT = 5000;
+export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
 
 export function isValidSignalId(
   value: string | undefined | null
 ): value is string {
   if (!value) return false;
   return VALID_SIGNAL_ID_RE.test(value.trim());
+}
+
+export interface IndexableSignalEntry {
+  id: string;
+  slug: string;
+  dateKey: string;
+  score: number;
 }
 
 export interface SignalDetailPayload {
@@ -1224,29 +1242,91 @@ export interface SignalDetailPayload {
   latestDateKey: string;
 }
 
+function toIndexableSignalEntry(rec: {
+  id: string;
+  dateKey: string;
+  score: number;
+  titleOrig?: string | null;
+  metricsBadge?: string | null;
+  enTitle?: string | null;
+  translations?: SignalTranslations | null;
+}): IndexableSignalEntry {
+  const enTitle = rec.enTitle ?? rec.translations?.en?.title ?? null;
+  const enBadge = rec.translations?.en?.metricsBadge ?? rec.metricsBadge ?? null;
+  return {
+    id: rec.id,
+    slug: buildSignalSeoSlug({
+      id: rec.id,
+      enTitle,
+      titleOrig: rec.titleOrig,
+      metricsBadge: enBadge,
+    }),
+    dateKey: rec.dateKey,
+    score: rec.score,
+  };
+}
+
+async function loadSitemapSignalEntriesUncached(): Promise<
+  IndexableSignalEntry[]
+> {
+  const corpus = await getRecentRawSignals();
+
+  if (
+    corpus.storageMode === "supabase" &&
+    corpus.records.length >= RECENT_CORPUS_CACHE_LIMIT
+  ) {
+    const db = getDb();
+    if (db && hasDatabaseConfigured()) {
+      try {
+        const rows = await db
+          .select({
+            id: signalItems.id,
+            dateKey: signalItems.dateKey,
+            score: signalItems.score,
+            titleOrig: signalItems.titleOrig,
+            metricsBadge: signalItems.metricsBadge,
+            translations: signalItems.translations,
+          })
+          .from(signalItems)
+          .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+          .limit(SITEMAP_SIGNALS_LIMIT);
+
+        if (rows.length > 0) {
+          return rows
+            .filter((row) => isValidSignalId(row.id) && row.score >= 6.3)
+            .map((row) => toIndexableSignalEntry(row));
+        }
+      } catch {
+        // Fall back safely to cached corpus window
+      }
+    }
+  }
+
+  return corpus.records
+    .filter((rec) => isValidSignalId(rec.id) && rec.score >= 6.3)
+    .slice(0, SITEMAP_SIGNALS_LIMIT)
+    .map((rec) => toIndexableSignalEntry(rec));
+}
+
 export const getIndexableSignalEntries = cache(
   async (
-    limit = 120
-  ): Promise<Array<{ id: string; dateKey: string; score: number }>> => {
-    const corpus = await getRecentRawSignals();
-    return corpus.records
-      .filter((rec) => isValidSignalId(rec.id) && (rec.isTopPick || rec.score >= 8.0))
-      .slice(0, Math.max(1, limit))
-      .map((rec) => ({
-        id: rec.id,
-        dateKey: rec.dateKey,
-        score: rec.score,
-      }));
+    limit = SITEMAP_SIGNALS_LIMIT
+  ): Promise<IndexableSignalEntry[]> => {
+    const allEntries = await runWithCorpusCache(
+      "afr-sitemap-signal-entries-v2",
+      loadSitemapSignalEntriesUncached
+    );
+    return allEntries.slice(0, Math.max(1, limit));
   }
 );
 
 export const getSignalDetailPayload = cache(
   async (
     locale: Locale,
-    rawId: string
+    rawIdOrSlug: string
   ): Promise<SignalDetailPayload | null> => {
-    if (!isValidSignalId(rawId)) return null;
-    const targetId = rawId.trim();
+    const targetId = extractCanonicalSignalId(rawIdOrSlug);
+    if (!targetId) return null;
 
     const [dates, hubDirectory, corpus] = await Promise.all([
       getAllAvailableDates(),

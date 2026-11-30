@@ -92,7 +92,8 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
           `Missing or mismatched <follow_challenge> block for locale=${locale}`
         );
         assert.ok(
-          xml.includes(`https://radar.aibuildon.com/${locale}/signal/sig-`)
+          xml.includes(`https://radar.aibuildon.com/${locale}/signal/`) &&
+            xml.includes("-sig-20261123-")
         );
         assert.ok(xml.includes("?utm_source=rss</link>"));
 

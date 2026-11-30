@@ -30,11 +30,17 @@ import {
 } from "../src/lib/signal-meta";
 import {
   clearSignalsRepoMemoryCache,
+  getIndexableSignalEntries,
   getSignalDetailPayload,
   isValidSignalId,
   RECENT_CORPUS_CACHE_LIMIT,
+  SITEMAP_SIGNALS_LIMIT,
 } from "../src/lib/signals-repo";
-import { buildSignalDetailUrl } from "../src/lib/utils";
+import {
+  buildSignalDetailUrl,
+  buildSignalSeoSlug,
+  extractCanonicalSignalId,
+} from "../src/lib/utils";
 import {
   installFetchMock,
   jsonResponse,
@@ -320,10 +326,31 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
   });
 
   describe("3. Standalone Signal SEO Detail Page (/[locale]/signal/[id]), JSON-LD & Dynamic OG Image", () => {
-    it("resolves 4-locale signal detail payloads, related cases, metadata, Article JSON-LD, and offline PNG OG cards", async () => {
+    it("resolves 4-locale signal detail payloads, semantic slugs, 308 legacy redirects, Article + FAQPage JSON-LD, and offline PNG OG cards", async () => {
       assert.equal(isValidSignalId("sig-20261123-02"), true);
       assert.equal(isValidSignalId("../etc/passwd"), false);
       assert.equal(isValidSignalId(""), false);
+
+      // Semantic slug builder & canonical ID extractor round-trip safely
+      const sampleSlug = buildSignalSeoSlug({
+        id: "sig-20261123-02",
+        titleOrig: "Show HN: Multi-sig Stripe billing recovery tool",
+        metricsBadge: "$14.2k MRR",
+      });
+      assert.equal(
+        sampleSlug,
+        "multi-stripe-billing-recovery-tool-14-2k-mrr-sig-20261123-02"
+      );
+      assert.equal(extractCanonicalSignalId(sampleSlug), "sig-20261123-02");
+      assert.equal(extractCanonicalSignalId("sig-20261123-02"), "sig-20261123-02");
+      assert.equal(extractCanonicalSignalId("../etc/passwd"), null);
+      assert.equal(
+        buildSignalSeoSlug({
+          id: "sig-pure-cjk-01",
+          titleOrig: "纯中文无英文字母标题",
+        }),
+        "sig-pure-cjk-01"
+      );
 
       assert.equal(
         buildSignalDetailUrl({
@@ -335,13 +362,24 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         "https://radar.aibuildon.com/zh/signal/sig-20261123-02?utm_source=share_brief"
       );
 
+      assert.equal(SITEMAP_SIGNALS_LIMIT, 5000);
       const staticParams = await generateSignalStaticParams();
       assert.ok(staticParams.length >= LOCALES.length * 5);
+      assert.ok(
+        staticParams.some(
+          (p) => p.id.endsWith("-sig-20261123-02") && p.id !== "sig-20261123-02"
+        )
+      );
 
       for (const locale of LOCALES) {
         const payload = await getSignalDetailPayload(locale, "sig-20261123-02");
         assert.ok(payload, `Expected detail payload for ${locale}`);
         assert.equal(payload.item.id, "sig-20261123-02");
+        const expectedSlug = payload.item.slug!;
+        assert.ok(
+          expectedSlug.includes("snapinvoice") &&
+            expectedSlug.endsWith("-sig-20261123-02")
+        );
         assert.equal(payload.item.productUrl, "https://snapinvoice.app/");
         assert.equal(payload.item.discussionUrl, "https://www.producthunt.com/");
         assert.ok(payload.relatedItems.length >= 3);
@@ -351,24 +389,48 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           "relatedItems must exclude current signal itself"
         );
 
+        // Both legacy short ID and semantic slug resolve identical canonical SEO metadata
         const meta = await generateSignalMetadata({
           params: Promise.resolve({ locale, id: "sig-20261123-02" }),
         });
         assert.equal(
           meta.alternates?.canonical,
-          `https://radar.aibuildon.com/${locale}/signal/sig-20261123-02`
+          `https://radar.aibuildon.com/${locale}/signal/${expectedSlug}`
         );
         const langs = meta.alternates?.languages as Record<string, string>;
         assert.equal(
           langs[HREFLANG_MAP[locale]],
-          `https://radar.aibuildon.com/${locale}/signal/sig-20261123-02`
+          `https://radar.aibuildon.com/${locale}/signal/${expectedSlug}`
         );
         assert.equal(
           langs["x-default"],
-          "https://radar.aibuildon.com/en/signal/sig-20261123-02"
+          `https://radar.aibuildon.com/en/signal/${expectedSlug}`
         );
         const ogImages = meta.openGraph?.images as Array<{ url: string }>;
-        assert.equal(ogImages[0].url, `/og/${locale}/signal/sig-20261123-02`);
+        assert.equal(ogImages[0].url, `/og/${locale}/signal/${expectedSlug}`);
+
+        // Legacy short ID /signal/sig-20261123-02 triggers 308 permanentRedirect to canonical semantic slug
+        await assert.rejects(
+          () =>
+            SignalDetailPage({
+              params: Promise.resolve({ locale, id: "sig-20261123-02" }),
+            }),
+          (err: unknown) => {
+            const digest = (err as { digest?: string })?.digest ?? "";
+            return (
+              digest.includes("NEXT_REDIRECT") &&
+              digest.includes(`/${locale}/signal/${expectedSlug}`) &&
+              digest.includes("308")
+            );
+          }
+        );
+
+        // Canonical semantic slug renders full SignalDetailPage without redirect
+        const pageEl = await SignalDetailPage({
+          params: Promise.resolve({ locale, id: expectedSlug }),
+        });
+        const fullPageHtml = renderToStaticMarkup(pageEl);
+        assert.ok(fullPageHtml.includes('"@type":"FAQPage"'));
 
         const html = renderToStaticMarkup(
           React.createElement(SignalDetailView, { payload })
@@ -376,10 +438,16 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         const dict = getDictionary(locale);
         assert.ok(html.includes(payload.item.title));
         assert.ok(html.includes('href="https://snapinvoice.app/"'));
+        assert.ok(html.includes('id="faq"'));
+        assert.ok(
+          html.includes(dict.signalDetail.faqHeading.replace(/&/g, "&amp;"))
+        );
         assert.ok(html.includes(dict.signalDetail.relatedHeading));
-        // Bottom newsletter subscribe card & GitHub footer link on /signal/[id]
+        // Bottom newsletter subscribe card & About/Privacy/GitHub footer links on /signal/[id]
         assert.ok(html.includes(dict.sidebar.newsletterTitle));
         assert.ok(html.includes(dict.sidebar.newsletterCta));
+        assert.ok(html.includes(`href="/${locale}/about"`));
+        assert.ok(html.includes(`href="/${locale}/privacy"`));
         assert.ok(html.includes(dict.footer.githubLabel));
         assert.equal(html.includes("sponsored"), false);
         if (locale !== "en") {
@@ -395,7 +463,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         }
       }
 
-      // JSON-LD sanitizes javascript: URLs and includes BreadcrumbList + Article
+      // JSON-LD sanitizes javascript: URLs and includes BreadcrumbList + Article + FAQPage (3 Q&As)
       const enPayload = (await getSignalDetailPayload("en", "sig-20261123-06"))!;
       assert.equal(enPayload.item.ageBadge, "Launched 4mo ago");
       const jsonLd = buildSignalDetailJsonLd({
@@ -406,9 +474,19 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           productUrl: "javascript:void(0)",
         },
       });
-      assert.equal(jsonLd["@graph"].length, 3);
+      assert.equal(jsonLd["@graph"].length, 4);
       assert.equal(jsonLd["@graph"][1]["@type"], "BreadcrumbList");
       assert.equal(jsonLd["@graph"][2]["@type"], "Article");
+      assert.equal(jsonLd["@graph"][3]["@type"], "FAQPage");
+      assert.equal(
+        (jsonLd["@graph"][3] as { mainEntity: unknown[] }).mainEntity.length,
+        3
+      );
+      assert.equal(
+        CJK_RE.test(JSON.stringify(jsonLd)),
+        false,
+        "English SignalDetail JSON-LD (including FAQPage) must have zero CJK leaks"
+      );
       assert.equal(JSON.stringify(jsonLd).includes("javascript:"), false);
 
       const directMeta = buildSignalDetailMetadata({
@@ -417,12 +495,16 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       });
       assert.ok(String(directMeta.title).includes("[$22k/mo IAP]"));
 
-      // Dynamic OG image for /og/[locale]/signal/[id] renders valid offline PNG
+      // Dynamic OG image for /og/[locale]/signal/[slugOrId] renders valid offline PNG on both legacy ID and semantic slug
       const ogRes = await getDynamicOgImage(
         new NextRequest(
-          "https://radar.aibuildon.com/og/zh/signal/sig-20261123-02"
+          `https://radar.aibuildon.com/og/zh/signal/${enPayload.item.slug}`
         ),
-        { params: Promise.resolve({ slug: ["zh", "signal", "sig-20261123-02"] }) }
+        {
+          params: Promise.resolve({
+            slug: ["zh", "signal", enPayload.item.slug!],
+          }),
+        }
       );
       assert.equal(ogRes.status, 200);
       assert.match(ogRes.headers.get("content-type") ?? "", /image\/png/);
@@ -430,7 +512,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       assert.ok(ogBytes.byteLength > 5_000);
       assert.deepEqual(Array.from(ogBytes.slice(0, 8)), PNG_MAGIC_BYTES);
 
-      // IndexNow includes high-score /signal/[id] URLs across all 4 locales
+      // IndexNow includes semantic /signal/[slug] URLs across all 4 locales
       const indexNowUrls = buildIndexNowUrlList({
         siteUrl: "https://radar.aibuildon.com",
         dateKey: "2026-11-24",
@@ -451,12 +533,12 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       });
       assert.ok(
         indexNowUrls.includes(
-          "https://radar.aibuildon.com/en/signal/sig-new-alpha1"
+          "https://radar.aibuildon.com/en/signal/stripe-dunning-saas-sig-new-alpha1"
         )
       );
       assert.ok(
         indexNowUrls.includes(
-          "https://radar.aibuildon.com/ja/signal/sig-new-alpha1"
+          "https://radar.aibuildon.com/ja/signal/stripe-dunning-saas-sig-new-alpha1"
         )
       );
     });
@@ -541,6 +623,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       };
 
       let whereLookupCount = 0;
+      const widerRows = [...mockRows, deepRow];
       setDbForTests({
         select() {
           return {
@@ -548,7 +631,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
               return {
                 orderBy() {
                   return {
-                    limit: async (n: number) => mockRows.slice(0, n),
+                    limit: async (n: number) => widerRows.slice(0, n),
                   };
                 },
                 where() {
@@ -575,6 +658,17 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       assert.equal(
         deepDetail.item.discussionUrl,
         "https://trustmrr.com/startup/earlybilling"
+      );
+
+      // Sitemap projection unlocks >360 historical signals (includes deepRow at index 360)
+      const allIndexed = await getIndexableSignalEntries();
+      assert.equal(allIndexed.length, RECENT_CORPUS_CACHE_LIMIT + 1);
+      assert.ok(
+        allIndexed.some(
+          (entry) =>
+            entry.id === "sig-deep-archive-001" &&
+            entry.slug === "early-archive-saas-case-19k-mrr-sig-deep-archive-001"
+        )
       );
     });
   });

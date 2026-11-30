@@ -5,6 +5,7 @@ import type { HubDirectory } from "@/lib/signals-repo";
 import {
   buildSignalDetailUrl,
   buildSignalPermalink,
+  buildSignalSeoSlug,
   toSafeHttpUrl,
 } from "@/lib/utils";
 import type { DailyOverview, SignalItem } from "@/types/signal";
@@ -65,11 +66,20 @@ export function buildRssFeedXml(params: {
   const itemsXml = params.items
     .map((item) => {
       const trimmedId = item.id.trim();
+      const seoSlug =
+        item.slug ||
+        buildSignalSeoSlug({
+          id: trimmedId,
+          titleOrig: item.titleOrig,
+          title: item.title,
+          metricsBadge: item.metricsBadge,
+        });
       const permalink = VALID_SIGNAL_ID_RE.test(trimmedId)
         ? buildSignalDetailUrl({
             siteUrl: base,
             locale: params.locale,
             signalId: trimmedId,
+            slug: seoSlug,
             utmSource: "rss",
           })
         : buildSignalPermalink({

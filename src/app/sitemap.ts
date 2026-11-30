@@ -43,6 +43,27 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     });
   }
 
+  // 1b. 四语种信任与合规静态页面（/about & /privacy）
+  for (const staticPage of ["about", "privacy"] as const) {
+    const docAlternates: Record<string, string> = {};
+    for (const loc of LOCALES) {
+      docAlternates[HREFLANG_MAP[loc]] = `${siteUrl}/${loc}/${staticPage}`;
+    }
+    docAlternates["x-default"] = `${siteUrl}/en/${staticPage}`;
+
+    for (const loc of LOCALES) {
+      entries.push({
+        url: `${siteUrl}/${loc}/${staticPage}`,
+        lastModified: now,
+        changeFrequency: "monthly",
+        priority: staticPage === "about" ? 0.72 : 0.55,
+        alternates: {
+          languages: docAlternates,
+        },
+      });
+    }
+  }
+
   // 2. 常青赛道专题聚合页（仅收录已有真实信号入库的活跃专题 × 4 语种，杜绝空壳页稀释权重）
   for (const topic of hubIndex.topics) {
     const topicAlternates: Record<string, string> = {};
@@ -111,23 +132,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   }
 
-  // 5. 高价值单条商业信号独立 SEO 详情页（indexedSignals × 4 语种）
+  // 5. 全量高价值单条商业信号独立 SEO 详情页（indexedSignals × 4 语种，采用语义化 Slug，容量上限 5,000 条）
   for (const sig of indexedSignals) {
-    const encodedId = encodeURIComponent(sig.id);
+    const encodedSlug = encodeURIComponent(sig.slug || sig.id);
     const sigAlternates: Record<string, string> = {};
     for (const loc of LOCALES) {
       sigAlternates[HREFLANG_MAP[loc]] =
-        `${siteUrl}/${loc}/signal/${encodedId}`;
+        `${siteUrl}/${loc}/signal/${encodedSlug}`;
     }
-    sigAlternates["x-default"] = `${siteUrl}/en/signal/${encodedId}`;
+    sigAlternates["x-default"] = `${siteUrl}/en/signal/${encodedSlug}`;
     const lastMod = parseSafeLastMod(sig.dateKey, now);
+    const priority =
+      sig.score >= 8.5 ? 0.86 : sig.score >= 7.5 ? 0.82 : 0.76;
 
     for (const loc of LOCALES) {
       entries.push({
-        url: `${siteUrl}/${loc}/signal/${encodedId}`,
+        url: `${siteUrl}/${loc}/signal/${encodedSlug}`,
         lastModified: lastMod,
         changeFrequency: "monthly",
-        priority: 0.84,
+        priority,
         alternates: {
           languages: sigAlternates,
         },

@@ -221,22 +221,23 @@ describe("SignalCard P0+ UI & Taxonomy Guardrails", () => {
     assert.ok(zhHtml.includes('data-top-pick="true"'));
     assert.ok(zhHtml.includes("9.1"));
 
-    // Card <h3> title is non-clickable static text, while top-right score badge carries the /[locale]/signal/[id] SEO internal link
+    // Both card <h3> title AND top-right score badge carry the semantic /[locale]/signal/[slug] SEO internal link
     const h3Match = zhHtml.match(/<h3[^>]*>([\s\S]*?)<\/h3>/);
     assert.ok(h3Match, "Expected <h3> title in SignalCard");
-    assert.equal(
-      h3Match[1].includes("<a"),
-      false,
-      "Card <h3> title must be static non-clickable text"
+    assert.ok(
+      h3Match[1].includes("<a") &&
+        h3Match[1].includes("/zh/signal/") &&
+        h3Match[1].includes("-sig-pain-test"),
+      "Card <h3> title must wrap a semantic internal link to /[locale]/signal/[slug]"
     );
     assert.ok(
-      /<a[^>]+href="\/zh\/signal\/sig-pain-test"[^>]*data-top-pick="true"/.test(
+      /<a[^>]+href="\/zh\/signal\/[^"]*sig-pain-test"[^>]*data-top-pick="true"/.test(
         zhHtml
       ) ||
-        /<a[^>]+data-top-pick="true"[^>]+href="\/zh\/signal\/sig-pain-test"/.test(
+        /<a[^>]+data-top-pick="true"[^>]+href="\/zh\/signal\/[^"]*sig-pain-test"/.test(
           zhHtml
         ),
-      "Top-right score badge must link to standalone detail page /[locale]/signal/[id]"
+      "Top-right score badge must also link to standalone detail page /[locale]/signal/[slug]"
     );
     assert.ok(zhHtml.includes("sr-only"));
     // SignalCard suppresses cross-language origSubtitle on list cards for clean single-language scanning

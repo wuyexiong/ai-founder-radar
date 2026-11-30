@@ -6,6 +6,7 @@ import {
   type TopicMatchCandidate,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
+import { buildSignalSeoSlug } from "@/lib/utils";
 import type { SourcePlatform } from "@/types/signal";
 
 export const SIGNALS_CORPUS_CACHE_TAG = "signals-corpus";
@@ -53,14 +54,21 @@ export function collectRevalidatePaths(
 export function buildIndexNowUrlList(params: {
   siteUrl: string;
   dateKey: string;
-  items?: ReadonlyArray<TopicMatchCandidate & { id?: string; score?: number }>;
+  items?: ReadonlyArray<
+    TopicMatchCandidate & {
+      id?: string;
+      slug?: string;
+      score?: number;
+      metricsBadge?: string;
+    }
+  >;
 }): string[] {
   const base = params.siteUrl.trim().replace(/\/$/, "");
   const urls = new Set<string>();
 
   const matchedTopics = new Set<TopicSlug>();
   const matchedSources = new Set<SourcePlatform>();
-  const signalIds = new Set<string>();
+  const signalSlugs = new Set<string>();
 
   for (const item of params.items ?? []) {
     if (isValidSourcePlatform(item.sourcePlatform)) {
@@ -72,10 +80,18 @@ export function buildIndexNowUrlList(params: {
     if (
       item.id &&
       /^sig-[a-zA-Z0-9_-]{2,80}$/.test(item.id) &&
-      (item.score === undefined || item.score >= 8.0) &&
-      signalIds.size < 25
+      (item.score === undefined || item.score >= 7.5) &&
+      signalSlugs.size < 30
     ) {
-      signalIds.add(item.id);
+      const seoSlug = buildSignalSeoSlug({
+        id: item.id,
+        slug: item.slug,
+        enTitle: item.translations?.en?.title,
+        titleOrig: item.titleOrig,
+        metricsBadge:
+          item.translations?.en?.metricsBadge ?? item.metricsBadge,
+      });
+      signalSlugs.add(seoSlug);
     }
   }
 
@@ -90,8 +106,8 @@ export function buildIndexNowUrlList(params: {
     for (const platform of matchedSources) {
       urls.add(`${base}/${loc}/source/${platform}`);
     }
-    for (const sigId of signalIds) {
-      urls.add(`${base}/${loc}/signal/${encodeURIComponent(sigId)}`);
+    for (const sigSlug of signalSlugs) {
+      urls.add(`${base}/${loc}/signal/${encodeURIComponent(sigSlug)}`);
     }
   }
 

@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { BrandLogoMark } from "@/components/brand-logo-icon";
 import { FeedbackModal } from "@/components/feedback-modal";
+import { HubBenchmarkTable } from "@/components/hub-benchmark-table";
 import { NewsletterSubscribeCard } from "@/components/newsletter-subscribe-card";
 import { PLATFORM_META, SignalCard } from "@/components/signal-card";
 import {
@@ -1281,6 +1282,15 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
 
   const activeTopics = hubDirectory?.topics ?? [];
   const activeSources = hubDirectory?.sources ?? [];
+  const hubTableRows = useMemo(() => {
+    if (!hub || items.length === 0) return [];
+    return [...items]
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return b.dateKey.localeCompare(a.dateKey);
+      })
+      .slice(0, 8);
+  }, [hub, items]);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 transition-colors dark:bg-[#090D16] dark:text-slate-100">
@@ -1714,6 +1724,14 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                 </span>
               )}
             </div>
+
+            <HubBenchmarkTable
+              locale={locale}
+              hubLabel={hub.label}
+              rows={hubTableRows}
+              dict={dict}
+              onSelectSignal={handleOpenSignalDetail}
+            />
           </section>
         ) : (
           <>
@@ -2390,9 +2408,23 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
           </section>
         )}
 
-        {/* 页脚与开放订阅/索引入口 */}
+        {/* 页脚与开放订阅/索引/合规信任入口 */}
         <footer className="mt-10 border-t border-slate-200/80 pt-6 pb-10 text-center text-xs text-slate-400 dark:border-slate-800/80 dark:text-slate-500">
           <div className="mb-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 font-medium text-slate-500 dark:text-slate-400">
+            <Link
+              href={`/${locale}/about`}
+              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              {dict.footer.aboutLabel}
+            </Link>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
+            <Link
+              href={`/${locale}/privacy`}
+              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              {dict.footer.privacyLabel}
+            </Link>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
             <button
               type="button"
               onClick={() => {
@@ -2416,6 +2448,15 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
             >
               <Rss className="h-3.5 w-3.5" />
               <span>{dict.footer.rssLabel}</span>
+            </a>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
+            <a
+              href="/sitemap.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              {dict.footer.sitemapLabel}
             </a>
             <span className="text-slate-300 dark:text-slate-700">·</span>
             <a

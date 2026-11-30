@@ -72,6 +72,147 @@ export function formatHeaderArchiveDate(
   return normalized;
 }
 
+const VALID_SIGNAL_ID_TOKEN_RE = /^sig-[a-zA-Z0-9_-]{2,80}$/;
+const SEMANTIC_SIGNAL_SLUG_RE =
+  /^[a-z0-9]+(?:-[a-z0-9]+)*?-(sig-[a-zA-Z0-9_-]{2,80})$/;
+
+const SLUG_FILLER_WORDS = new Set([
+  "how",
+  "my",
+  "our",
+  "we",
+  "i",
+  "the",
+  "a",
+  "an",
+  "and",
+  "or",
+  "to",
+  "of",
+  "in",
+  "on",
+  "at",
+  "by",
+  "for",
+  "with",
+  "from",
+  "into",
+  "that",
+  "this",
+  "is",
+  "are",
+  "was",
+  "were",
+  "sig",
+]);
+
+export interface SignalSlugCandidate {
+  id: string;
+  slug?: string | null;
+  enTitle?: string | null;
+  titleOrig?: string | null;
+  title?: string | null;
+  metricsBadge?: string | null;
+}
+
+/**
+ * 从 `/signal/[id]` 路由参数中安全提取规范 `sig-*` 主键，
+ * 同时兼容旧版短 ID（`sig-20261123-01`）与新版语义化 Slug（`podcast-show-notes-14-2k-mrr-sig-20261123-01`）。
+ */
+export function extractCanonicalSignalId(
+  slugOrId: string | undefined | null
+): string | null {
+  if (!slugOrId) return null;
+  const trimmed = slugOrId.trim();
+  if (!trimmed || trimmed.length > 180) return null;
+
+  if (VALID_SIGNAL_ID_TOKEN_RE.test(trimmed)) {
+    return trimmed;
+  }
+
+  const matched = trimmed.match(SEMANTIC_SIGNAL_SLUG_RE);
+  if (matched?.[1] && VALID_SIGNAL_ID_TOKEN_RE.test(matched[1])) {
+    return matched[1];
+  }
+  return null;
+}
+
+/**
+ * 生成四语种对称、纯 ASCII 安全的语义化信号详情页 Slug（格式：`<english-keywords>-<sig-id>`）。
+ * 若候选标题不含有效英文词元，则平滑退回原始 `sig-*` ID。
+ */
+export function buildSignalSeoSlug(candidate: SignalSlugCandidate): string {
+  const rawId = candidate.id.trim();
+  if (!VALID_SIGNAL_ID_TOKEN_RE.test(rawId)) {
+    return rawId;
+  }
+
+  if (candidate.slug) {
+    const trimmedSlug = candidate.slug.trim();
+    if (
+      trimmedSlug !== rawId &&
+      extractCanonicalSignalId(trimmedSlug) === rawId
+    ) {
+      return trimmedSlug;
+    }
+  }
+
+  const primaryTitle = (
+    candidate.enTitle ||
+    candidate.titleOrig ||
+    candidate.title ||
+    ""
+  )
+    .replace(SYNTHETIC_ORIG_SUFFIX_RE, "")
+    .replace(/^(?:show|ask|tell|launch)\s+hn\s*:\s*/i, "")
+    .trim();
+
+  const badgeText = (candidate.metricsBadge ?? "").trim();
+  const combinedSource =
+    badgeText && /[a-zA-Z]/.test(badgeText)
+      ? `${primaryTitle} ${badgeText}`
+      : primaryTitle;
+
+  const rawTokens = combinedSource
+    .toLowerCase()
+    .replace(/%/g, " pct ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  // 确保至少包含 1 个 >= 2 字母的英文单词，避免纯数字前缀
+  if (!rawTokens.some((tok) => /[a-z]{2,}/.test(tok))) {
+    return rawId;
+  }
+
+  const filtered = rawTokens.filter((tok) => !SLUG_FILLER_WORDS.has(tok));
+  const effectiveTokens =
+    filtered.filter((tok) => /[a-z]{2,}/.test(tok)).length > 0
+      ? filtered
+      : rawTokens.filter((tok) => tok !== "sig");
+
+  const deduped: string[] = [];
+  let charBudget = 0;
+  const MAX_PREFIX_CHARS = 54;
+  const MAX_PREFIX_TOKENS = 9;
+
+  for (const tok of effectiveTokens) {
+    if (deduped.length >= MAX_PREFIX_TOKENS) break;
+    if (deduped[deduped.length - 1] === tok) continue;
+    const nextLen = charBudget === 0 ? tok.length : charBudget + 1 + tok.length;
+    if (nextLen > MAX_PREFIX_CHARS) break;
+    deduped.push(tok);
+    charBudget = nextLen;
+  }
+
+  if (deduped.length === 0 || !deduped.some((tok) => /[a-z]{2,}/.test(tok))) {
+    return rawId;
+  }
+
+  return `${deduped.join("-")}-${rawId}`;
+}
+
 export function buildSignalPermalink(params: {
   siteUrl: string;
   locale: Locale;
@@ -90,11 +231,13 @@ export function buildSignalDetailUrl(params: {
   siteUrl: string;
   locale: Locale;
   signalId: string;
+  slug?: string | null;
   utmSource?: string;
   utmMedium?: string;
   utmCampaign?: string;
 }): string {
   const base = params.siteUrl.trim().replace(/\/$/, "");
+  const targetSegment = params.slug?.trim() || params.signalId.trim();
   const queryParts: string[] = [];
   if (params.utmSource?.trim()) {
     queryParts.push(`utm_source=${encodeURIComponent(params.utmSource.trim())}`);
@@ -108,7 +251,7 @@ export function buildSignalDetailUrl(params: {
     );
   }
   const query = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
-  return `${base}/${params.locale}/signal/${encodeURIComponent(params.signalId)}${query}`;
+  return `${base}/${params.locale}/signal/${encodeURIComponent(targetSegment)}${query}`;
 }
 
 export function buildTrackedOutboundUrl(

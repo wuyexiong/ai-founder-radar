@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import React from "react";
 import { SignalDetailView } from "@/components/signal-detail-view";
 import { isValidLocale, LOCALES } from "@/i18n/config";
@@ -10,18 +10,19 @@ import {
 import {
   getIndexableSignalEntries,
   getSignalDetailPayload,
-  isValidSignalId,
+  STATIC_PREBUILD_SIGNALS_LIMIT,
 } from "@/lib/signals-repo";
+import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
 
 export const revalidate = 86400; // 单条信号详情页 24 小时静态 ISR 缓存，支持按需刷新与动态长尾兜底
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
-  const entries = await getIndexableSignalEntries(40);
+  const entries = await getIndexableSignalEntries(STATIC_PREBUILD_SIGNALS_LIMIT);
   const params: Array<{ locale: string; id: string }> = [];
   for (const locale of LOCALES) {
     for (const entry of entries) {
-      params.push({ locale, id: entry.id });
+      params.push({ locale, id: entry.slug });
     }
   }
   return params;
@@ -35,7 +36,7 @@ export async function generateMetadata({
   params,
 }: SignalDetailPageProps): Promise<Metadata> {
   const { locale, id } = await params;
-  if (!isValidLocale(locale) || !isValidSignalId(id)) return {};
+  if (!isValidLocale(locale) || !extractCanonicalSignalId(id)) return {};
 
   const payload = await getSignalDetailPayload(locale, id);
   if (!payload) return {};
@@ -50,13 +51,18 @@ export default async function SignalDetailPage({
   params,
 }: SignalDetailPageProps) {
   const { locale, id } = await params;
-  if (!isValidLocale(locale) || !isValidSignalId(id)) {
+  if (!isValidLocale(locale) || !extractCanonicalSignalId(id)) {
     notFound();
   }
 
   const payload = await getSignalDetailPayload(locale, id);
   if (!payload) {
     notFound();
+  }
+
+  const canonicalSlug = payload.item.slug || buildSignalSeoSlug(payload.item);
+  if (id !== canonicalSlug) {
+    permanentRedirect(`/${locale}/signal/${encodeURIComponent(canonicalSlug)}`);
   }
 
   const jsonLd = buildSignalDetailJsonLd({

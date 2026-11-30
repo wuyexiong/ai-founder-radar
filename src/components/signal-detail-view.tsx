@@ -45,6 +45,7 @@ import {
   isValidTopicSlug,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
+import { buildSignalFaqEntries } from "@/lib/seo";
 import { resolveSignalLinks } from "@/lib/signal-meta";
 import type { SignalDetailPayload } from "@/lib/signals-repo";
 import {
@@ -57,6 +58,7 @@ import {
 } from "@/lib/theme";
 import {
   buildSignalDetailUrl,
+  buildSignalSeoSlug,
   cn,
   formatSignalShareBrief,
   resolveOriginalSubtitle,
@@ -90,6 +92,21 @@ export function SignalDetailView({
   const { locale, item, relatedItems, hubDirectory, latestDateKey } = payload;
   const dict = useMemo(() => getDictionary(locale), [locale]);
   const lens = getCardLensLabels(dict.card, item.category);
+  const signalSlug = useMemo(
+    () =>
+      item.slug ||
+      buildSignalSeoSlug({
+        id: item.id,
+        titleOrig: item.titleOrig,
+        title: item.title,
+        metricsBadge: item.metricsBadge,
+      }),
+    [item]
+  );
+  const faqEntries = useMemo(
+    () => buildSignalFaqEntries(locale, item),
+    [locale, item]
+  );
 
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [themeHydrated, setThemeHydrated] = useState(false);
@@ -226,6 +243,7 @@ export function SignalDetailView({
       siteUrl: origin,
       locale,
       signalId: item.id,
+      slug: signalSlug,
       utmSource: "share_brief",
     });
 
@@ -394,7 +412,7 @@ export function SignalDetailView({
                     return (
                       <Link
                         key={loc}
-                        href={`/${loc}/signal/${encodeURIComponent(item.id)}`}
+                        href={`/${loc}/signal/${encodeURIComponent(signalSlug)}`}
                         role="option"
                         aria-selected={active}
                         onClick={() => {
@@ -756,6 +774,35 @@ export function SignalDetailView({
           </div>
         </article>
 
+        {/* 可见结构化商业问答区（与页面 FAQPage JSON-LD 1:1 严格对称，增强搜索精选摘要命中率） */}
+        <section
+          id="faq"
+          aria-labelledby="signal-faq-heading"
+          className="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
+        >
+          <h2
+            id="signal-faq-heading"
+            className="mb-4 text-base font-bold tracking-tight text-slate-900 dark:text-white"
+          >
+            {dict.signalDetail.faqHeading}
+          </h2>
+          <dl className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            {faqEntries.map((entry, idx) => (
+              <div
+                key={idx}
+                className={cn(idx > 0 && "pt-3.5", idx < faqEntries.length - 1 && "pb-3.5")}
+              >
+                <dt className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {entry.question}
+                </dt>
+                <dd className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600 tabular-nums dark:text-slate-300">
+                  {entry.answer}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
         {/* 同赛道延伸商业案例内链推荐 */}
         {relatedItems.length > 0 && (
           <section className="mt-8">
@@ -828,6 +875,20 @@ export function SignalDetailView({
 
         <footer className="mt-10 border-t border-slate-200/80 pt-6 pb-10 text-center text-xs text-slate-400 dark:border-slate-800/80 dark:text-slate-500">
           <div className="mb-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 font-medium text-slate-500 dark:text-slate-400">
+            <Link
+              href={`/${locale}/about`}
+              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              {dict.footer.aboutLabel}
+            </Link>
+            <span>·</span>
+            <Link
+              href={`/${locale}/privacy`}
+              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              {dict.footer.privacyLabel}
+            </Link>
+            <span>·</span>
             <button
               type="button"
               onClick={() => {
@@ -851,6 +912,15 @@ export function SignalDetailView({
             >
               <Rss className="h-3.5 w-3.5" />
               <span>{dict.footer.rssLabel}</span>
+            </a>
+            <span>·</span>
+            <a
+              href="/sitemap.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              {dict.footer.sitemapLabel}
             </a>
             <span>·</span>
             <a

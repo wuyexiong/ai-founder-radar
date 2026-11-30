@@ -163,6 +163,35 @@ export async function GET(
     );
   }
 
+  // 6. /og/[locale]/about & /og/[locale]/privacy -> Static Trust & Compliance Cards
+  if (section === "about") {
+    return withOgCacheHeaders(
+      renderRadarOgImage({
+        kind: "default",
+        locale,
+        dateLabel: "METHODOLOGY & 8 SOURCES",
+        headline:
+          "How AI Founder Radar Curates Verified Micro-SaaS MRR & Buyer Pain Points",
+        subheadline:
+          "Twice-daily automated scan across TrustMRR, App Store, Product Hunt, Show/Ask HN, GitHub, Indie Hackers, Acquire & Reddit.",
+      })
+    );
+  }
+
+  if (section === "privacy") {
+    return withOgCacheHeaders(
+      renderRadarOgImage({
+        kind: "default",
+        locale,
+        dateLabel: "PRIVACY & DATA POLICY",
+        headline:
+          "Zero-Account Browsing, Local Bookmarks Vault & Double Opt-In Digest",
+        subheadline:
+          "Transparent disclosure of localStorage preferences, hashed rate-limiting, and one-click RFC 8058 unsubscribe.",
+      })
+    );
+  }
+
   // Fallback default card
   return withOgCacheHeaders(
     renderRadarOgImage({

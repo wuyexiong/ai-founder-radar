@@ -129,6 +129,7 @@ export interface Dictionary {
     viewOriginalCta: string;
     copyShareCta: string;
     shareXCta: string;
+    faqHeading: string;
     relatedHeading: string;
     relatedSubnote: string;
   };
@@ -152,6 +153,9 @@ export interface Dictionary {
   };
   footer: {
     copyright: string;
+    aboutLabel: string;
+    privacyLabel: string;
+    sitemapLabel: string;
     rssLabel: string;
     llmsLabel: string;
     githubLabel: string;
@@ -203,6 +207,12 @@ export interface Dictionary {
     statsAvgScore: (avg: string) => string;
     updatedAt: (date: string) => string;
     top3HubTitle: string;
+    tableHeading: (label: string, count: number) => string;
+    tableColCase: string;
+    tableColMetric: string;
+    tableColCategory: string;
+    tableColSource: string;
+    tableColScore: string;
     directoryTopicsTitle: string;
     directorySourcesTitle: string;
     emptyHub: string;
@@ -389,6 +399,7 @@ const EN_DICT: Dictionary = {
     viewOriginalCta: "Read Original Post",
     copyShareCta: "Copy Brief & Link",
     shareXCta: "Share on X",
+    faqHeading: "Commercial Viability & Indie Replication FAQ",
     relatedHeading: "Related High-Signal Cases",
     relatedSubnote:
       "Cross-referenced from the AI Founder Radar archive by niche & monetization model",
@@ -455,6 +466,9 @@ const EN_DICT: Dictionary = {
   footer: {
     copyright:
       "AI Founder Radar · High-Signal Micro-SaaS, AI & Indie Hacker Revenue Intelligence · Powered by Next.js + Drizzle + Supabase",
+    aboutLabel: "About & Methodology",
+    privacyLabel: "Privacy Policy",
+    sitemapLabel: "Sitemap",
     rssLabel: "RSS Feed",
     llmsLabel: "llms.txt (AI Index)",
     githubLabel: "GitHub (MIT)",
@@ -522,6 +536,13 @@ const EN_DICT: Dictionary = {
     statsAvgScore: (avg) => `Avg Score ${avg}`,
     updatedAt: (date) => `Updated ${date}`,
     top3HubTitle: "🏆 Top 3 Highest-Signal Cases",
+    tableHeading: (label, count) =>
+      `${label} — Benchmark Summary (Top ${count})`,
+    tableColCase: "Signal / Case",
+    tableColMetric: "Key Metric",
+    tableColCategory: "Type",
+    tableColSource: "Primary Source",
+    tableColScore: "Score",
     directoryTopicsTitle: "Explore Profitable Niche Topics",
     directorySourcesTitle: "Browse by Signal Source",
     emptyHub:
@@ -707,6 +728,7 @@ const ZH_DICT: Dictionary = {
     viewOriginalCta: "查看一手原帖",
     copyShareCta: "复制三要素与链接",
     shareXCta: "分享到 X",
+    faqHeading: "商业模式与抄作业拆解问答（FAQ）",
     relatedHeading: "同赛道延伸高分案例",
     relatedSubnote: "按相同商业赛道与变现切口交叉匹配的历史精选信号",
   },
@@ -770,6 +792,9 @@ const ZH_DICT: Dictionary = {
   footer: {
     copyright:
       "AI Founder Radar · 专注全球出海、AI、Micro-SaaS 与独立开发真实变现信号 · Powered by Next.js + Drizzle + Supabase",
+    aboutLabel: "关于与算法标准",
+    privacyLabel: "隐私政策",
+    sitemapLabel: "网站地图",
     rssLabel: "RSS 订阅源",
     llmsLabel: "llms.txt (AI 索引)",
     githubLabel: "GitHub 开源仓库",
@@ -833,6 +858,13 @@ const ZH_DICT: Dictionary = {
     statsAvgScore: (avg) => `平均评分 ${avg}`,
     updatedAt: (date) => `最近更新 ${date}`,
     top3HubTitle: "🏆 本专题最高分商机 Top 3",
+    tableHeading: (label, count) =>
+      `${label} — 高分商业样本速览表（Top ${count}）`,
+    tableColCase: "商业信号 / 案例",
+    tableColMetric: "核心指标",
+    tableColCategory: "类型",
+    tableColSource: "一手信源",
+    tableColScore: "评分",
     directoryTopicsTitle: "热门出海赛道专题库",
     directorySourcesTitle: "按海外一手信源检索",
     emptyHub:
@@ -1018,6 +1050,7 @@ const ZH_TW_DICT: Dictionary = {
     viewOriginalCta: "檢視一手原帖",
     copyShareCta: "複製三要素與連結",
     shareXCta: "分享到 X",
+    faqHeading: "商業模式與實戰拆解問答（FAQ）",
     relatedHeading: "同賽道延伸高分案例",
     relatedSubnote: "按相同商業賽道與變現切角交叉匹配的歷史精選信號",
   },
@@ -1081,6 +1114,9 @@ const ZH_TW_DICT: Dictionary = {
   footer: {
     copyright:
       "AI Founder Radar · 專注全球出海、AI、Micro-SaaS 與獨立開發真實變現信號 · Powered by Next.js + Drizzle + Supabase",
+    aboutLabel: "關於與演算法標準",
+    privacyLabel: "隱私權政策",
+    sitemapLabel: "網站地圖",
     rssLabel: "RSS 訂閱源",
     llmsLabel: "llms.txt (AI 索引)",
     githubLabel: "GitHub 開源專案",
@@ -1144,6 +1180,13 @@ const ZH_TW_DICT: Dictionary = {
     statsAvgScore: (avg) => `平均評分 ${avg}`,
     updatedAt: (date) => `最近更新 ${date}`,
     top3HubTitle: "🏆 本專題最高分商機 Top 3",
+    tableHeading: (label, count) =>
+      `${label} — 高分商業樣本速覽表（Top ${count}）`,
+    tableColCase: "商業信號 / 案例",
+    tableColMetric: "核心指標",
+    tableColCategory: "類型",
+    tableColSource: "一手來源",
+    tableColScore: "評分",
     directoryTopicsTitle: "熱門出海賽道專題庫",
     directorySourcesTitle: "按海外一手來源檢索",
     emptyHub:
@@ -1329,6 +1372,7 @@ const JA_DICT: Dictionary = {
     viewOriginalCta: "一次情報（元記事）を見る",
     copyShareCta: "要約とリンクをコピー",
     shareXCta: "X でシェア",
+    faqHeading: "収益モデル＆個人開発の再現戦略 FAQ",
     relatedHeading: "関連する高スコア事例",
     relatedSubnote: "同じニッチ領域・収益モデルから抽出した厳選シグナル",
   },
@@ -1394,6 +1438,9 @@ const JA_DICT: Dictionary = {
   footer: {
     copyright:
       "AI Founder Radar · 世界のMicro-SaaS・AI・個人開発のリアルな収益シグナルを厳選 · Powered by Next.js + Drizzle + Supabase",
+    aboutLabel: "運営・採点基準",
+    privacyLabel: "プライバシーポリシー",
+    sitemapLabel: "サイトマップ",
     rssLabel: "RSS フィード",
     llmsLabel: "llms.txt (AI 索引)",
     githubLabel: "GitHub (OSS)",
@@ -1461,6 +1508,13 @@ const JA_DICT: Dictionary = {
     statsAvgScore: (avg) => `平均スコア ${avg}`,
     updatedAt: (date) => `最終更新 ${date}`,
     top3HubTitle: "🏆 この特集の最高スコア Top 3",
+    tableHeading: (label, count) =>
+      `${label} — 高スコア事例サマリー比較表（Top ${count}）`,
+    tableColCase: "対象事例・シグナル",
+    tableColMetric: "主要指標",
+    tableColCategory: "種別",
+    tableColSource: "一次ソース",
+    tableColScore: "スコア",
     directoryTopicsTitle: "注目ニッチ領域・テーマ別特集",
     directorySourcesTitle: "海外一次情報ソース別アーカイブ",
     emptyHub:

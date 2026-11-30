@@ -43,6 +43,7 @@ export type SummaryTranslations = Partial<Record<Exclude<Locale, "zh">, string>>
 
 export interface SignalItem {
   id: string;
+  slug?: string;
   dateKey: string; // YYYY-MM-DD
   title: string; // 当前语种标题
   titleZh: string;

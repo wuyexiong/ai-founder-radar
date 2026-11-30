@@ -24,6 +24,7 @@ import {
 import { resolveSignalLinks } from "@/lib/signal-meta";
 import {
   buildSignalDetailUrl,
+  buildSignalSeoSlug,
   cn,
   formatSignalShareBrief,
   toSafeHttpUrl,
@@ -127,7 +128,39 @@ export function SignalCard({
       discussionUrl: item.discussionUrl,
     },
   });
-  const detailHref = `/${locale}/signal/${encodeURIComponent(item.id)}`;
+  const signalSlug =
+    item.slug ||
+    buildSignalSeoSlug({
+      id: item.id,
+      titleOrig: item.titleOrig,
+      title: item.title,
+      metricsBadge: item.metricsBadge,
+    });
+  const detailHref = `/${locale}/signal/${encodeURIComponent(signalSlug)}`;
+
+  const handleDetailLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    placement: "title" | "score_badge"
+  ) => {
+    if (
+      !e.defaultPrevented &&
+      e.button === 0 &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.shiftKey &&
+      !e.altKey
+    ) {
+      onOpenDetail?.(item);
+    }
+    trackRadarEvent("signal_detail_click", {
+      signal_id: item.id,
+      platform: item.sourcePlatform,
+      category: item.category,
+      score: item.score,
+      locale,
+      placement,
+    });
+  };
 
   const visibleTags = item.tags.slice(0, MAX_DISPLAY_TAGS);
   const topicPills = (item.topics ?? [])
@@ -151,6 +184,7 @@ export function SignalCard({
       siteUrl: origin,
       locale,
       signalId: item.id,
+      slug: signalSlug,
       utmSource: "share_brief",
     });
 
@@ -276,25 +310,7 @@ export function SignalCard({
             title={`${
               isTopPick ? dict.topPickTooltip(scoreText) : dict.scoreTooltip
             } · ${dict.readDetail}`}
-            onClick={(e) => {
-              if (
-                !e.defaultPrevented &&
-                e.button === 0 &&
-                !e.metaKey &&
-                !e.ctrlKey &&
-                !e.shiftKey &&
-                !e.altKey
-              ) {
-                onOpenDetail?.(item);
-              }
-              trackRadarEvent("signal_detail_click", {
-                signal_id: item.id,
-                platform: item.sourcePlatform,
-                category: item.category,
-                score: item.score,
-                locale,
-              });
-            }}
+            onClick={(e) => handleDetailLinkClick(e, "score_badge")}
             className={cn(
               "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors",
               isTopPick
@@ -316,10 +332,16 @@ export function SignalCard({
         </div>
       </div>
 
-      {/* 第 2 层：当前语种单行静态主标题（不可点击，移除跨语种副标题噪音） */}
+      {/* 第 2 层：当前语种主标题（承载高语义锚文本站内详情页内链，右下角保留双轨一键外跳） */}
       <div className="mb-3.5">
         <h3 className="text-[16.5px] font-semibold leading-snug text-slate-900 dark:text-slate-50">
-          {item.title}
+          <Link
+            href={detailHref}
+            onClick={(e) => handleDetailLinkClick(e, "title")}
+            className="transition-colors hover:text-blue-600 focus-visible:text-blue-600 dark:hover:text-blue-400 dark:focus-visible:text-blue-400"
+          >
+            {item.title}
+          </Link>
         </h3>
       </div>
 

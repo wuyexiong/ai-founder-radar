@@ -61,12 +61,14 @@ export function middleware(request: NextRequest) {
     return response;
   }
 
-  // 2. 兼容无语言前缀的 /daily/YYYY-MM-DD、/topic/[tag]、/source/[platform]、/signal/[id]
+  // 2. 兼容无语言前缀的 /daily/YYYY-MM-DD、/topic/[tag]、/source/[platform]、/signal/[id]、/about、/privacy
   if (
     firstSegment === "daily" ||
     firstSegment === "topic" ||
     firstSegment === "source" ||
-    firstSegment === "signal"
+    firstSegment === "signal" ||
+    firstSegment === "about" ||
+    firstSegment === "privacy"
   ) {
     const preferred = detectPreferredLocale(
       request.headers.get("accept-language"),
