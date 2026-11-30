@@ -623,40 +623,40 @@ export const SOURCE_DEFINITIONS: Record<SourcePlatform, SourceDefinition> = {
     brandName: "Hacker News",
     copy: {
       en: {
-        label: "Show HN Signals",
+        label: "Show HN & Ask HN Signals",
         shortLabel: "Hacker News",
         seoTitle:
-          "Show HN Commercial Launches, Developer Tools & Monetizable Side Projects | AI Founder Radar",
-        h1: "Hacker News (Show HN) Commercial Builder Signals",
+          "Show HN Launches, Ask HN SaaS Pain Points & Monetizable Builder Tools | AI Founder Radar",
+        h1: "Hacker News (Show HN & Ask HN) Commercial Builder Signals",
         description:
-          "Curated Show HN projects that survive developer scrutiny — highlighting technical moats, zero-server architectures, and B2B monetization.",
+          "Curated Show HN launches and high-intent Ask HN B2B software pain-point threads — highlighting technical moats, overpriced SaaS alternatives, and monetization.",
       },
       zh: {
-        label: "Hacker News (Show HN)",
+        label: "Hacker News (Show/Ask HN)",
         shortLabel: "Hacker News",
         seoTitle:
-          "Hacker News (Show HN) 硬核独立开发作品与商业化开发者工具精选 | AI Founder Radar",
-        h1: "Hacker News (Show HN) 硬核产品与变现拆解",
+          "Hacker News (Show HN & Ask HN) 硬核独立开发作品与 B2B 软件痛点精选 | AI Founder Radar",
+        h1: "Hacker News 硬核新品（Show HN）与技术采购痛点（Ask HN）",
         description:
-          "精选经受住极客社区挑剔检验的 Show HN 高赞项目，提炼低成本技术架构、开发者工具定价及可商业化的副业灵感。",
+          "双轨精选经受极客社区检验的 Show HN 商业化作品，以及 Ask HN 高赞『愿意掏钱买什么 / 想换掉哪家高价 SaaS』的一手痛点讨论。",
       },
       "zh-TW": {
-        label: "Hacker News (Show HN)",
+        label: "Hacker News (Show/Ask HN)",
         shortLabel: "Hacker News",
         seoTitle:
-          "Hacker News (Show HN) 硬核獨立開發作品與商業化開發者工具精選 | AI Founder Radar",
-        h1: "Hacker News (Show HN) 硬核產品與變現拆解",
+          "Hacker News (Show HN & Ask HN) 硬核獨立開發作品與 B2B 軟體痛點精選 | AI Founder Radar",
+        h1: "Hacker News 硬核新品（Show HN）與技術採購痛點（Ask HN）",
         description:
-          "精選經受住極客社群挑剔檢驗的 Show HN 高讚專案，提煉低成本技術架構、開發者工具定價及可商業化的副業靈感。",
+          "雙軌精選經受極客社群檢驗的 Show HN 商業化作品，以及 Ask HN 高讚『願意付費買什麼 / 想換掉哪家昂貴 SaaS』的一手痛點討論。",
       },
       ja: {
-        label: "Hacker News (Show HN)",
+        label: "Hacker News (Show/Ask HN)",
         shortLabel: "Hacker News",
         seoTitle:
-          "Hacker News (Show HN) 注目プロダクト＆収益化可能な開発者ツール厳選 | AI Founder Radar",
-        h1: "Hacker News (Show HN) 技術系プロダクト＆収益化シグナル",
+          "Hacker News (Show HN / Ask HN) 注目プロダクト＆B2B課題ニーズ厳選 | AI Founder Radar",
+        h1: "Hacker News 技術系プロダクト（Show HN）＆B2B課題（Ask HN）",
         description:
-          "エンジニア層の厳しい目を通過したShow HNの注目作から、技術的優位性と実用的なマネタイズ設計を構造化して解説。",
+          "Show HNの実用プロダクトに加え、Ask HNで議論される『高額SaaSの代替ニーズ・業務ツールの不満』を構造化して解説。",
       },
     },
   },
@@ -749,40 +749,40 @@ export const SOURCE_DEFINITIONS: Record<SourcePlatform, SourceDefinition> = {
     brandName: "Reddit",
     copy: {
       en: {
-        label: "Reddit Pain Points & MRR",
+        label: "Reddit Buyer Pain & MRR",
         shortLabel: "Reddit",
         seoTitle:
-          "Reddit SaaS Pain Points, r/SomebodyMakeThis Ideas & Founder MRR Stories | AI Founder Radar",
-        h1: "Reddit High-Intent Pain Points & Micro-SaaS Case Studies",
+          "Reddit Buyer Pain Points (r/shopify, r/smallbusiness, r/Bookkeeping) & Indie MRR | AI Founder Radar",
+        h1: "Reddit Real-Buyer Pain Points & Micro-SaaS Case Studies",
         description:
-          "Unfiltered buyer complaints, 'shut up and take my money' feature requests, and transparent MRR breakdowns from r/SaaS, r/microsaas & r/SomebodyMakeThis.",
+          "Unfiltered SMB & merchant complaints, 'shut up and take my money' tool requests, and IAP/MRR breakdowns across r/shopify, r/smallbusiness, r/Bookkeeping, r/SomebodyMakeThis, r/SaaS & r/AppBusiness.",
       },
       zh: {
-        label: "Reddit 痛点池与实战",
+        label: "Reddit 甲方痛点与实战",
         shortLabel: "Reddit",
         seoTitle:
-          "Reddit 独立开发痛点池与变现复盘：r/SaaS、r/SomebodyMakeThis 高赞商机 | AI Founder Radar",
-        h1: "Reddit 海外真实用户痛点许愿池与 MRR 复盘",
+          "Reddit 真甲方痛点池与变现复盘：r/shopify、r/smallbusiness、r/Bookkeeping 高赞商机 | AI Founder Radar",
+        h1: "Reddit 海外真甲方痛点许愿池与 MRR 变现复盘",
         description:
-          "实时挖掘 r/SomebodyMakeThis、r/SaaS 与 r/microsaas 高共鸣吐槽帖、竞品涨价求平替需求，以及草根开发者晒出的真实月入复盘。",
+          "覆盖 r/shopify、r/smallbusiness、r/Bookkeeping 与 r/SomebodyMakeThis 的真实商家求购痛点、竞品涨价吐槽，以及 r/SaaS、r/AppBusiness 的真实营收复盘。",
       },
       "zh-TW": {
-        label: "Reddit 痛點池與實戰",
+        label: "Reddit 甲方痛點與實戰",
         shortLabel: "Reddit",
         seoTitle:
-          "Reddit 獨立開發痛點池與變現復盤：r/SaaS、r/SomebodyMakeThis 高讚商機 | AI Founder Radar",
-        h1: "Reddit 海外真實使用者痛點許願池與 MRR 復盤",
+          "Reddit 真甲方痛點池與變現復盤：r/shopify、r/smallbusiness、r/Bookkeeping 高讚商機 | AI Founder Radar",
+        h1: "Reddit 海外真甲方痛點許願池與 MRR 變現復盤",
         description:
-          "即時挖掘 r/SomebodyMakeThis、r/SaaS 與 r/microsaas 高共鳴吐槽帖、競品漲價求平替需求，以及獨立開發者分享的真實月收復盤。",
+          "涵蓋 r/shopify、r/smallbusiness、r/Bookkeeping 與 r/SomebodyMakeThis 的真實商家求購痛點、競品漲價吐槽，以及 r/SaaS、r/AppBusiness 的真實營收復盤。",
       },
       ja: {
-        label: "Reddit 課題発掘＆収益事例",
+        label: "Reddit 顧客課題＆収益事例",
         shortLabel: "Reddit",
         seoTitle:
-          "Reddit海外SaaS課題発掘＆収益レポート（r/SaaS・r/SomebodyMakeThis厳選） | AI Founder Radar",
-        h1: "Reddit ユーザーの強い不満・課題ニーズ＆MRR達成レポート",
+          "Reddit海外ユーザー課題発掘＆収益レポート（r/shopify・r/smallbusiness・r/SaaS厳選） | AI Founder Radar",
+        h1: "Reddit 実務ユーザーの強い不満・課題ニーズ＆MRR達成レポート",
         description:
-          "r/SomebodyMakeThisやr/microsaasに投稿される「お金を払ってでも欲しいツール」の生の声と、個人開発者のリアルな収益報告を集約。",
+          "r/shopify、r/smallbusiness、r/Bookkeeping、r/SomebodyMakeThisに投稿される実務者の切実なツール要望と、個人開発者のリアルな収益報告を集約。",
       },
     },
   },
@@ -878,37 +878,37 @@ export const SOURCE_DEFINITIONS: Record<SourcePlatform, SourceDefinition> = {
         label: "App Store Indie Movers",
         shortLabel: "App Store",
         seoTitle:
-          "App Store Indie Utility Movers: US & Japan Top-Grossing App Breakdowns | AI Founder Radar",
-        h1: "App Store (US & JP) Indie Top-Grossing Utility Signals",
+          "App Store Indie IAP Winners: US & Japan Top-Grossing App Breakdowns | AI Founder Radar",
+        h1: "App Store (US & JP) Indie Top-Grossing Subscription Signals",
         description:
-          "Filtered out Big Tech giants to spotlight solo & small-studio utility apps climbing US and Japan App Store top-grossing rankings.",
+          "Filtered out Big Tech giants to spotlight indie apps climbing US & Japan Top Grossing charts across Productivity, Utilities, Photo & Video, Health, Education, and Business.",
       },
       zh: {
         label: "App Store 畅销黑马榜",
         shortLabel: "App Store",
         seoTitle:
-          "App Store 美区/日区畅销榜独立开发黑马拆解：工具 App 订阅内购实战 | AI Founder Radar",
-        h1: "App Store 美区与日区独立开发畅销黑马信号",
+          "App Store 美区/日区六大畅销榜独立开发黑马拆解：订阅内购（IAP）实战 | AI Founder Radar",
+        h1: "App Store 美区与日区六大类目独立开发畅销黑马信号",
         description:
-          "自动剔除大厂巨无霸与硬件配套应用，精准锁定美日工具/效率畅销榜里闷声发财的独立开发小团队 App 及其内购（IAP）变现套路。",
+          "自动剔除大厂巨无霸与硬件配套应用，横扫美日效率、工具、摄影录像、健康健美、教育与商务六大畅销榜里闷声发财的独立订阅制 App。",
       },
       "zh-TW": {
         label: "App Store 暢銷黑馬榜",
         shortLabel: "App Store",
         seoTitle:
-          "App Store 美區/日區暢銷榜獨立開發黑馬拆解：工具 App 訂閱內購實戰 | AI Founder Radar",
-        h1: "App Store 美區與日區獨立開發暢銷黑馬信號",
+          "App Store 美區/日區六大暢銷榜獨立開發黑馬拆解：訂閱內購（IAP）實戰 | AI Founder Radar",
+        h1: "App Store 美區與日區六大類目獨立開發暢銷黑馬信號",
         description:
-          "自動剔除大廠巨頭與硬體配套應用，精準鎖定美日工具/效率暢銷榜裡低調獲利的獨立開發小團隊 App 及其內購（IAP）變現策略。",
+          "自動剔除大廠巨頭與硬體配套應用，橫掃美日效率、工具、攝影錄影、健康健美、教育與商務六大暢銷榜裡低調獲利的獨立訂閱制 App。",
       },
       ja: {
         label: "App Store 売上急上昇アプリ",
         shortLabel: "App Store",
         seoTitle:
-          "App Store（米国・日本）売上上位の個人開発ツールアプリ＆サブスク分析 | AI Founder Radar",
+          "App Store（米国・日本）6大カテゴリ売上上位の個人開発アプリ＆サブスク分析 | AI Founder Radar",
         h1: "App Store（日米）個人開発・少人数チームの売上上位アプリ分析",
         description:
-          "大手企業のアプリを除外し、米国・日本の仕事効率化／ユーティリティ売上ランキングで躍進するインディーアプリの課金設計を追跡。",
+          "大手企業やハードウェア連動アプリを除外し、日米の仕事効率化・ユーティリティ・写真／動画・ヘルスケア・教育・ビジネス売上上位のインディーアプリを追跡。",
       },
     },
   },

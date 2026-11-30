@@ -106,6 +106,42 @@ const APPSTORE_PREFIX_MAP: Array<{
     },
   },
   {
+    pattern: /^(?:美区摄影畅销|US Photo & Video)\s*(#\d+)?$/i,
+    labels: {
+      en: "US Photo & Video",
+      zh: "美区摄影畅销",
+      "zh-TW": "美區攝影暢銷",
+      ja: "US 写真／ビデオ",
+    },
+  },
+  {
+    pattern: /^(?:美区健康畅销|US Health & Fitness)\s*(#\d+)?$/i,
+    labels: {
+      en: "US Health & Fitness",
+      zh: "美区健康畅销",
+      "zh-TW": "美區健康暢銷",
+      ja: "US ヘルスケア／フィットネス",
+    },
+  },
+  {
+    pattern: /^(?:美区教育畅销|US Education)\s*(#\d+)?$/i,
+    labels: {
+      en: "US Education",
+      zh: "美区教育畅销",
+      "zh-TW": "美區教育暢銷",
+      ja: "US 教育",
+    },
+  },
+  {
+    pattern: /^(?:美区商务畅销|US Business)\s*(#\d+)?$/i,
+    labels: {
+      en: "US Business",
+      zh: "美区商务畅销",
+      "zh-TW": "美區商務暢銷",
+      ja: "US ビジネス",
+    },
+  },
+  {
     pattern: /^(?:日区效率畅销|JP Productivity)\s*(#\d+)?$/i,
     labels: {
       en: "JP Productivity",
@@ -121,6 +157,42 @@ const APPSTORE_PREFIX_MAP: Array<{
       zh: "日区工具畅销",
       "zh-TW": "日區工具暢銷",
       ja: "JP ユーティリティ",
+    },
+  },
+  {
+    pattern: /^(?:日区摄影畅销|JP Photo & Video)\s*(#\d+)?$/i,
+    labels: {
+      en: "JP Photo & Video",
+      zh: "日区摄影畅销",
+      "zh-TW": "日區攝影暢銷",
+      ja: "JP 写真／ビデオ",
+    },
+  },
+  {
+    pattern: /^(?:日区健康畅销|JP Health & Fitness)\s*(#\d+)?$/i,
+    labels: {
+      en: "JP Health & Fitness",
+      zh: "日区健康畅销",
+      "zh-TW": "日區健康暢銷",
+      ja: "JP ヘルスケア／フィットネス",
+    },
+  },
+  {
+    pattern: /^(?:日区教育畅销|JP Education)\s*(#\d+)?$/i,
+    labels: {
+      en: "JP Education",
+      zh: "日区教育畅销",
+      "zh-TW": "日區教育暢銷",
+      ja: "JP 教育",
+    },
+  },
+  {
+    pattern: /^(?:日区商务畅销|JP Business)\s*(#\d+)?$/i,
+    labels: {
+      en: "JP Business",
+      zh: "日区商务畅销",
+      "zh-TW": "日區商務暢銷",
+      ja: "JP ビジネス",
     },
   },
 ];

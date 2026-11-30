@@ -51,13 +51,13 @@ Twice daily (`07:23 UTC+8` morning briefing + `23:33 PT` US late-night pre-reset
 | Source | Signal Category | Collection Method | Commercial Focus |
 | :--- | :--- | :--- | :--- |
 | **TrustMRR** | Verified Revenue | Public Leaderboard & Listings | Stripe / Polar / RevenueCat payment-verified `$MRR` & SaaS-for-sale multiples |
-| **App Store (US & JP)** | Mobile IAP Winners | Official iTunes Top Grossing JSON | Top Grossing Productivity (`6007`) & Utilities (`6002`), big-tech filtered out |
+| **App Store (US & JP)** | Mobile IAP Winners | Official iTunes Top Grossing JSON | Top Grossing across Productivity (`6007`), Utilities (`6002`), Photo & Video (`6008`), Health (`6013`), Education (`6017`) & Business (`6000`), big-tech filtered out |
 | **Product Hunt** | New Launches | Official Atom / RSS Feed | High-upvote daily SaaS, workflow automation, and vertical AI launches |
-| **Hacker News (`Show HN`)** | Developer MVPs | HN Algolia Search API | High-engagement developer tools and commercializable solo builds |
+| **Hacker News (`Show` & `Ask HN`)** | Developer MVPs & B2B Pain | HN Algolia Search + Firebase API | Commercializable `Show HN` builds + high-intent `Ask HN` software pain points & practitioner answers |
 | **GitHub Trending & Breakouts** | Open-Source Wedges | Daily Trending + GitHub Search API | Daily surging repos + newly created (`<7d`) high-star permissive-license AI tools |
 | **Indie Hackers** | Revenue Stories | Community Feed Extraction | Bootstrap `$MRR` milestones, SEO/cold-outreach post-mortems, and pricing experiments |
 | **Acquire.com** | SaaS Valuations | Public Marketplace Listings | Profitable Micro-SaaS ARR, profit margins, and asking multiples |
-| **Reddit** | User Pain Points | `r/SaaS`, `r/microsaas`, `r/SomebodyMakeThis` | Pricing backlash, incumbent churn, and *"I'd pay for X"* demand signals |
+| **Reddit (7 Builder & Buyer Subs)** | Buyer Pain & IAP Revenue | `r/shopify`, `r/smallbusiness`, `r/Bookkeeping`, `r/SomebodyMakeThis`, `r/SaaS`, `r/microsaas`, `r/AppBusiness` | Real SMB/merchant willingness-to-pay complaints, SaaS pricing backlash, and verified IAP/MRR breakdowns |
 
 ---
 

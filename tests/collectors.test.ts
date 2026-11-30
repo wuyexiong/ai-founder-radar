@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
+  APPSTORE_CHARTS,
   fetchAppStoreTopGrossing,
   fetchGitHubTrending,
   fetchTrustMrr,
@@ -14,7 +15,9 @@ import {
   setJinaTimingForTests,
 } from "../src/lib/collectors/jina";
 import {
+  DEFAULT_REDDIT_SUBREDDITS,
   fetchAcquireListings,
+  fetchHackerNewsAskHN,
   fetchHackerNewsShowHN,
   fetchIndieHackers,
   fetchProductHuntFeed,
@@ -284,6 +287,119 @@ describe("Collectors & Jina Throttling Pool", () => {
         assert.equal(items[0].rawMetric, "▲ 36 HN · 💬 9");
       } finally {
         mock.restore();
+      }
+    });
+
+    it("promotes Ask HN as an independent pain-point stream with noise filtering, top practitioner answer enrichment, and Firebase fallback", async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const mock = installFetchMock((url) => {
+        if (url.startsWith("https://hn.algolia.com/api/v1/search?tags=ask_hn")) {
+          return jsonResponse({
+            hits: [
+              {
+                objectID: "91001",
+                title: "Ask HN: Who is hiring? (November 2026)",
+                story_text: "Remote software engineer roles.",
+                points: 420,
+                num_comments: 610,
+                created_at_i: nowSec - 3600,
+              },
+              {
+                objectID: "91002",
+                title: "Ask HN: Dealing with career burnout after layoff",
+                story_text: "Looking for advice on taking a break.",
+                points: 180,
+                num_comments: 95,
+                created_at_i: nowSec - 3600,
+              },
+              {
+                objectID: "91003",
+                title:
+                  "Ask HN: What overpriced B2B SaaS did you replace with a lightweight alternative?",
+                story_text:
+                  "Our 12-person agency is tired of paying $1,400/mo for bloated enterprise tools.",
+                points: 92,
+                num_comments: 74,
+                children: [910031, 910032, 910033],
+                created_at: "2026-11-30T04:00:00Z",
+                created_at_i: nowSec - 4 * 3600,
+              },
+            ],
+          });
+        }
+        if (url === "https://hacker-news.firebaseio.com/v0/item/910031.json") {
+          return jsonResponse({
+            text: "Switched from DocuSign ($95/seat) to a $19 flat-rate e-signature micro-tool and saved $8k/yr.",
+          });
+        }
+        if (url === "https://hacker-news.firebaseio.com/v0/item/910032.json") {
+          return jsonResponse({
+            deleted: true,
+            text: "Deleted comment should be ignored.",
+          });
+        }
+        if (url === "https://hacker-news.firebaseio.com/v0/item/910033.json") {
+          return jsonResponse({
+            text: "We badly want a simple Stripe failed-payment Slack alert without paying $299/mo for full dunning suites.",
+          });
+        }
+        throw new Error(`Unexpected Ask HN URL: ${url}`);
+      });
+
+      try {
+        const items = await fetchHackerNewsAskHN(3);
+        assert.equal(items.length, 1);
+        assert.equal(items[0].url, "https://news.ycombinator.com/item?id=91003");
+        assert.equal(items[0].sourcePlatform, "hackernews");
+        assert.equal(items[0].sourceSublabel, "Ask HN 痛点");
+        assert.equal(items[0].rawMetric, "💬 74 痛点讨论 · ▲ 92");
+        assert.ok(items[0].summary.includes("Top Practitioner Answers:"));
+        assert.ok(items[0].summary.includes("Switched from DocuSign"));
+        assert.ok(!items[0].summary.includes("Deleted comment"));
+      } finally {
+        mock.restore();
+      }
+
+      // Verify Firebase askstories fallback when Algolia fails
+      const fbMock = installFetchMock((url) => {
+        if (url.startsWith("https://hn.algolia.com/")) {
+          return textResponse("Bad Gateway", 502);
+        }
+        if (url === "https://hacker-news.firebaseio.com/v0/askstories.json") {
+          return jsonResponse([9201, 9202]);
+        }
+        if (url === "https://hacker-news.firebaseio.com/v0/item/9201.json") {
+          return jsonResponse({
+            id: 9201,
+            title: "Ask HN: Favorite books of 2026?",
+            score: 80,
+            descendants: 40,
+            time: nowSec - 1800,
+          });
+        }
+        if (url === "https://hacker-news.firebaseio.com/v0/item/9202.json") {
+          return jsonResponse({
+            id: 9202,
+            title: "Ask HN: What internal B2B billing tool do you wish existed?",
+            text: "Frustrated with QuickBooks invoice reconciliation.",
+            score: 28,
+            descendants: 19,
+            time: nowSec - 1800,
+          });
+        }
+        throw new Error(`Unexpected Ask HN fallback URL: ${url}`);
+      });
+
+      try {
+        const fallbackItems = await fetchHackerNewsAskHN(2);
+        assert.equal(fallbackItems.length, 1);
+        assert.equal(
+          fallbackItems[0].url,
+          "https://news.ycombinator.com/item?id=9202"
+        );
+        assert.equal(fallbackItems[0].sourceSublabel, "Ask HN 痛点");
+      } finally {
+        fbMock.restore();
       }
     });
   });
@@ -570,6 +686,13 @@ describe("Collectors & Jina Throttling Pool", () => {
         if (url.includes("/jp/rss/topgrossingapplications/limit=60/genre=6002/")) {
           return jsonResponse(feeds.jp6002);
         }
+        if (
+          /\/(us|jp)\/rss\/topgrossingapplications\/limit=60\/genre=(6008|6013|6017|6000)\/json/.test(
+            url
+          )
+        ) {
+          return jsonResponse({ feed: { entry: [] } });
+        }
         throw new Error(`Unexpected iTunes URL: ${url}`);
       });
 
@@ -603,6 +726,142 @@ describe("Collectors & Jina Throttling Pool", () => {
 
         // Freshness year tag applied
         assert.ok(items[0].rawMetric.includes("新黑马"));
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("scans all 6 high-IAP genres (6007/6002/6008/6013/6017/6000), filters new-genre giants & hardware, and enforces multi-genre diversity", async () => {
+      assert.equal(APPSTORE_CHARTS.length, 12);
+      const recentIso = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+      const makeEntry = (
+        id: string,
+        name: string,
+        artist: string,
+        summary: string,
+        country: "us" | "jp" = "us"
+      ) => ({
+        "im:name": { label: name },
+        "im:artist": { label: artist },
+        summary: { label: summary },
+        id: {
+          label: `https://apps.apple.com/${country}/app/${id}/id${id}`,
+          attributes: { "im:id": id, "im:bundleId": `com.indie.${id}` },
+        },
+        "im:releaseDate": { label: recentIso },
+      });
+
+      const requestedGenres = new Set<string>();
+      const mock = installFetchMock((url) => {
+        const m = url.match(/\/(us|jp)\/rss\/topgrossingapplications\/limit=60\/genre=(\d+)\/json/);
+        assert.ok(m, `Unexpected AppStore URL: ${url}`);
+        const key = `${m[1]}:${m[2]}`;
+        requestedGenres.add(key);
+
+        if (key === "us:6008") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                makeEntry("101", "CapCut - Video Editor", "Bytedance Pte. Ltd.", "Video editor"),
+                makeEntry("102", "Facetune AI", "Lightricks Ltd.", "Selfie editor"),
+                makeEntry("103", "Gimbal Pro Stabilizer", "ActionTech", "Bluetooth gimbal companion app"),
+                makeEntry("104", "ClipCaption AI Teleprompter", "SoloLens LLC", "Annual subscription AI caption & teleprompter"),
+                makeEntry("105", "HeadshotStudio AI", "PixelIndie", "Weekly subscription headshot generator"),
+                makeEntry("106", "ReelCut Auto", "CreatorIndie", "Subscription video cutter"),
+              ],
+            },
+          });
+        }
+        if (key === "us:6013") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                makeEntry("201", "MyFitnessPal", "MyFitnessPal, Inc.", "Calorie counter"),
+                makeEntry("202", "Smart Scale BMI Sync", "ScaleCorp", "Bluetooth smart scale tracker"),
+                makeEntry("203", "SnapCalorie Macro AI", "IndieHealth Studio", "Free trial & annual subscription macro scanner"),
+              ],
+            },
+          });
+        }
+        if (key === "us:6017") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                makeEntry("301", "Duolingo", "Duolingo", "Language lessons"),
+                makeEntry("302", "FlashDeck Med Exam AI", "MedPrep Indie", "Annual subscription flashcard & quiz tutor"),
+              ],
+            },
+          });
+        }
+        if (key === "us:6000") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                makeEntry("401", "Slack", "Salesforce", "Team chat"),
+                makeEntry("402", "SnapReceipt Tax Scanner", "LedgerSolo LLC", "Monthly subscription invoice & receipt scanner"),
+              ],
+            },
+          });
+        }
+        if (key === "jp:6013") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                makeEntry("501", "あすけんダイエット", "asken Inc.", "食事記録", "jp"),
+                makeEntry("502", "筋トレメモ AI", "Tokyo Indie Dev", "月額サブスク・無料トライアル対応の筋トレ記録", "jp"),
+              ],
+            },
+          });
+        }
+        if (key === "jp:6017") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                makeEntry("601", "スタディサプリ", "Recruit Co.,Ltd.", "学習アプリ", "jp"),
+                makeEntry("602", "TOEIC 暗記フラッシュ", "Kana Studio", "年額サブスク単語・資格暗記", "jp"),
+              ],
+            },
+          });
+        }
+        if (key === "jp:6000") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                makeEntry("701", "マネーフォワード クラウド確定申告", "Money Forward, Inc.", "会計", "jp"),
+                makeEntry("702", "請求書ポケット AI", "Osaka Micro Lab", "月額サブスク請求書・領収書作成", "jp"),
+              ],
+            },
+          });
+        }
+        return jsonResponse({ feed: { entry: [] } });
+      });
+
+      try {
+        const items = await fetchAppStoreTopGrossing(8);
+        assert.equal(requestedGenres.size, 12);
+        assert.equal(items.length, 8);
+
+        // Corporate giants & hardware apps across Photo, Health, Education, Business are 100% excluded
+        assert.ok(
+          !items.some((i) =>
+            /CapCut|Facetune|Gimbal|MyFitnessPal|Smart Scale|Duolingo|Slack|あすけん|スタディサプリ|マネーフォワード/i.test(
+              i.title
+            )
+          )
+        );
+
+        // US Pass 1 caps us:6008 at 2 items (Math.ceil(8/6)=2), allowing 6013/6017/6000 to enter cleanly!
+        const sublabels = items.map((i) => i.sourceSublabel);
+        assert.equal(
+          sublabels.filter((s) => s.startsWith("美区摄影畅销")).length,
+          2
+        );
+        assert.ok(sublabels.some((s) => s.startsWith("美区健康畅销")));
+        assert.ok(sublabels.some((s) => s.startsWith("美区教育畅销")));
+        assert.ok(sublabels.some((s) => s.startsWith("美区商务畅销")));
+        assert.ok(sublabels.some((s) => s.startsWith("日区健康畅销")));
+        assert.ok(sublabels.some((s) => s.startsWith("日区教育畅销")));
+        assert.ok(sublabels.some((s) => s.startsWith("日区商务畅销")));
       } finally {
         mock.restore();
       }
@@ -789,6 +1048,166 @@ describe("Collectors & Jina Throttling Pool", () => {
           items[0].url,
           "https://news.ycombinator.com/item?id=88001"
         );
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("gates real-buyer subreddits (smallbusiness, Bookkeeping, shopify) against offline/store-roast noise and round-robins maxTotal fairly", async () => {
+      assert.deepEqual(DEFAULT_REDDIT_SUBREDDITS, [
+        "SaaS",
+        "microsaas",
+        "SomebodyMakeThis",
+        "shopify",
+        "smallbusiness",
+        "Bookkeeping",
+        "AppBusiness",
+      ]);
+
+      const mock = installFetchMock((url) => {
+        if (url.includes("subreddit=smallbusiness")) {
+          return jsonResponse({
+            data: [
+              {
+                id: "sb1",
+                title: "My commercial landlord doubled our bakery lease rent",
+                selftext:
+                  "Running a neighborhood bakery for 8 years and the property owner just sent a 100% rent hike notice.",
+                permalink: "/r/smallbusiness/comments/sb1/landlord_rent/",
+                score: 240,
+                num_comments: 95,
+                created_utc: 1795480000,
+              },
+              {
+                id: "sb2",
+                title: "Tired of paying $350/mo for bloated HVAC scheduling software",
+                selftext:
+                  "Looking for a simple lightweight dispatch & invoice app for a 4-truck service team without forced annual contracts.",
+                permalink: "/r/smallbusiness/comments/sb2/hvac_scheduling_app/",
+                score: 26,
+                num_comments: 18,
+                created_utc: 1795481000,
+              },
+            ],
+          });
+        }
+        if (url.includes("subreddit=Bookkeeping")) {
+          return jsonResponse({
+            data: [
+              {
+                id: "bk1",
+                title: "How to deal with a rude client who pays late?",
+                selftext:
+                  "Client keeps ignoring phone calls every quarter and arguing over my hourly rate.",
+                permalink: "/r/Bookkeeping/comments/bk1/rude_client/",
+                score: 85,
+                num_comments: 42,
+                created_utc: 1795480000,
+              },
+              {
+                id: "bk2",
+                title: "Frustrated with manual PDF bank statement to QuickBooks CSV cleanup",
+                selftext:
+                  "Spending 6 hours every week fixing broken OCR columns from scanned credit card statements. Any reliable tool?",
+                permalink: "/r/Bookkeeping/comments/bk2/qbo_pdf_csv_pain/",
+                score: 19,
+                num_comments: 14,
+                created_utc: 1795482000,
+              },
+            ],
+          });
+        }
+        if (url.includes("subreddit=shopify")) {
+          return jsonResponse({
+            data: [
+              {
+                id: "sh1",
+                title: "Roast my store! Launched yesterday and 0 sales",
+                selftext:
+                  "Please review my store design and tell me why nobody is buying my dropshipping sunglasses.",
+                permalink: "/r/shopify/comments/sh1/roast_my_store/",
+                score: 50,
+                num_comments: 33,
+                created_utc: 1795480000,
+              },
+              {
+                id: "sh2",
+                title: "Is there a lightweight Shopify bundle inventory sync app under $29/mo?",
+                selftext:
+                  "Every multi-SKU bundle app we tried raised prices to $149/mo and slows down checkout.",
+                permalink: "/r/shopify/comments/sh2/bundle_sync_app/",
+                score: 22,
+                num_comments: 16,
+                created_utc: 1795482000,
+              },
+              {
+                id: "sh3",
+                title: "Looking for an automated B2B wholesale net-30 invoice plugin on Shopify",
+                selftext:
+                  "Tired of manually emailing PDF invoices for wholesale orders outside Shopify Plus.",
+                permalink: "/r/shopify/comments/sh3/wholesale_invoice/",
+                score: 15,
+                num_comments: 9,
+                created_utc: 1795482500,
+              },
+            ],
+          });
+        }
+        if (url.includes("subreddit=AppBusiness")) {
+          return jsonResponse({
+            data: [
+              {
+                id: "ab1",
+                title: "Crossed $14k MRR on iOS with hard paywall + RevenueCat annual trial",
+                selftext:
+                  "Switched from freemium to a 3-day free trial annual IAP subscription and doubled trial-to-paid conversion.",
+                permalink: "/r/AppBusiness/comments/ab1/14k_mrr_iap/",
+                score: 44,
+                num_comments: 21,
+                created_utc: 1795483000,
+              },
+            ],
+          });
+        }
+        throw new Error(`Unexpected buyer Reddit URL: ${url}`);
+      });
+
+      try {
+        // Request 4 subreddits with perSub=2, capped at maxTotal=4 -> must pick #1 from each of the 4 subreddits!
+        const items = await fetchRedditSubreddits(
+          ["smallbusiness", "Bookkeeping", "shopify", "AppBusiness"],
+          2,
+          undefined,
+          4
+        );
+        assert.equal(items.length, 4);
+
+        const sublabels = new Set(items.map((i) => i.sourceSublabel));
+        assert.deepEqual(
+          sublabels,
+          new Set([
+            "r/smallbusiness",
+            "r/Bookkeeping",
+            "r/shopify",
+            "r/AppBusiness",
+          ])
+        );
+
+        // Offline bakery rent, rude client, and roast-my-store spam are all rejected despite higher raw upvotes
+        assert.ok(
+          !items.some((i) =>
+            /bakery|rude client|Roast my store/i.test(i.title)
+          )
+        );
+
+        // Pain subreddits carry discussion-first metric formatting; AppBusiness carries upvote-first formatting
+        const shopifyItem = items.find((i) => i.sourceSublabel === "r/shopify")!;
+        assert.equal(shopifyItem.rawMetric, "💬 16 讨论 · ▲ 22");
+
+        const appBizItem = items.find(
+          (i) => i.sourceSublabel === "r/AppBusiness"
+        )!;
+        assert.equal(appBizItem.rawMetric, "▲ 44 · 💬 21");
       } finally {
         mock.restore();
       }

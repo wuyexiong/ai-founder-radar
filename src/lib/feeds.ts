@@ -158,7 +158,7 @@ export function buildLlmsTxt(params: {
   const lines: string[] = [
     "# AI Founder Radar",
     "",
-    "> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders. Automatically scans 8 primary global sources (TrustMRR, App Store US/JP Top Grossing, Product Hunt, Hacker News Show HN, GitHub Trending & 7d Breakouts, Indie Hackers, Acquire.com, and Reddit) and distills high-signal items into What It Is, Verified Monetization ($MRR/$ARR), and Replicable Indie Playbooks across 4 languages (EN, ZH-CN, ZH-TW, JA).",
+    "> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders. Automatically scans 8 primary global sources (TrustMRR, App Store US/JP Top Grossing across 6 high-IAP categories, Product Hunt, Hacker News Show HN & Ask HN, GitHub Trending & 7d Breakouts, Indie Hackers, Acquire.com, and 7 founder & buyer pain-point Subreddits) and distills high-signal items into What It Is, Verified Monetization ($MRR/$ARR), and Replicable Indie Playbooks across 4 languages (EN, ZH-CN, ZH-TW, JA).",
     "",
     "## Live Multilingual Dashboards & RSS Feeds",
     `- [English Live Radar](${base}/en): Daily curated Micro-SaaS launches, verified MRR & buyer pain points`,

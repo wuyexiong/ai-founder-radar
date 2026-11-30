@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { GitHubStats, RawFetchedItem } from "@/lib/collectors/sources";
+import { localizeSourceSublabel } from "@/lib/localize-sublabel";
 import {
   enforceStrictMetricType,
   formatSignalAgeBadge,
@@ -566,8 +567,9 @@ export async function distillRawItem(
   );
 
   const isPain =
-    raw.sourceSublabel.includes("SomebodyMakeThis") ||
-    raw.sourceSublabel.includes("痛点");
+    /(?:SomebodyMakeThis|shopify|smallbusiness|Bookkeeping|痛点|Ask HN)/i.test(
+      raw.sourceSublabel
+    );
   const isRevenue =
     raw.sourcePlatform === "acquire" ||
     /\b(mrr|arr|ttm|revenue|profit|grossing)\b|\$[\d,.]+\s*[kKmMbB]\b|(?:净利|年收|月收|月入|年入)/i.test(
@@ -626,6 +628,7 @@ export async function distillRawItem(
         : 7.8;
 
   const fallbackTag = `#${raw.sourcePlatform}`;
+  const enSublabel = localizeSourceSublabel(raw.sourceSublabel, "en");
 
   const zhFallback: LocalizedSignalFields = {
     title: raw.title.slice(0, 56),
@@ -643,7 +646,7 @@ export async function distillRawItem(
     whatItIs:
       raw.summary.slice(0, 125) ||
       "Trending product launch or founder discussion from the indie community.",
-    businessSignal: `First-hand community signal from ${raw.sourceSublabel} (${raw.rawMetric}).`,
+    businessSignal: `First-hand community signal from ${enSublabel} (${raw.rawMetric}).`,
     indieTakeaway:
       "Inspect the original thread and user comments to validate willingness to pay and niche positioning.",
     metricsBadge: lockedGhBadges ? lockedGhBadges.en : sharedBadge,

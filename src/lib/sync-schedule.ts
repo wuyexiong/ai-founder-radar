@@ -273,3 +273,31 @@ export function computeMergedScannedCount(params: {
   }
   return Math.max(prev, curr);
 }
+
+/**
+ * Performs round-robin interleaving across multiple pre-ranked collector streams
+ * while deduplicating by URL, ensuring every source gets its top picks distilled
+ * before any tail truncation (`maxItems`) occurs.
+ */
+export function interleaveCandidateStreams<T extends { url: string }>(
+  streams: ReadonlyArray<ReadonlyArray<T>>,
+  maxItems = 72
+): T[] {
+  if (maxItems <= 0) return [];
+  const seenUrls = new Set<string>();
+  const merged: T[] = [];
+  const maxDepth = Math.max(0, ...streams.map((s) => s.length));
+
+  for (let depth = 0; depth < maxDepth && merged.length < maxItems; depth++) {
+    for (const stream of streams) {
+      if (merged.length >= maxItems) break;
+      const item = stream[depth];
+      if (!item || !item.url) continue;
+      if (seenUrls.has(item.url)) continue;
+      seenUrls.add(item.url);
+      merged.push(item);
+    }
+  }
+
+  return merged;
+}

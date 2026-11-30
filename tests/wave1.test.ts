@@ -22,6 +22,7 @@ import {
   getShanghaiDateKey,
   getUsPacificUtcOffsetHours,
   HOURLY_RECONCILE_CRON,
+  interleaveCandidateStreams,
   MORNING_BACKUP_CRON,
   MORNING_LATE_BACKUP_CRON,
   MORNING_PRIMARY_CRON,
@@ -111,12 +112,55 @@ test("localizeSourceSublabel localizes all known collector sublabels cleanly", (
     localizeSourceSublabel("US Productivity 异动", "en"),
     "US Productivity Movers"
   );
+  assert.equal(
+    localizeSourceSublabel("Ask HN 痛点", "en"),
+    "Ask HN"
+  );
+
+  // Verify all 8 newly added high-IAP App Store genres across EN / ZH-TW / JA with 0 CJK leak in EN
+  const newAppStoreCases: Array<[string, string, string, string]> = [
+    ["美区摄影畅销 #3", "US Photo & Video #3", "美區攝影暢銷 #3", "US 写真／ビデオ #3"],
+    ["美区健康畅销 #7", "US Health & Fitness #7", "美區健康暢銷 #7", "US ヘルスケア／フィットネス #7"],
+    ["美区教育畅销 #5", "US Education #5", "美區教育暢銷 #5", "US 教育 #5"],
+    ["美区商务畅销 #9", "US Business #9", "美區商務暢銷 #9", "US ビジネス #9"],
+    ["日区摄影畅销 #2", "JP Photo & Video #2", "日區攝影暢銷 #2", "JP 写真／ビデオ #2"],
+    ["日区健康畅销 #6", "JP Health & Fitness #6", "日區健康暢銷 #6", "JP ヘルスケア／フィットネス #6"],
+    ["日区教育畅销 #1", "JP Education #1", "日區教育暢銷 #1", "JP 教育 #1"],
+    ["日区商务畅销 #4", "JP Business #4", "日區商務暢銷 #4", "JP ビジネス #4"],
+  ];
+  for (const [rawZh, expectedEn, expectedTw, expectedJa] of newAppStoreCases) {
+    const actualEn = localizeSourceSublabel(rawZh, "en");
+    assert.equal(actualEn, expectedEn);
+    assert.equal(HAS_SIMPLIFIED_CHINESE_RE.test(actualEn), false);
+    assert.equal(localizeSourceSublabel(rawZh, "zh-TW"), expectedTw);
+    assert.equal(localizeSourceSublabel(rawZh, "ja"), expectedJa);
+  }
 
   // Unknown Chinese sublabel gets converted to Traditional Chinese when server converter is passed
   assert.equal(
     localizeSourceSublabel("软件信息", "zh-TW", toTraditionalTw),
     "軟體資訊"
   );
+});
+
+test("interleaveCandidateStreams round-robins across streams fairly, deduplicates URLs, and honors maxItems", () => {
+  const s1 = [
+    { url: "https://a.com/1", tag: "s1-1" },
+    { url: "https://a.com/2", tag: "s1-2" },
+    { url: "https://a.com/3", tag: "s1-3" },
+  ];
+  const s2 = [
+    { url: "https://a.com/1", tag: "s2-dup" }, // duplicate of s1-1
+    { url: "https://b.com/2", tag: "s2-2" },
+  ];
+  const s3 = [{ url: "https://c.com/1", tag: "s3-1" }];
+
+  const interleaved = interleaveCandidateStreams([s1, s2, s3], 4);
+  assert.deepEqual(
+    interleaved.map((x) => x.tag),
+    ["s1-1", "s3-1", "s1-2", "s2-2"]
+  );
+  assert.deepEqual(interleaveCandidateStreams([s1], 0), []);
 });
 
 test("formatDeterministicClock produces timezone-stable hydration-safe strings", () => {

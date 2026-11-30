@@ -460,6 +460,216 @@ export async function fetchHackerNewsShowHN(
 }
 
 // ============================================================================
+// 1b. Ask HN 独立高优痛点流（技术决策者求购、高价 SaaS 吐槽与自建平替需求）
+// ============================================================================
+const ASK_HN_NOISE_PATTERN =
+  /\b(who\s+is\s+hiring|wants\s+to\s+be\s+hired|freelancer\?\s+seeking|career\s+advice|burnout|layoff|laid\s+off|take-home|job\s+offer|recruiter|salary|compensation|equity|employer|coworker|visa|h1b|interview\s+prep|leetcode|phd|ergonomic\s+chair|standing\s+desk|favorite\s+books?|book\s+recommendations?|politics|geopolitics|tariff|rig|rigs|motherboard|ram\s+upgrade|used\s+server)\b/i;
+
+const ASK_HN_SOFTWARE_DOMAIN_PATTERN =
+  /\b(saas|software|tool|tools|app|apps|plugin|extension|service|platform|api|sdk|cli|hosting|database|postgres|auth|billing|stripe|analytics|monitoring|logging|crm|erp|email|newsletter|seo|scraping|browser|agent|workflow|automate|automation|b2b|invoice|bookkeeping|compliance|security|vendor)\b/i;
+
+const ASK_HN_PAIN_INTENT_PATTERN =
+  /\b(alternative|replace\w*|migrating|switched\s+from|overpriced|expensive|paying\s+for|happily\s+paying|worth\s+paying|internal\s+tool|pain\s+point|frustrat\w*|hate\s+using|wish\s+existed|missing\s+tool|what\s+(?:software|saas|tool|tools|app|service|crm|platform)s?\b|best\s+(?:software|saas|tool|app|alternative)|how\s+(?:do|are)\s+you\s+(?:handling|managing|automating))\b/i;
+
+const ASK_HN_HIGH_INTENT_BOOST_PATTERN =
+  /\b(paying\s+for|happily\s+paying|worth\s+paying|overpriced|too\s+expensive|alternative\s+to|replace\w*|internal\s+tool|wish\s+existed|hate\s+using|frustrat\w+|pain\s+point|switched\s+from|migrating\s+away)\b/i;
+
+export async function fetchHackerNewsAskHN(
+  limit = 3,
+  excludeUrls?: Set<string>
+): Promise<RawFetchedItem[]> {
+  try {
+    const sinceSec = Math.floor(Date.now() / 1000) - 96 * 3600;
+    const algoliaUrl = `https://hn.algolia.com/api/v1/search?tags=ask_hn&numericFilters=created_at_i>${sinceSec},points>=4,num_comments>=3&hitsPerPage=50`;
+    const res = await fetchWithTimeout(algoliaUrl, {}, 10000);
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        hits?: Array<{
+          objectID: string;
+          title: string;
+          story_text?: string;
+          points?: number;
+          num_comments?: number;
+          children?: number[];
+          created_at?: string;
+          created_at_i?: number;
+        }>;
+      };
+
+      const rawHits = data.hits ?? [];
+      addScannedCount(rawHits.length);
+
+      const scored = rawHits
+        .filter((h) => {
+          if (!h.title || !/^Ask HN:/i.test(h.title.trim())) return false;
+          const hnThreadUrl = `https://news.ycombinator.com/item?id=${h.objectID}`;
+          if (excludeUrls?.has(hnThreadUrl)) return false;
+
+          const blob = `${h.title} ${h.story_text ?? ""}`;
+          if (ASK_HN_NOISE_PATTERN.test(blob)) return false;
+          return (
+            ASK_HN_SOFTWARE_DOMAIN_PATTERN.test(blob) &&
+            ASK_HN_PAIN_INTENT_PATTERN.test(blob)
+          );
+        })
+        .map((h) => {
+          const blob = `${h.title} ${h.story_text ?? ""}`;
+          const highIntentMatches =
+            blob.match(new RegExp(ASK_HN_HIGH_INTENT_BOOST_PATTERN.source, "gi"))
+              ?.length ?? 0;
+          const pts = h.points ?? 0;
+          const cmts = h.num_comments ?? 0;
+          const ageHours = Math.max(
+            2,
+            (Date.now() / 1000 - (h.created_at_i ?? sinceSec)) / 3600
+          );
+          const velocity = (pts * 1.1 + cmts * 1.8) / Math.pow(ageHours, 0.5);
+          return {
+            hit: h,
+            rankScore: velocity * 3.5 + highIntentMatches * 14,
+          };
+        })
+        .sort((a, b) => b.rankScore - a.rankScore)
+        .slice(0, limit);
+
+      const enriched = await Promise.all(
+        scored.map(async ({ hit }) => {
+          const hnThreadUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
+          const questionBody = hit.story_text
+            ? decodeXmlEntities(hit.story_text)
+            : "";
+
+          // 并发拉取高赞前排评论，将真实从业者吐槽的竞品名与付费意愿注入摘要供 LLM 提炼
+          const topCommentIds = (hit.children ?? []).slice(0, 3);
+          const commentSnippets = await Promise.all(
+            topCommentIds.map(async (cid) => {
+              try {
+                const cRes = await fetchWithTimeout(
+                  `https://hacker-news.firebaseio.com/v0/item/${cid}.json`,
+                  {},
+                  2500
+                );
+                if (!cRes.ok) return "";
+                const cJson = (await cRes.json()) as {
+                  text?: string;
+                  dead?: boolean;
+                  deleted?: boolean;
+                };
+                if (!cJson?.text || cJson.dead || cJson.deleted) return "";
+                return decodeXmlEntities(cJson.text).slice(0, 180);
+              } catch {
+                return "";
+              }
+            })
+          );
+
+          const validAnswers = commentSnippets.filter((t) => t.length > 25);
+          const combinedSummary = [
+            questionBody || hit.title,
+            validAnswers.length > 0
+              ? `Top Practitioner Answers: ${validAnswers.join(" // ")}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" | ")
+            .slice(0, 560);
+
+          const pts = hit.points ?? 0;
+          const cmts = hit.num_comments ?? 0;
+
+          return {
+            title: hit.title,
+            summary: combinedSummary,
+            url: hnThreadUrl,
+            sourcePlatform: "hackernews" as const,
+            sourceSublabel: "Ask HN 痛点",
+            rawMetric: `💬 ${cmts} 痛点讨论 · ▲ ${pts}`,
+            publishedAt: hit.created_at || new Date().toISOString(),
+            launchMeta: {
+              discussionUrl: hnThreadUrl,
+            },
+          };
+        })
+      );
+
+      if (enriched.length > 0) return enriched;
+    }
+
+    // 兜底：Firebase 官方 askstories 接口
+    const idsRes = await fetchWithTimeout(
+      "https://hacker-news.firebaseio.com/v0/askstories.json",
+      {},
+      8000
+    );
+    if (!idsRes.ok) return [];
+    const ids = (await idsRes.json()) as number[];
+    addScannedCount(Math.min(ids.length, 20));
+
+    const stories = await Promise.all(
+      ids.slice(0, 16).map(async (id) => {
+        const sRes = await fetchWithTimeout(
+          `https://hacker-news.firebaseio.com/v0/item/${id}.json`,
+          {},
+          4000
+        );
+        if (!sRes.ok) return null;
+        return (await sRes.json()) as {
+          id: number;
+          title?: string;
+          text?: string;
+          score?: number;
+          descendants?: number;
+          time?: number;
+        };
+      })
+    );
+
+    return stories
+      .filter((s): s is NonNullable<typeof s> => {
+        if (
+          !s ||
+          !s.title ||
+          !/^Ask HN:/i.test(s.title.trim()) ||
+          (s.score ?? 0) < 4 ||
+          (s.descendants ?? 0) < 2
+        ) {
+          return false;
+        }
+        const hnThreadUrl = `https://news.ycombinator.com/item?id=${s.id}`;
+        if (excludeUrls?.has(hnThreadUrl)) return false;
+        const blob = `${s.title} ${s.text ?? ""}`;
+        if (ASK_HN_NOISE_PATTERN.test(blob)) return false;
+        return (
+          ASK_HN_SOFTWARE_DOMAIN_PATTERN.test(blob) &&
+          ASK_HN_PAIN_INTENT_PATTERN.test(blob)
+        );
+      })
+      .slice(0, limit)
+      .map((s) => {
+        const hnThreadUrl = `https://news.ycombinator.com/item?id=${s.id}`;
+        return {
+          title: s.title!,
+          summary: s.text ? decodeXmlEntities(s.text).slice(0, 480) : s.title!,
+          url: hnThreadUrl,
+          sourcePlatform: "hackernews" as const,
+          sourceSublabel: "Ask HN 痛点",
+          rawMetric: `💬 ${s.descendants ?? 0} 痛点讨论 · ▲ ${s.score ?? 0}`,
+          publishedAt: s.time
+            ? new Date(s.time * 1000).toISOString()
+            : new Date().toISOString(),
+          launchMeta: {
+            discussionUrl: hnThreadUrl,
+          },
+        };
+      });
+  } catch (err) {
+    console.warn("[Collector] Hacker News Ask HN skipped:", err);
+    return [];
+  }
+}
+
+// ============================================================================
 // 2. Product Hunt 每日新品流
 // ============================================================================
 export async function fetchProductHuntFeed(
@@ -835,18 +1045,127 @@ export async function fetchAcquireListings(
 }
 
 // ============================================================================
-// 6. Reddit（优先可选官方 Script OAuth -> 默认免认证 Arctic Shift 实时镜像 -> HN 痛点兜底）
+// 6. Reddit（创业营收版块 + 真甲方垂直行业痛点版块：可选 OAuth -> Arctic Shift -> HN 兜底）
 // ============================================================================
+export const DEFAULT_REDDIT_SUBREDDITS = [
+  "SaaS",
+  "microsaas",
+  "SomebodyMakeThis",
+  "shopify",
+  "smallbusiness",
+  "Bookkeeping",
+  "AppBusiness",
+] as const;
+
 const REDDIT_JUNK_PATTERN =
   /press a button and money|upvote if you|dm me for free|join my discord|whatsapp group/i;
 
-export async function fetchRedditSubreddits(
-  subreddits = ["SaaS", "microsaas", "SomebodyMakeThis"],
-  perSub = 2,
-  excludeUrls?: Set<string>
-): Promise<RawFetchedItem[]> {
-  const results: RawFetchedItem[] = [];
+const REDDIT_SHOPIFY_NOISE_PATTERN =
+  /\b(roast\s+my\s+store|rate\s+my\s+store|review\s+my\s+store|audit\s+my\s+store|critique\s+my\s+store|feedback\s+on\s+my\s+store|honest\s+feedback|conversion\s+rate\s+below|why\s+no\s+sales|0\s+sales|zero\s+sales|dropship\w*\s+course)\b/i;
 
+const REDDIT_PAIN_SUBS = new Set([
+  "somebodymakethis",
+  "shopify",
+  "smallbusiness",
+  "bookkeeping",
+]);
+
+const REDDIT_STRICT_BUYER_SOFTWARE_SUBS = new Set([
+  "smallbusiness",
+  "bookkeeping",
+]);
+
+const REDDIT_BUYER_SOFTWARE_NOUN_PATTERN =
+  /\b(software|app|apps|tool|tools|plugin|extension|saas|crm|erp|pos|portal|dashboard|platform|api|webhook|zapier|make\.com|quickbooks|qbo|xero|stripe|shopify|woocommerce|excel|spreadsheet|csv|pdf|ocr|invoice|invoicing|billing|bookkeeping|reconcil\w*|inventory|scheduling|booking|dispatch|automation|automate|payroll)\b/i;
+
+const REDDIT_BUYER_PAIN_INTENT_PATTERN =
+  /\b(alternative|any\s+(?:good\s+|reliable\s+)?(?:app|tool|software|plugin|crm|pos|system)|what\s+(?:\w+\s+){0,2}(?:software|app|tool|crm|pos|system)\s+do\s+you\s+use|looking\s+for\s+(?:a\s+|an\s+)?(?:\w+\s+){0,5}(?:software|app|tool|plugin|crm|pos|system|solution|alternative)|recommend\s+(?:a\s+|an\s+)?(?:\w+\s+){0,3}(?:software|app|tool|plugin|crm|pos)|is\s+there\s+(?:a|an)\s+(?:\w+\s+){0,4}(?:app|tool|plugin|software)|tired\s+of|sick\s+of|frustrat\w*|hate\s+using|overpriced|expensive|raised\s+prices?|manual\w*|hours\s+(?:a|every)\s+(?:day|week|month)|copy[\s-]past\w*|nightmare|clunky|bloated|paying\s+\$|wish\s+there)\b/i;
+
+const REDDIT_SHOPIFY_APP_SIGNAL_PATTERN =
+  /\b(app|apps|plugin|software|tool|tools|checkout|bundle|upsell|sync|inventory|abandoned|feed|returns?|shipping\s+rate|erp|crm|invoice|webhook|api|automation|automate|integration)\b/i;
+
+function passesSubredditRelevanceGate(
+  subLower: string,
+  title: string,
+  text: string
+): boolean {
+  if (subLower === "somebodymakethis" && title.trim().length < 18) {
+    return false;
+  }
+  if (REDDIT_STRICT_BUYER_SOFTWARE_SUBS.has(subLower)) {
+    return (
+      REDDIT_BUYER_SOFTWARE_NOUN_PATTERN.test(text) &&
+      REDDIT_BUYER_PAIN_INTENT_PATTERN.test(text)
+    );
+  }
+  if (subLower === "shopify") {
+    if (REDDIT_SHOPIFY_NOISE_PATTERN.test(text)) return false;
+    return (
+      REDDIT_SHOPIFY_APP_SIGNAL_PATTERN.test(text) &&
+      REDDIT_BUYER_PAIN_INTENT_PATTERN.test(text)
+    );
+  }
+  return true;
+}
+
+function computeRedditSignalBoost(subLower: string, text: string): number {
+  if (subLower === "somebodymakethis") {
+    return /\b(pay|tired of|frustrated|wish|manual|spreadsheet|expensive|alternative|automate|extension|app|software|tool)\b/i.test(
+      text
+    )
+      ? 12
+      : 0;
+  }
+  if (REDDIT_PAIN_SUBS.has(subLower)) {
+    let boost = 0;
+    if (REDDIT_BUYER_PAIN_INTENT_PATTERN.test(text)) boost += 14;
+    if (/\$\d|per\s+month|\/mo|overpriced|expensive|alternative/i.test(text)) {
+      boost += 8;
+    }
+    return boost;
+  }
+  return /(\$\d|mrr|arr|revenue|paying|customers?|pricing|churn|seo|launched|competitor|stripe|iap|paywall|retention|arpu|aso|revenuecat|conversion)/i.test(
+    text
+  )
+    ? 15
+    : 0;
+}
+
+function mergeSubredditBuckets(
+  buckets: Array<Array<RawFetchedItem & { rank: number }>>,
+  maxTotal?: number
+): RawFetchedItem[] {
+  if (maxTotal === undefined || maxTotal <= 0) {
+    return buckets
+      .flat()
+      .map(({ rank: _r, ...item }) => item);
+  }
+
+  const maxDepth = Math.max(0, ...buckets.map((b) => b.length));
+  const merged: RawFetchedItem[] = [];
+  for (let depth = 0; depth < maxDepth && merged.length < maxTotal; depth++) {
+    const tier: Array<RawFetchedItem & { rank: number }> = [];
+    for (const bucket of buckets) {
+      if (bucket[depth]) {
+        tier.push(bucket[depth]);
+      }
+    }
+    tier.sort((a, b) => b.rank - a.rank);
+    for (const entry of tier) {
+      if (merged.length >= maxTotal) break;
+      const { rank: _r, ...clean } = entry;
+      merged.push(clean);
+    }
+  }
+  return merged;
+}
+
+export async function fetchRedditSubreddits(
+  subreddits: readonly string[] = DEFAULT_REDDIT_SUBREDDITS,
+  perSub = 2,
+  excludeUrls?: Set<string>,
+  maxTotal?: number
+): Promise<RawFetchedItem[]> {
   // 轨道 1：若用户配置了免费 Reddit Script OAuth 凭据，优先走官方 oauth.reddit.com
   const clientId = process.env.REDDIT_CLIENT_ID?.trim();
   const clientSecret = process.env.REDDIT_CLIENT_SECRET?.trim();
@@ -869,9 +1188,12 @@ export async function fetchRedditSubreddits(
       if (tokenRes.ok) {
         const tokenData = (await tokenRes.json()) as { access_token?: string };
         if (tokenData.access_token) {
+          const oauthBuckets: Array<Array<RawFetchedItem & { rank: number }>> = [];
           for (const sub of subreddits) {
+            const subLower = sub.toLowerCase();
+            const isPainSub = REDDIT_PAIN_SUBS.has(subLower);
             const subRes = await fetchWithTimeout(
-              `https://oauth.reddit.com/r/${sub}/top?t=day&limit=${perSub * 3}`,
+              `https://oauth.reddit.com/r/${sub}/top?t=day&limit=${Math.max(12, perSub * 5)}`,
               {
                 headers: {
                   Authorization: `Bearer ${tokenData.access_token}`,
@@ -897,25 +1219,46 @@ export async function fetchRedditSubreddits(
             };
             const children = listing.data?.children ?? [];
             addScannedCount(children.length);
+            const bucket: Array<RawFetchedItem & { rank: number }> = [];
             for (const c of children) {
               const d = c.data;
+              if (!d.title) continue;
               const url = `https://www.reddit.com${d.permalink}`;
-              if (excludeUrls?.has(url)) continue;
-              results.push({
-                title: d.title,
-                summary: (d.selftext ? decodeXmlEntities(d.selftext) : d.title).slice(0, 500),
+              if (!isSafePublicHttpUrl(url) || excludeUrls?.has(url)) continue;
+              const bodyText = d.selftext ? decodeXmlEntities(d.selftext) : "";
+              const fullBlob = `${d.title} ${bodyText}`;
+              if (REDDIT_JUNK_PATTERN.test(fullBlob)) continue;
+              if (!passesSubredditRelevanceGate(subLower, d.title, fullBlob)) {
+                continue;
+              }
+
+              const ups = d.ups ?? 0;
+              const cmts = d.num_comments ?? 0;
+              const rank =
+                computeRedditSignalBoost(subLower, fullBlob) +
+                ups * 2.5 +
+                cmts * 1.2;
+
+              bucket.push({
+                title: decodeXmlEntities(d.title),
+                summary: (bodyText || decodeXmlEntities(d.title)).slice(0, 500),
                 url,
                 sourcePlatform: "reddit",
                 sourceSublabel: `r/${sub}`,
-                rawMetric: `▲ ${d.ups ?? 0} · 💬 ${d.num_comments ?? 0}`,
+                rawMetric: isPainSub
+                  ? `💬 ${cmts} 讨论 · ▲ ${ups}`
+                  : `▲ ${ups} · 💬 ${cmts}`,
                 publishedAt: d.created_utc
                   ? new Date(d.created_utc * 1000).toISOString()
                   : new Date().toISOString(),
+                rank,
               });
-              if (results.filter((r) => r.sourceSublabel === `r/${sub}`).length >= perSub) break;
             }
+            bucket.sort((a, b) => b.rank - a.rank);
+            oauthBuckets.push(bucket.slice(0, perSub));
           }
-          if (results.length > 0) return results;
+          const oauthMerged = mergeSubredditBuckets(oauthBuckets, maxTotal);
+          if (oauthMerged.length > 0) return oauthMerged;
         }
       }
     } catch (err) {
@@ -923,19 +1266,23 @@ export async function fetchRedditSubreddits(
     }
   }
 
-  // 轨道 2（默认主力）：免 Key 零配置 Arctic Shift 镜像 API（代理与 GitHub Actions 机房 IP 均 200 OK）
-  const afterSec = Math.floor(Date.now() / 1000) - 48 * 3600;
-  await Promise.all(
-    subreddits.map(async (sub) => {
+  // 轨道 2（默认主力）：免 Key 零配置 Arctic Shift 镜像 API（低频垂直版块放宽至 96h 窗口，高频版块保持 48h 避免单页截断）
+  const nowSec = Math.floor(Date.now() / 1000);
+  const lowVolumeSubs = new Set(["somebodymakethis", "bookkeeping"]);
+  const arcticBuckets = await Promise.all(
+    subreddits.map(async (sub): Promise<Array<RawFetchedItem & { rank: number }>> => {
       try {
+        const subLower = sub.toLowerCase();
+        const isPainSub = REDDIT_PAIN_SUBS.has(subLower);
+        const afterSec = nowSec - (lowVolumeSubs.has(subLower) ? 96 : 48) * 3600;
         const apiUrl = `https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=${encodeURIComponent(
           sub
-        )}&after=${afterSec}&limit=60`;
+        )}&after=${afterSec}&limit=100`;
         let res = await fetchWithTimeout(apiUrl, {}, 16000).catch(() => null);
         if (!res || !res.ok) {
           res = await fetchWithTimeout(apiUrl, {}, 16000);
         }
-        if (!res.ok) return;
+        if (!res.ok) return [];
 
         const payload = (await res.json()) as {
           data?: Array<{
@@ -954,8 +1301,6 @@ export async function fetchRedditSubreddits(
         const rawPosts = payload.data ?? [];
         addScannedCount(rawPosts.length);
 
-        const isPainSub = sub.toLowerCase() === "somebodymakethis";
-
         const filtered = rawPosts
           .filter((p) => {
             if (!p.title || p.title.includes("[ Removed by Reddit ]")) return false;
@@ -963,7 +1308,11 @@ export async function fetchRedditSubreddits(
             const body = (p.selftext ?? "").trim();
             if (!body || body === "[removed]" || body === "[deleted]") return false;
             if (body.length < 55 && (p.score ?? 0) < 3) return false;
-            if (REDDIT_JUNK_PATTERN.test(`${p.title} ${body}`)) return false;
+            const blob = `${p.title} ${body}`;
+            if (REDDIT_JUNK_PATTERN.test(blob)) return false;
+            if (!passesSubredditRelevanceGate(subLower, p.title, blob)) {
+              return false;
+            }
 
             const fullUrl = p.permalink
               ? `https://www.reddit.com${p.permalink}`
@@ -973,18 +1322,7 @@ export async function fetchRedditSubreddits(
           })
           .map((p) => {
             const text = `${p.title} ${p.selftext ?? ""}`;
-            const signalBoost = isPainSub
-              ? /\b(pay|tired of|frustrated|wish|manual|spreadsheet|expensive|alternative|automate|extension|app|software|tool)\b/i.test(
-                  text
-                )
-                ? 12
-                : 0
-              : /(\$\d|mrr|arr|revenue|paying|customers?|pricing|churn|seo|launched|competitor|stripe)/i.test(
-                    text
-                  )
-                ? 15
-                : 0;
-
+            const signalBoost = computeRedditSignalBoost(subLower, text);
             const score = p.score ?? 1;
             const comments = p.num_comments ?? 0;
             return {
@@ -995,18 +1333,18 @@ export async function fetchRedditSubreddits(
           .sort((a, b) => b.rank - a.rank)
           .slice(0, perSub);
 
-        for (const { post } of filtered) {
+        return filtered.map(({ post, rank }) => {
           const fullUrl = post.permalink
             ? `https://www.reddit.com${post.permalink}`
             : post.url!;
           const score = post.score ?? 1;
           const comments = post.num_comments ?? 0;
 
-          results.push({
+          return {
             title: decodeXmlEntities(post.title!),
             summary: decodeXmlEntities(post.selftext ?? "").slice(0, 520),
             url: fullUrl,
-            sourcePlatform: "reddit",
+            sourcePlatform: "reddit" as const,
             sourceSublabel: `r/${sub}`,
             rawMetric: isPainSub
               ? `💬 ${comments} 讨论 · ▲ ${score}`
@@ -1014,13 +1352,17 @@ export async function fetchRedditSubreddits(
             publishedAt: post.created_utc
               ? new Date(post.created_utc * 1000).toISOString()
               : new Date().toISOString(),
-          });
-        }
+            rank,
+          };
+        });
       } catch (err) {
         console.warn(`[Collector] Arctic Shift r/${sub} skipped:`, err);
+        return [];
       }
     })
   );
+
+  const results = mergeSubredditBuckets(arcticBuckets, maxTotal);
 
   // 轨道 3：极端情况下双通道均为空，使用 HN Algolia Ask HN / SaaS 痛点帖兜底
   if (results.length === 0) {

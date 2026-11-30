@@ -17,6 +17,7 @@ import {
   computeMergedScannedCount,
   evaluateScheduleGate,
   getShanghaiDateKey,
+  interleaveCandidateStreams,
   MIN_HEALTHY_DAILY_SIGNALS,
 } from "../src/lib/sync-schedule";
 import {
@@ -25,7 +26,9 @@ import {
   fetchTrustMrr,
 } from "../src/lib/collectors/extra-sources";
 import {
+  DEFAULT_REDDIT_SUBREDDITS,
   fetchAcquireListings,
+  fetchHackerNewsAskHN,
   fetchHackerNewsShowHN,
   fetchIndieHackers,
   fetchProductHuntFeed,
@@ -400,7 +403,7 @@ async function main() {
   const syncPlan = buildIncrementalSyncPlan({
     historicalUrls,
     todayRows: Array.from(todayExistingByUrl.values()),
-    defaultAppStoreLimit: 10,
+    defaultAppStoreLimit: 12,
   });
 
   if (syncPlan.isSupplementRun) {
@@ -418,6 +421,7 @@ async function main() {
   const [
     phItems,
     hnItems,
+    askHnItems,
     ihItems,
     acqItems,
     trustItems,
@@ -427,6 +431,7 @@ async function main() {
   ] = await Promise.all([
     fetchProductHuntFeed(4, syncPlan.collectorExcludeUrls),
     fetchHackerNewsShowHN(4, syncPlan.collectorExcludeUrls),
+    fetchHackerNewsAskHN(3, syncPlan.collectorExcludeUrls),
     fetchIndieHackers(4, syncPlan.collectorExcludeUrls),
     fetchAcquireListings(4, syncPlan.collectorExcludeUrls),
     fetchTrustMrr(10, syncPlan.collectorExcludeUrls),
@@ -438,39 +443,39 @@ async function main() {
       : Promise.resolve([]),
     fetchGitHubTrending(10, 4, syncPlan.collectorExcludeUrls),
     fetchRedditSubreddits(
-      ["SaaS", "microsaas", "SomebodyMakeThis"],
+      DEFAULT_REDDIT_SUBREDDITS,
       2,
-      syncPlan.collectorExcludeUrls
+      syncPlan.collectorExcludeUrls,
+      10
     ),
   ]);
 
-  const allRaw = [
-    ...phItems,
-    ...hnItems,
-    ...ihItems,
-    ...acquireOrEmpty(acqItems),
-    ...trustItems,
-    ...appStoreItems,
-    ...githubItems,
-    ...redditItems,
+  const rawStreams = [
+    trustItems,
+    appStoreItems,
+    phItems,
+    hnItems,
+    askHnItems,
+    ihItems,
+    acquireOrEmpty(acqItems),
+    githubItems,
+    redditItems,
   ];
-  const rawScannedTotal = Math.max(getScannedCandidatesCount(), allRaw.length);
+  const totalMatchedCount = rawStreams.reduce((acc, s) => acc + s.length, 0);
+  const rawScannedTotal = Math.max(
+    getScannedCandidatesCount(),
+    totalMatchedCount
+  );
 
   console.log(
-    `📡 已扫描 ${rawScannedTotal} 条海外一手动态，初筛命中 ${allRaw.length} 条 ` +
-      `(PH: ${phItems.length}, ShowHN: ${hnItems.length}, IH: ${ihItems.length}, ` +
-      `Acquire: ${acqItems.length}, TrustMRR: ${trustItems.length}, ` +
+    `📡 已扫描 ${rawScannedTotal} 条海外一手动态，初筛命中 ${totalMatchedCount} 条 ` +
+      `(PH: ${phItems.length}, ShowHN: ${hnItems.length}, AskHN: ${askHnItems.length}, ` +
+      `IH: ${ihItems.length}, Acquire: ${acqItems.length}, TrustMRR: ${trustItems.length}, ` +
       `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditItems.length})`
   );
 
-  const uniqueMap = new Map<string, (typeof allRaw)[number]>();
-  for (const item of allRaw) {
-    if (!uniqueMap.has(item.url)) {
-      uniqueMap.set(item.url, item);
-    }
-  }
-
-  const deduped = Array.from(uniqueMap.values()).slice(0, 65);
+  // 按各信源内部排序执行轮询交错合并（Round-Robin Interleave），杜绝尾部痛点源被切片误伤
+  const deduped = interleaveCandidateStreams(rawStreams, 72);
   const newlyDistilled: SignalItem[] = [];
   let llmCallIndex = 0;
   let llmAttempted = 0;

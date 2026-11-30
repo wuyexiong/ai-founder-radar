@@ -51,13 +51,13 @@
 | 信源平台 | 信号类型 | 采集方式 | 核心商业看点 |
 | :--- | :--- | :--- | :--- |
 | **TrustMRR** | 实名验证营收 | 公开榜单与在售项目提取 | Stripe / Polar / RevenueCat 官方流水验证的真实 `$MRR` 与 SaaS 挂牌叫价倍数 |
-| **App Store（美区 & 日区）** | 出海内购黑马 | Apple iTunes 畅销榜 JSON | 美/日区效率榜（`6007`）与工具榜（`6002`）畅销排行，自动过滤大厂，专挖订阅制独立黑马 |
+| **App Store（美区 & 日区）** | 出海内购黑马 | Apple iTunes 六大畅销榜 JSON | 覆盖美/日区效率（`6007`）、工具（`6002`）、摄影录像（`6008`）、健康健美（`6013`）、教育（`6017`）与商务（`6000`）六大高内购畅销榜，自动剔除大厂与硬件配套 App |
 | **Product Hunt** | 每日新品首发 | 官方 Atom / RSS 源 | 当日高票 SaaS 工具、自动化工作流与垂直场景 AI 新品 |
-| **Hacker News (`Show HN`)** | 极客早期产品 | HN Algolia 官方检索接口 | 具备产品化与变现潜力的开发者原创工具与高热度早期 MVP |
+| **Hacker News (`Show` & `Ask HN`)** | 极客产品与 B2B 痛点 | HN Algolia + Firebase 接口 | 双轨抓取具备变现潜力的 `Show HN` 原创工具，以及 `Ask HN` 技术决策者求购/平替痛点帖与高赞回答 |
 | **GitHub Trending + 7 日新锐** | 开源商业化切口 | 每日飙升榜 + Search API | 当日飙升仓库 + 近 7 天新诞生的高星宽松协议（MIT/Apache）AI 与效率工具 |
 | **Indie Hackers** | 实战变现复盘 | 社区热门帖提取 | 独立开发者从 0 到 `$10k+ MRR` 的冷启动获客拆解、定价实验与踩坑复盘 |
 | **Acquire.com** | 盈利项目估值 | 公开挂牌精选 | 已盈利微型 SaaS 的年化营收（ARR）、净利润率与出售估值倍数 |
-| **Reddit 创业与许愿版块** | 海外痛点许愿池 | `r/SaaS`、`r/microsaas`、`r/SomebodyMakeThis` | 海外真实用户吐槽现有软件涨价/难用、明确求付费平替的高意向痛点信号 |
+| **Reddit（7 大创业与真甲方版块）** | 行业甲方痛点与变现 | `r/shopify`、`r/smallbusiness`、`r/Bookkeeping`、`r/SomebodyMakeThis`、`r/SaaS`、`r/microsaas`、`r/AppBusiness` | 海外跨境卖家、小微老板与财税从业者求插件/嫌贵吐槽的高意向甲方需求，叠加移动内购与 SaaS 复盘 |
 
 ---
 
