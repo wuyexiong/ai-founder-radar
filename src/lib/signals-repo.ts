@@ -1387,7 +1387,7 @@ export async function searchSignalsCorpus(
 
 const VALID_SIGNAL_ID_RE = /^sig-[a-zA-Z0-9_-]{2,80}$/;
 export const SITEMAP_SIGNALS_LIMIT = 5000;
-export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
+export const STATIC_PREBUILD_SIGNALS_LIMIT = 500;
 
 export function isValidSignalId(
   value: string | undefined | null

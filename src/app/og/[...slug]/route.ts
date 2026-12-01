@@ -21,9 +21,14 @@ import {
 
 const OG_CACHE_CONTROL =
   "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
+const OG_SIGNAL_ARCHIVE_CACHE_CONTROL =
+  "public, max-age=86400, s-maxage=2592000, stale-while-revalidate=2592000";
 
-function withOgCacheHeaders(res: Response): Response {
-  res.headers.set("Cache-Control", OG_CACHE_CONTROL);
+function withOgCacheHeaders(
+  res: Response,
+  cacheControl = OG_CACHE_CONTROL
+): Response {
+  res.headers.set("Cache-Control", cacheControl);
   return res;
 }
 
@@ -159,7 +164,8 @@ export async function GET(
         headline: detail.item.title || detail.item.titleOrig,
         subheadline: detail.item.businessSignal || detail.item.whatItIs,
         items: [detail.item],
-      })
+      }),
+      OG_SIGNAL_ARCHIVE_CACHE_CONTROL
     );
   }
 

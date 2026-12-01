@@ -62,6 +62,15 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: securityHeaders,
       },
+      {
+        source: "/:locale(en|zh|zh-TW|ja)/signal/:id",
+        headers: [
+          {
+            key: "CDN-Cache-Control",
+            value: "public, s-maxage=2592000, stale-while-revalidate=2592000",
+          },
+        ],
+      },
     ];
   },
 };

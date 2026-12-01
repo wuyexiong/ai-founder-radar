@@ -44,7 +44,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": "text/markdown; charset=utf-8",
-      "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800",
+      "Cache-Control": "public, s-maxage=2592000, stale-while-revalidate=2592000",
       "X-Robots-Tag": "noindex",
       Link: `<${canonicalHtmlUrl}>; rel="canonical"`,
     },

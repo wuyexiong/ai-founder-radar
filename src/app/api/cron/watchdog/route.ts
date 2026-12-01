@@ -1,14 +1,8 @@
 import { eq } from "drizzle-orm";
-import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { getDb, hasDatabaseConfigured } from "@/db";
 import { dailyStats } from "@/db/schema";
-import { LOCALES } from "@/i18n/config";
-import {
-  isAuthorizedRevalidateToken,
-  SIGNALS_CORPUS_CACHE_TAG,
-} from "@/lib/revalidate";
-import { clearSignalsRepoMemoryCache } from "@/lib/signals-repo";
+import { isAuthorizedRevalidateToken } from "@/lib/revalidate";
 import {
   getShanghaiDateKey,
   MIN_HEALTHY_DAILY_SIGNALS,
@@ -96,16 +90,7 @@ async function handleWatchdog(request: NextRequest) {
     request.nextUrl.searchParams.get("dryRun") === "true";
 
   if (selectedCount >= MIN_HEALTHY_DAILY_SIGNALS && !isDryRunDispatch) {
-    clearSignalsRepoMemoryCache();
-    try {
-      revalidateTag(SIGNALS_CORPUS_CACHE_TAG);
-      for (const loc of LOCALES) {
-        revalidatePath(`/${loc}`);
-      }
-    } catch {
-      // Standalone test runtime without Next.js incrementalCache store
-    }
-
+    // 站点今日同步已健康达标时保持纯只读检查（零缓存失效），避免每日 09:25 BJT 冗余清空全站语料与专题缓存
     return NextResponse.json(
       {
         ok: true,

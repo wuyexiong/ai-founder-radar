@@ -28,6 +28,7 @@ Vercel meters ISR and Data Cache writes in **8 KB write units** (rolling 30-day 
    - Next.js `<Link>` prefetches RSC payloads automatically on viewport intersection, triggering massive runtime ISR writes for unbuilt routes even when visitors never click.
    - Every `<Link>` rendered inside list cards (`SignalCard`), benchmark tables (`HubBenchmarkTable`), leaderboards, language switchers, or hub directories pointing to `/[locale]/signal/[id]`, `/[locale]/topic/[tag]`, `/[locale]/source/[platform]`, or `/[locale]/daily/[date]` MUST explicitly include `prefetch={false}`.
 
-4. **Control Data Cache Frequency & Client Component Payload Size**
-   - Keep `CORPUS_CACHE_REVALIDATE_SECONDS >= 43200` (12h+) in `src/lib/signals-repo.ts`, and keep Hub route `revalidate >= 43200` (`topic/[tag]`, `source/[platform]`). Freshness on publish is driven by on-demand `revalidateTag("signals-corpus")` in `radar:sync`, not short polling intervals.
+4. **Control Data Cache Frequency, Closed-Enum `dynamicParams`, & Payload Size**
+   - Keep `CORPUS_CACHE_REVALIDATE_SECONDS >= 43200` (12h+) in `src/lib/signals-repo.ts`, and keep Hub/Feed/LLMs route `revalidate >= 43200` (`topic/[tag]`, `source/[platform]`, `feed.xml`, `llms*.txt`). Freshness on publish is driven by on-demand `revalidateTag("signals-corpus")` + `collectRevalidatePaths` in `radar:sync`, not short polling intervals or read-only `watchdog` checks.
+   - Closed-enum routes (`[locale]/layout.tsx`, `topic/[tag]/page.tsx`, `source/[platform]/page.tsx`) MUST keep `export const dynamicParams = false` so unknown scanner paths return static 404s at the CDN edge with zero Serverless CPU / ISR cost.
    - Trim props passed across Server-to-Client (`"use client"`) boundaries: every extra 8 KB serialized into HTML + RSC Flight payload costs additional ISR Write units per page.

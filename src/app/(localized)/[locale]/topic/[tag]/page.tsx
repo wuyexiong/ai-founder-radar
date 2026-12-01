@@ -11,7 +11,7 @@ import {
 import { getTopicHubPayload } from "@/lib/signals-repo";
 
 export const revalidate = 43200; // 12 小时静态缓存（新信号入库时由 /api/revalidate 按需秒级刷新）
-export const dynamicParams = true;
+export const dynamicParams = false;
 
 export function generateStaticParams() {
   const params: Array<{ locale: string; tag: string }> = [];

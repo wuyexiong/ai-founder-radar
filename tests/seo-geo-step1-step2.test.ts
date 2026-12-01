@@ -560,6 +560,29 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         /<Link[\s\S]*?href=\{rowHref\}[\s\S]*?prefetch=\{false\}/,
         "HubBenchmarkTable row links must disable viewport prefetch"
       );
+
+      for (const closedEnumRoute of [
+        "src/app/(localized)/[locale]/layout.tsx",
+        "src/app/(localized)/[locale]/topic/[tag]/page.tsx",
+        "src/app/(localized)/[locale]/source/[platform]/page.tsx",
+      ]) {
+        const src = readFileSync(resolve(process.cwd(), closedEnumRoute), "utf8");
+        assert.match(
+          src,
+          /export\s+const\s+dynamicParams\s*=\s*false\b/,
+          `${closedEnumRoute} must lock dynamicParams = false to block scanner CPU/ISR waste`
+        );
+      }
+
+      const watchdogSource = readFileSync(
+        resolve(process.cwd(), "src/app/api/cron/watchdog/route.ts"),
+        "utf8"
+      );
+      assert.equal(
+        watchdogSource.includes("revalidateTag"),
+        false,
+        "Watchdog health check must not purge signals-corpus tag when already healthy"
+      );
     });
 
     it("warms DB corpus cache idempotently on startup and renders zero-CJK accessible loading.tsx skeletons across all route families", async () => {
