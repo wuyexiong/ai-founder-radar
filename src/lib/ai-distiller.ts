@@ -245,7 +245,9 @@ async function callGeminiPrompt<T>(
       }
 
       if (!res.ok) break;
-      const data = await res.json();
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (text) {
         const parsed = extractJsonGeneric<T>(text);
@@ -309,7 +311,9 @@ async function callOpenAICompatiblePrompt<T>(
     }
 
     if (!res.ok) return null;
-    const data = await res.json();
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
     const text = data?.choices?.[0]?.message?.content;
     return text ? extractJsonGeneric<T>(text) : null;
   }

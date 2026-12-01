@@ -419,7 +419,10 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
           publisher: { "@id": string };
           about?: { "@type": string; name: string; url?: string };
         };
-        assert.ok(articleNode.image.includes(`/og/${locale}/signal/`));
+        assert.ok(
+          articleNode.image.startsWith("https://radar.aibuildon.com/og-card-") &&
+            articleNode.image.endsWith(".png")
+        );
         assert.equal(
           articleNode.author["@id"],
           "https://radar.aibuildon.com/#organization"
@@ -500,11 +503,12 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
   });
 
   describe("5. Cold-Start Speedups, Startup Pre-Warm & Dual-Theme Route Skeletons (loading.tsx)", () => {
-    it("enables Turbopack dev script, lucide-react optimizePackageImports, fetch_types=false, and composite DB index", () => {
+    it("enables vinext Vite dev/build scripts, lucide-react optimizePackageImports, fetch_types=false, and composite DB index", () => {
       const pkg = JSON.parse(
         readFileSync(resolve(process.cwd(), "package.json"), "utf8")
       ) as { scripts?: Record<string, string> };
-      assert.ok(pkg.scripts?.dev?.includes("--turbopack"));
+      assert.ok(pkg.scripts?.dev?.includes("vite"));
+      assert.ok(pkg.scripts?.build?.includes("vite build"));
       assert.ok(
         nextConfig.experimental?.optimizePackageImports?.includes("lucide-react")
       );
@@ -566,8 +570,18 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         "HubBenchmarkTable row links must disable viewport prefetch"
       );
 
+      // Parent localized layout MUST NOT set dynamicParams = false (so legacy /en/signal/sig-<hash> & long-tail signals dynamically resolve & 308 redirect)
+      const localeLayoutSrc = readFileSync(
+        resolve(process.cwd(), "src/app/(localized)/[locale]/layout.tsx"),
+        "utf8"
+      );
+      assert.equal(
+        /export\s+const\s+dynamicParams\s*=\s*false\b/.test(localeLayoutSrc),
+        false,
+        "Parent [locale]/layout.tsx must NOT set dynamicParams = false"
+      );
+
       for (const closedEnumRoute of [
-        "src/app/(localized)/[locale]/layout.tsx",
         "src/app/(localized)/[locale]/topic/[tag]/page.tsx",
         "src/app/(localized)/[locale]/source/[platform]/page.tsx",
       ]) {
@@ -575,7 +589,7 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         assert.match(
           src,
           /export\s+const\s+dynamicParams\s*=\s*false\b/,
-          `${closedEnumRoute} must lock dynamicParams = false to block scanner CPU/ISR waste`
+          `${closedEnumRoute} must lock dynamicParams = false to block scanner CPU waste`
         );
       }
 

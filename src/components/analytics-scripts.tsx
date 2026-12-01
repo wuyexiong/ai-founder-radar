@@ -3,6 +3,7 @@ import Script from "next/script";
 const SAFE_GA_ID_RE = /^[A-Za-z0-9-]+$/;
 const SAFE_CLARITY_ID_RE = /^[A-Za-z0-9]+$/;
 const SAFE_POSTHOG_KEY_RE = /^[A-Za-z0-9_-]+$/;
+const SAFE_CF_BEACON_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 function sanitizeHttpsOrigin(raw: string | undefined, fallback: string): string {
   if (!raw) return fallback;
@@ -15,7 +16,6 @@ function sanitizeHttpsOrigin(raw: string | undefined, fallback: string): string 
 }
 
 export function AnalyticsScripts() {
-  const isVercel = process.env.VERCEL === "1";
   const rawGaId = process.env.NEXT_PUBLIC_GA_ID?.trim();
   const gaId = rawGaId && SAFE_GA_ID_RE.test(rawGaId) ? rawGaId : undefined;
   const rawClarityId = process.env.NEXT_PUBLIC_CLARITY_ID?.trim();
@@ -32,16 +32,23 @@ export function AnalyticsScripts() {
     process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim(),
     "https://us.i.posthog.com"
   );
+  const rawCfBeaconToken = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN?.trim();
+  const cfBeaconToken =
+    rawCfBeaconToken && SAFE_CF_BEACON_TOKEN_RE.test(rawCfBeaconToken)
+      ? rawCfBeaconToken
+      : undefined;
 
   return (
     <>
-      {isVercel && (
+      {cfBeaconToken && (
         <Script
-          id="vercel-analytics"
-          src="/_vercel/insights/script.js"
+          id="cloudflare-web-analytics"
+          src="https://static.cloudflareinsights.com/beacon.min.js"
+          data-cf-beacon={JSON.stringify({ token: cfBeaconToken })}
           strategy="afterInteractive"
         />
       )}
+
       {gaId && (
         <>
           <Script

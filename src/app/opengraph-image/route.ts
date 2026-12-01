@@ -1,17 +1,14 @@
-import { renderRadarOgImage } from "@/lib/og-renderer";
+import type { NextRequest } from "next/server";
+import { serveStaticBrandOgImage } from "@/lib/og-renderer";
 
-export const revalidate = 43200;
+export const revalidate = 2592000;
 
-export async function GET() {
-  const response = renderRadarOgImage({
-    kind: "default",
-    headline: "5-Minute Daily Micro-SaaS, Verified MRR & Pain Point Radar",
-    subheadline:
-      "Distilled from TrustMRR, App Store, Product Hunt, Show HN, GitHub, Indie Hackers, Acquire & Reddit into founder playbooks.",
+const OG_ROOT_CACHE_CONTROL =
+  "public, max-age=86400, s-maxage=2592000, stale-while-revalidate=2592000";
+
+export async function GET(request?: NextRequest) {
+  return serveStaticBrandOgImage({
+    request,
+    cacheControl: OG_ROOT_CACHE_CONTROL,
   });
-  response.headers.set(
-    "Cache-Control",
-    "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
-  );
-  return response;
 }

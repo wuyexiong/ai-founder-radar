@@ -4,7 +4,10 @@ import type { getDb } from "@/db";
 import { newsletterSubscribers } from "@/db/schema";
 import { getSiteUrl, isValidLocale, type Locale } from "@/i18n/config";
 import { toSafeHttpUrl } from "@/lib/utils";
-import { deriveTraditionalFields, toTraditionalTw } from "@/lib/zh-convert";
+import {
+  deriveTraditionalFieldsLight,
+  toTraditionalTwLight,
+} from "@/lib/zh-tw-light";
 import type {
   LocalizedSignalFields,
   SignalItem,
@@ -63,8 +66,8 @@ export function normalizeAndValidateEmail(raw: unknown): string | null {
 
 export function extractTrustedClientIp(headers: Headers): string {
   const candidates = [
-    headers.get("x-vercel-forwarded-for"),
     headers.get("cf-connecting-ip"),
+    headers.get("x-vercel-forwarded-for"),
     headers.get("x-real-ip"),
     headers.get("x-forwarded-for"),
   ];
@@ -397,7 +400,7 @@ function localizeCardForDigest(
 
   if (locale === "zh") return base;
   if (locale === "zh-TW") {
-    return item.translations?.["zh-TW"] ?? deriveTraditionalFields(base);
+    return item.translations?.["zh-TW"] ?? deriveTraditionalFieldsLight(base);
   }
   if (locale === "en") {
     return (
@@ -423,7 +426,7 @@ function localizeSummaryForDigest(
 ): string {
   if (locale === "zh") return summaryZh;
   if (locale === "zh-TW") {
-    return translations?.["zh-TW"] || toTraditionalTw(summaryZh);
+    return translations?.["zh-TW"] || toTraditionalTwLight(summaryZh);
   }
   if (locale === "en") {
     return (

@@ -6,6 +6,7 @@ import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { trackRadarEvent } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
+import { TurnstileField } from "./turnstile-field";
 
 export type NewsletterPlacement = "sidebar" | "inline" | "detail";
 
@@ -31,6 +32,8 @@ export function NewsletterSubscribeCard({
 }) {
   const [emailInput, setEmailInput] = useState("");
   const [honeypot, setHoneypot] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [status, setStatus] = useState<SubscribeUiStatus>("idle");
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -47,6 +50,7 @@ export function NewsletterSubscribeCard({
           email: trimmed,
           locale,
           website: honeypot,
+          ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -81,6 +85,8 @@ export function NewsletterSubscribeCard({
       } else if (data?.code === "DB_NOT_CONFIGURED") {
         setStatus("local_demo");
       } else {
+        setTurnstileToken("");
+        setTurnstileResetNonce((n) => n + 1);
         setStatus("error");
         trackRadarEvent("newsletter_submit", {
           locale,
@@ -89,6 +95,8 @@ export function NewsletterSubscribeCard({
         });
       }
     } catch {
+      setTurnstileToken("");
+      setTurnstileResetNonce((n) => n + 1);
       setStatus("error");
       trackRadarEvent("newsletter_submit", {
         locale,
@@ -216,6 +224,12 @@ export function NewsletterSubscribeCard({
                   : dict.newsletterCta}
               </button>
             </div>
+            <TurnstileField
+              action="newsletter_subscribe"
+              active={emailInput.trim().length > 0}
+              resetNonce={turnstileResetNonce}
+              onTokenChange={setTurnstileToken}
+            />
             {status === "rate_limited" && (
               <p className="text-[11px] text-amber-700 dark:text-amber-400">
                 {dict.newsletterRateLimited}

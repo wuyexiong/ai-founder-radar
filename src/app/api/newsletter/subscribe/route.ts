@@ -15,6 +15,7 @@ import {
   SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
   SUBSCRIBE_RATE_WINDOW_MS,
 } from "@/lib/newsletter";
+import { verifyOptionalTurnstileToken } from "@/lib/turnstile";
 
 export async function POST(request: NextRequest) {
   const ip = extractTrustedClientIp(request.headers);
@@ -63,6 +64,20 @@ export async function POST(request: NextRequest) {
     typeof payload.locale === "string" && isValidLocale(payload.locale)
       ? payload.locale
       : DEFAULT_LOCALE;
+
+  // 可选的 Cloudflare Turnstile 令牌验证（配置 TURNSTILE_SECRET_KEY 时强制校验，防止脚本刷爆 Resend 每日 100 封免费额度）
+  const turnstileCheck = await verifyOptionalTurnstileToken({
+    payload,
+    headers: request.headers,
+    clientIp: ip,
+    expectedAction: "newsletter_subscribe",
+  });
+  if (!turnstileCheck.ok) {
+    return NextResponse.json(
+      { ok: false, code: turnstileCheck.code },
+      { status: turnstileCheck.status }
+    );
+  }
 
   const db = getDb();
   if (!db || !hasDatabaseConfigured()) {

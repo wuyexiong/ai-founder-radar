@@ -22,6 +22,7 @@ import {
   type FeedbackType,
 } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
+import { TurnstileField } from "./turnstile-field";
 
 type FeedbackSubmitStatus =
   | "idle"
@@ -59,6 +60,8 @@ export function FeedbackModal({
   const [message, setMessage] = useState("");
   const [contact, setContact] = useState("");
   const [honeypot, setHoneypot] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [status, setStatus] = useState<FeedbackSubmitStatus>("idle");
 
   useEffect(() => {
@@ -86,6 +89,8 @@ export function FeedbackModal({
 
   const resetFormForAnother = () => {
     setMessage("");
+    setTurnstileToken("");
+    setTurnstileResetNonce((n) => n + 1);
     setStatus("idle");
     setTimeout(() => {
       textareaRef.current?.focus();
@@ -128,6 +133,7 @@ export function FeedbackModal({
           pagePath,
           locale,
           website: honeypot,
+          ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
 
@@ -156,6 +162,8 @@ export function FeedbackModal({
       } else if (data?.code === "INVALID_MESSAGE") {
         setStatus("too_short");
       } else {
+        setTurnstileToken("");
+        setTurnstileResetNonce((n) => n + 1);
         setStatus("error");
         trackRadarEvent("feedback_submit", {
           locale,
@@ -164,6 +172,8 @@ export function FeedbackModal({
         });
       }
     } catch {
+      setTurnstileToken("");
+      setTurnstileResetNonce((n) => n + 1);
       setStatus("error");
       trackRadarEvent("feedback_submit", {
         locale,
@@ -348,6 +358,12 @@ export function FeedbackModal({
                 className="h-8.5 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-100 dark:focus:border-blue-500 dark:focus:bg-slate-900"
               />
             </div>
+
+            <TurnstileField
+              action="feedback_submit"
+              resetNonce={turnstileResetNonce}
+              onTokenChange={setTurnstileToken}
+            />
 
             {/* 状态错误提示 */}
             {status === "too_short" && (

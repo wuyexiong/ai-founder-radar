@@ -1,45 +1,50 @@
-# AI Founder Radar — Agent Engineering Guidelines
+# AI Founder Radar — Agent Engineering Guidelines ($0 Cloudflare + Supabase + GitHub Actions)
 
 ## Project Overview & Stack
-- **Stack**: Next.js 15 App Router, React 19, TypeScript, Tailwind CSS v4, Drizzle ORM + Supabase PostgreSQL (`local-signals.json` offline fallback).
-- **Locales**: Symmetric 4-locale architecture (`en`, `zh`, `zh-TW`, `ja`). Never leak CJK characters into `en` copy, metadata, JSON-LD, or shared route skeletons.
-- **Deployment Tier**: Hosted on **Vercel Hobby** — strictly respect Hobby plan limits (rolling 30-day **200K ISR Writes** hard cap; max **1 daily Vercel Cron** in `vercel.json`).
+- **Web & Edge Runtime**: `vinext` (Next.js App Router API surface on Vite 8) + React 19 + TypeScript + Tailwind CSS v4, deployed to **Cloudflare Workers Free (`workerd` + Workers Static Assets)** via `wrangler.jsonc` & `worker/index.ts`.
+- **Database & Mailer**: Drizzle ORM + **Cloudflare Hyperdrive Free** (`env.HYPERDRIVE` pooling over IPv6 to **Supabase PostgreSQL Free** Direct port `5432`, `local-signals.json` offline fallback) + **Resend Free** (transactional confirmation & daily digest).
+- **Offline Ingestion Pipeline**: **GitHub Actions** (`.github/workflows/radar-cron.yml` + `scripts/sync-radar.ts` on Node.js 24) handling twice-daily multi-source scraping, LLM distillation, `opencc-js` (`cn -> twp`) pre-computation, IndexNow pings, and targeted cache invalidation.
+- **Locales**: Symmetric 4-locale architecture (`en`, `zh`, `zh-TW`, `ja`). Never leak CJK characters into `en` copy, metadata, JSON-LD, Markdown Twins (`.md`), `llms*.txt`, or shared route skeletons.
 
 ## Verification Commands
+- Generate Worker & Runtime Types: `npm run cf-typegen`
 - Typecheck: `./node_modules/.bin/tsc --noEmit` (or `npm run typecheck`)
-- Full Unit Tests: `node --import tsx --test tests/*.test.ts` (or `npm test`)
-- Production Build: `./node_modules/.bin/next build` (or `npm run build`)
+- Full Unit Tests: `TMPDIR=/tmp node --import tsx --test tests/*.test.ts` (or `npm test`)
+- Production Worker Build: `TMPDIR=/tmp ./node_modules/.bin/vite build` (or `npm run build`)
+- Local `workerd` Preview: `npm run preview` (`wrangler dev --config dist/server/wrangler.json`)
 
-## Hard Guardrails: Vercel ISR Writes & Caching (CRITICAL)
+---
 
-Vercel meters ISR and Data Cache writes in **8 KB write units** (rolling 30-day 200K cap on Hobby; exceeding pauses production). Follow all 4 rules strictly whenever touching routes, caching, revalidation, or navigation links:
+## Six Golden Rules for $0 Operations (CRITICAL — Always Active)
 
-1. **Never Mass-Invalidate Archival Signal Detail, Daily Archive, or Untouched Hub Pages**
-   - `src/app/api/revalidate/route.ts` MUST NEVER call `revalidatePath("/[locale]/signal/[id]", "page")`.
-   - When `dateKey` / `topics` / `sources` are provided by `radar:sync`, revalidate only targeted `dateKey` / `previousDateKey` archive paths and touched `topic`/`source` hub paths (`collectRevalidatePaths`) — do not mass-invalidate all historical `/[locale]/daily/[date]` or all 80 hub pages.
-   - Keep `export const revalidate = 2592000` (30 days) on `src/app/(localized)/[locale]/signal/[id]/page.tsx`, `src/app/(localized)/[locale]/daily/[date]/page.tsx`, and `src/app/md/[...slug]/route.ts`.
+Cloudflare Workers Free (`10ms CPU / invocation`, `128 MB memory`, `100,000 dynamic Worker requests/day`, `20,000 static files`), Supabase Free (`500 MB DB`, `5 GB Egress/month`), Resend Free (`100 emails/day`, `3,000/month`), and GitHub Actions have strict hard limits. Enforce all 6 rules on every code, route, database, and CI change:
 
-2. **Never Leak Shared `unstable_cache` Tags or Short TTLs onto Archival or Hub Routes**
-   - In Next.js App Router, calling `unstable_cache(..., { revalidate, tags: ["signals-corpus"] })` inside a Server Component attaches `"signals-corpus"` to that page's `x-next-cache-tags` and causes `revalidateTag("signals-corpus")` to mass-wipe Full Route Cache entries.
-   - `getSignalDetailPayload`, `getRadarPayload(..., isArchiveRoute = true)`, `getTopicHubPayload`, `getSourceHubPayload`, and `warmRadarCorpusOnStartup` in `src/lib/signals-repo.ts` MUST keep `{ skipPersistentCache: true }` (in-process memory cache + in-flight deduplication only, zero `unstable_cache` calls).
-   - After build changes, verify `.next/server/app/*/signal/*.meta`, `.next/server/app/*/daily/*.meta`, `.next/server/app/*/topic/*.meta`, and `.next/server/app/*/source/*.meta` contain **zero** `signals-corpus` entries.
+### 1. Strict `10ms CPU` & `128 MB Memory` Front-Store / Back-Factory Separation
+- **Heavy Compute Runs Strictly Offline in GitHub Actions**: Multi-source HTML/XML parsing, LLM commercial distillation, `opencc-js` (`cn -> twp`) dictionary initialization, and batch email generation MUST execute only in offline CLI scripts (`scripts/sync-radar.ts`), NEVER inside `workerd` HTTP handlers.
+- **Zero Dynamic Image Rendering in Workers**: Never import `next/og`, `@vercel/og`, `satori`, `resvg`, or `sharp` in Web/Worker code (a single Satori/Resvg render consumes ~1,200ms CPU and triggers Cloudflare `Error 1102`). Serve pre-rendered brand OG cards (`public/og-card-*.png`) and icons (`public/apple-icon.png`, `public/icon.svg`) via **Workers Static Assets** (`< 0.1ms` fallback in `/og/[...slug]`).
+- **Zero `opencc-js` in Worker Bundle**: Read pre-persisted `translations["zh-TW"]` and `summaryTranslations["zh-TW"]` from Supabase / `local-signals.json`, using `src/lib/zh-tw-light.ts` (`< 0.05ms` static map) only as a lightweight fallback. Verify `dist/server/**/*.js` contains zero `opencc`, `satori`, or `resvg` modules after build changes.
 
-3. **Always Set `prefetch={false}` on `<Link>` Components**
-   - Next.js `<Link>` prefetches RSC payloads automatically on viewport intersection, triggering massive runtime ISR writes for unbuilt routes even when visitors never click.
-   - Every `<Link>` rendered across cards, tables, leaderboards, date pickers, language switchers, breadcrumbs, or hub directories MUST explicitly include `prefetch={false}`.
+### 2. Tiered Storage & Edge Caching (Never Use Workers KV for Page Caching)
+- **Workers Static Assets (`0` Worker Quota)**: Serve all client JS/CSS bundles (`/_next/static/*`), icons, OG cards, and static verification files directly from `dist/client` via Workers Static Assets (`html_handling: "none"`, `not_found_handling: "none"`). **NEVER set global `run_worker_first: ["/*"]`**, and keep total static files well under the `20,000` free-tier limit.
+- **Workers Cache / Cache API (`caches.default`) + Standard `Cache-Control` / `CDN-Cache-Control`**:
+  - **NEVER store HTML/RSC page caches in Workers KV** (Workers KV Free allows only `1,000 writes/day`). Use `caches.default` + HTTP `Cache-Control` / `CDN-Cache-Control` headers (`src/lib/edge-cache.ts` + `worker/index.ts`), reserving R2 for future object blobs and KV strictly for low-write config if ever needed.
+  - **30-Day Edge Cache (`s-maxage=2592000, stale-while-revalidate=2592000`)**: Signal detail pages (`/[locale]/signal/[id]`, including `308` legacy short-link redirects), Markdown Twins (`/[locale]/signal/[id].md`, `/md/[...slug]`), daily archives (`/[locale]/daily/[date]`), `/about`, `/privacy`, and `/og/*`.
+  - **12-Hour Edge Cache (`s-maxage=43200, stale-while-revalidate=86400`)**: Localized homepages (`/[locale]`), Topic Hubs (`topic/[tag]`), Source Hubs (`source/[platform]`), Sitemaps (`/sitemap.xml`, `/sitemaps/*.xml`), RSS feeds (`/[locale]/feed.xml`), and `llms*.txt`.
+- **Targeted Purge Only**: On `radar:sync` completion, `/api/revalidate` purges only affected homepages, `dateKey` / `previousDateKey` archives, touched `topic` / `source` hubs, sitemaps, feeds, and `llms*.txt` from `caches.default` (plus optional batched `<= 30` URL calls to Cloudflare Zone Purge API when `CF_ZONE_ID` + `CF_CACHE_PURGE_TOKEN` are set). Never mass-purge archival `/[locale]/signal/[id]` pages.
 
-4. **Control Data Cache Frequency, Closed-Enum `dynamicParams`, Supabase Egress & Payload Size**
-   - Keep `CORPUS_CACHE_REVALIDATE_SECONDS >= 43200` (12h+) in `src/lib/signals-repo.ts`, and keep Home/Hub/Feed/LLMs/Sitemap route `revalidate >= 43200` (`[locale]/page.tsx`, `topic/[tag]`, `source/[platform]`, `feed.xml`, `llms*.txt`, `sitemap*.xml`). Freshness on publish is driven by on-demand `revalidateTag("signals-corpus")` + `collectRevalidatePaths` in `radar:sync`, not short polling intervals or read-only `watchdog` checks.
-   - Closed-enum routes (`[locale]/layout.tsx`, `topic/[tag]/page.tsx`, `source/[platform]/page.tsx`) MUST keep `export const dynamicParams = false` (and `/og/[...slug]` must return fast 404s on invalid slugs) so unknown scanner paths cost zero Serverless CPU / ISR writes.
-   - Trim props passed across Server-to-Client (`"use client"`) boundaries (`trimRadarPayloadForClient` / `trimSignalDetailPayloadForClient`) and project lightweight columns instead of full `translations` JSONB on wide Supabase scans.
+### 3. Per-Request `workerd` TCP Lifecycle & Cloudflare Hyperdrive (Zero Cross-Request Socket Reuse)
+- **Forbid `globalThis` Socket Pooling in `workerd`**: Reusing a `postgres()` TCP socket or `keep_alive` timer across different Worker requests triggers `Error: Cannot perform I/O on behalf of a different request`.
+- **Hyperdrive + Streaming-Safe Request Scope**: Wrap every Worker `fetch` and `scheduled` execution in `runWithRequestScope` (`src/db/index.ts`), passing `env.HYPERDRIVE?.connectionString` (keep Hyperdrive SQL query cache `disabled: true` so `/api/revalidate` reads fresh rows immediately, and keep `prepare: true` default on Hyperdrive). Release per-request `postgres()` clients only after any streaming `Response` `ReadableStream` flushes/cancels via `ctx.waitUntil(client.end({ timeout: 1 }))`. Never share in-flight I/O Promises across concurrent Worker requests.
 
-## Zero-Cost Indie Architecture Principles (Always Active)
+### 4. Narrow-Column Indexed Queries & Client Payload Trimming (`5 GB` Supabase Egress Guard)
+- Every SQL `WHERE` / `ORDER BY` clause MUST hit an index (`signal_items_date_score_idx`, primary keys, or indexed platform/date columns — zero full-table scans on user requests).
+- Project narrow scalar columns (skipping bulky 4-locale `translations` JSONB) on wide Sitemap (`SITEMAP_SIGNALS_LIMIT`) and Hub (`HUB_SCAN_WINDOW_LIMIT`) scans.
+- Always set `prefetch={false}` on `<Link>` components across dense cards, tables, date pickers, and hub directories, and trim props crossing `"use client"` boundaries (`trimRadarPayloadForClient` / `trimSignalDetailPayloadForClient`).
 
-Operate under a strict **$0 Free-Tier FinOps** mindset across every code, route, database, and cron change:
+### 5. Edge Fast-Reject, SEO/GEO Lossless Inheritance & Turnstile Anti-Abuse
+- **Never Set `dynamicParams = false` on `[locale]/layout.tsx`**: Parent layout `dynamicParams = false` blocks dynamic child routes (`signal/[id]`, `daily/[date]`) and breaks Google-indexed legacy short URLs (`/en/signal/sig-<hash>`). Instead, reject invalid locale prefixes and scanner paths (`/wp-admin`, `/.env`, `/*.php`) with fast `404`s right in `src/middleware.ts`, while keeping `dynamicParams = false` only on leaf closed-enum pages (`topic/[tag]`, `source/[platform]`).
+- **Preserve 308 Redirects & GEO Surfaces**: Any `/[locale]/signal/sig-<hash>` short link MUST resolve from DB/corpus and `308` permanent-redirect to `/[locale]/signal/<semantic-slug>-sig-<hash>`. Preserve AI crawler `robots.ts` allowlists, 4-locale `llms.txt` / `llms-full.txt`, and `.md` twins (`Accept: text/markdown` + explicit `.md`).
+- **Public Write Protection**: Keep memory + hashed-IP DB sliding-window rate limits, honeypot fields, `AbortSignal.timeout`, and optional `TURNSTILE_SECRET_KEY` server-side Siteverify (`src/lib/turnstile.ts`) on `/api/newsletter/subscribe` and `/api/feedback` to protect Resend's 100/day free email cap.
 
-1. **Static & Edge-Cache First**: Any page or response identical across visitors MUST use build-time SSG or long-lived CDN/ISR caching. Drive updates via targeted event/webhook invalidation — never short polling TTLs or full-site cache wipes.
-2. **Zero Implicit Request/Payload Amplification**: Disable automatic viewport prefetching on dense links; forbid unthrottled client `useEffect` fetch/retry loops; strip unused fields before crossing Server-to-Client or cache boundaries.
-3. **Indexed & Narrow-Column DB Queries**: Every `WHERE` / `ORDER BY` path MUST hit an index (zero full-table scans). Project only required columns on list/index queries to protect database egress quotas.
-4. **Edge Reject & Abuse Protection**: Reject unknown enum routes and malformed slugs/params with fast 404s before touching DB or heavy CPU (e.g., image rendering). Enforce rate limits, timeouts, and idempotency guards on all public write, email, and LLM endpoints.
-5. **Proactive Quota Impact Disclosure**: Whenever introducing a new route, cron job, scraper, or compute-heavy handler, explicitly state which free-tier meter it consumes (ISR Writes, CPU ms, DB Rows/Egress, Bandwidth, API calls) and its estimated daily volume.
-
+### 6. Proactive Free-Tier Quota Impact Disclosure
+- Whenever introducing or modifying a route, Cron Trigger (`triggers.crons`), scraper, or API handler, explicitly state which free-tier meters it consumes (**Dynamic Worker Requests / 100K day**, **Worker CPU ms / 10ms cap**, **Hyperdrive Queries / 100K day**, **Static Assets count / 20K cap**, **Supabase DB Egress / 5GB mo**, **Resend Emails / 100 day**) and its estimated daily volume.

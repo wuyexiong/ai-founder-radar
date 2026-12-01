@@ -15,6 +15,7 @@ import {
   type FeedbackType,
 } from "@/lib/feedback";
 import { extractTrustedClientIp, hashClientIp } from "@/lib/newsletter";
+import { verifyOptionalTurnstileToken } from "@/lib/turnstile";
 
 export async function POST(request: NextRequest) {
   const ip = extractTrustedClientIp(request.headers);
@@ -82,6 +83,20 @@ export async function POST(request: NextRequest) {
       ? payload.locale
       : DEFAULT_LOCALE;
   const pagePath = sanitizeFeedbackPagePath(payload.pagePath);
+
+  // 可选的 Cloudflare Turnstile 令牌验证（配置 TURNSTILE_SECRET_KEY 时强制校验）
+  const turnstileCheck = await verifyOptionalTurnstileToken({
+    payload,
+    headers: request.headers,
+    clientIp: ip,
+    expectedAction: "feedback_submit",
+  });
+  if (!turnstileCheck.ok) {
+    return NextResponse.json(
+      { ok: false, code: turnstileCheck.code },
+      { status: turnstileCheck.status }
+    );
+  }
 
   const db = getDb();
   if (!db || !hasDatabaseConfigured()) {

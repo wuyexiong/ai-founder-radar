@@ -407,7 +407,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           `https://radar.aibuildon.com/en/signal/${expectedSlug}`
         );
         const ogImages = meta.openGraph?.images as Array<{ url: string }>;
-        assert.equal(ogImages[0].url, `/og/${locale}/signal/${expectedSlug}`);
+        assert.ok(ogImages[0].url.startsWith("/og-card-") && ogImages[0].url.endsWith(".png"));
 
         // Legacy short ID /signal/sig-20261123-02 triggers 308 permanentRedirect to canonical semantic slug
         await assert.rejects(

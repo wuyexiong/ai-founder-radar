@@ -12,6 +12,7 @@ import { LOCALES } from "../src/i18n/config";
 import { getDictionary } from "../src/i18n/dictionaries";
 import { trackRadarEvent } from "../src/lib/analytics";
 import {
+  getStaticOgImagePath,
   OG_LOCALE_BADGES,
   sanitizeOgText,
   summarizeOgMetrics,
@@ -436,11 +437,12 @@ describe("Package B: Full-Corpus Search API, Dynamic Safe OG Renderer & Saved Va
           (sourceMeta.openGraph?.images as Array<{ url: string }>)[0].url,
         ];
 
+        const expectedStaticOg = getStaticOgImagePath(locale);
         assert.deepEqual(ogUrls, [
-          `/og/${locale}`,
-          `/og/${locale}/daily/${sampleDate}`,
-          `/og/${locale}/topic/chrome-extension`,
-          `/og/${locale}/source/trustmrr`,
+          expectedStaticOg,
+          expectedStaticOg,
+          expectedStaticOg,
+          expectedStaticOg,
         ]);
 
         for (const ogPath of ogUrls) {

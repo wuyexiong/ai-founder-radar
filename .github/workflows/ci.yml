@@ -24,7 +24,7 @@ on:
 
 jobs:
   quality-gate:
-    name: Typecheck, Offline Tests & Next.js Build
+    name: Typecheck, Offline Tests & Cloudflare Worker Build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -50,5 +50,5 @@ jobs:
       - name: Run offline unit & integration tests with coverage
         run: npm run test:coverage
 
-      - name: Verify production Next.js build (offline fallback mode)
+      - name: Verify production Cloudflare Worker build (offline fallback mode)
         run: npm run build

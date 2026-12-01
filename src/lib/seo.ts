@@ -6,6 +6,7 @@ import {
   type Locale,
 } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
+import { getStaticOgImagePath } from "@/lib/og-renderer";
 import {
   buildEnrichedSignalFaqEntries,
   extractSignalEntityName,
@@ -67,9 +68,7 @@ export function buildRadarMetadata({
   const canonicalPath = isArchiveRoute
     ? `/${locale}/daily/${dateKey}`
     : `/${locale}`;
-  const ogImagePath = isArchiveRoute
-    ? `/og/${locale}/daily/${dateKey}`
-    : `/og/${locale}`;
+  const ogImagePath = getStaticOgImagePath(locale);
 
   const title = isArchiveRoute
     ? dict.meta.dailyTitle(dateKey, items[0]?.title, items.length)
@@ -247,7 +246,7 @@ export function buildSignalDetailMetadata({
   const slug = resolveCanonicalSignalSlug(item);
   const encodedSlug = encodeURIComponent(slug);
   const canonicalPath = `/${locale}/signal/${encodedSlug}`;
-  const ogImagePath = `/og/${locale}/signal/${encodedSlug}`;
+  const ogImagePath = getStaticOgImagePath(locale);
   const badgePrefix = item.metricsBadge.trim()
     ? `[${item.metricsBadge.trim()}] `
     : "";
@@ -325,7 +324,7 @@ export function buildSignalDetailJsonLd({
   const homeUrl = `${siteUrl}/${locale}`;
   const dailyUrl = `${siteUrl}/${locale}/daily/${item.dateKey}`;
   const pageUrl = `${siteUrl}/${locale}/signal/${encodedSlug}`;
-  const ogImageUrl = `${siteUrl}/og/${locale}/signal/${encodedSlug}`;
+  const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
 
   const safeProductUrl = toSafeHttpUrl(item.productUrl);
   const externalUrls = [item.productUrl, item.discussionUrl, item.sourceUrl]
@@ -465,7 +464,7 @@ export function buildHubMetadata({
 }: BuildHubSeoParams): Metadata {
   const siteUrl = getSiteUrl();
   const canonicalPath = `/${locale}/${kind}/${slug}`;
-  const ogImagePath = `/og/${locale}/${kind}/${slug}`;
+  const ogImagePath = getStaticOgImagePath(locale);
 
   const richDescription = formatLocalizedHubDescription(
     locale,
@@ -620,7 +619,7 @@ export function buildStaticDocMetadata({
 }: BuildStaticDocSeoParams): Metadata {
   const siteUrl = getSiteUrl();
   const canonicalPath = `/${locale}/${page}`;
-  const ogImagePath = `/og/${locale}/${page}`;
+  const ogImagePath = getStaticOgImagePath(locale);
 
   const languages: Record<string, string> = {};
   for (const loc of LOCALES) {

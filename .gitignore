@@ -1,12 +1,15 @@
 # dependencies
 /node_modules
 
-# next.js
+# build & framework output
 /.next/
+/.vinext/
+/.wrangler/
+/.cloudflare/
+/dist/
 /out/
-
-# production
 /build
+.dev.vars
 
 # misc & certificates
 .DS_Store

@@ -1,0 +1,51 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-founder-radar",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-11-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "radar.aibuildon.com",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": "dist/client",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "triggers": {
+    "crons": ["25 1 * * *"]
+  },
+  "placement": {
+    "mode": "smart"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "714e07bd5b7443f9b39147ae7d87facd",
+      "localConnectionString": "postgresql://postgres:postgres@127.0.0.1:54329/local_placeholder"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+  "vars": {
+    "NEXT_PUBLIC_SITE_URL": "https://radar.aibuildon.com",
+    "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGbYBCXwwwyyjXoo",
+    "TURNSTILE_EXPECTED_HOSTNAMES": "radar.aibuildon.com,ai-founder-radar.vps-site.workers.dev",
+    "CF_ZONE_ID": "9362832a87915c51051ce6d7ac8bc992",
+    "GITHUB_REPOSITORY": "wuyexiong/ai-founder-radar"
+  }
+}

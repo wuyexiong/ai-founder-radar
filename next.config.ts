@@ -8,11 +8,12 @@ const contentSecurityPolicy = [
   "frame-ancestors 'none'",
   "object-src 'none'",
   "form-action 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://www.googletagmanager.com https://*.clarity.ms https://*.posthog.com https://va.vercel-scripts.com`,
+  "frame-src 'self' https://challenges.cloudflare.com",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://www.googletagmanager.com https://*.clarity.ms https://*.posthog.com https://challenges.cloudflare.com https://static.cloudflareinsights.com`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://*.clarity.ms https://*.posthog.com https://vitals.vercel-insights.com",
+  "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://*.clarity.ms https://*.posthog.com https://challenges.cloudflare.com https://cloudflareinsights.com",
 ].join("; ");
 
 const securityHeaders = [
@@ -46,8 +47,12 @@ const securityHeaders = [
     : []),
 ];
 
+const CACHE_30_DAYS =
+  "public, max-age=3600, s-maxage=2592000, stale-while-revalidate=2592000";
+const CACHE_12_HOURS =
+  "public, max-age=300, s-maxage=43200, stale-while-revalidate=86400";
+
 const nextConfig: NextConfig = {
-  reactStrictMode: true,
   poweredByHeader: false,
   experimental: {
     optimizePackageImports: ["lucide-react"],
@@ -65,10 +70,36 @@ const nextConfig: NextConfig = {
       {
         source: "/:locale(en|zh|zh-TW|ja)/signal/:id",
         headers: [
-          {
-            key: "CDN-Cache-Control",
-            value: "public, s-maxage=2592000, stale-while-revalidate=2592000",
-          },
+          { key: "Cache-Control", value: CACHE_30_DAYS },
+          { key: "CDN-Cache-Control", value: CACHE_30_DAYS },
+        ],
+      },
+      {
+        source: "/:locale(en|zh|zh-TW|ja)/daily/:date",
+        headers: [
+          { key: "Cache-Control", value: CACHE_30_DAYS },
+          { key: "CDN-Cache-Control", value: CACHE_30_DAYS },
+        ],
+      },
+      {
+        source: "/:locale(en|zh|zh-TW|ja)",
+        headers: [
+          { key: "Cache-Control", value: CACHE_12_HOURS },
+          { key: "CDN-Cache-Control", value: CACHE_12_HOURS },
+        ],
+      },
+      {
+        source: "/:locale(en|zh|zh-TW|ja)/topic/:tag",
+        headers: [
+          { key: "Cache-Control", value: CACHE_12_HOURS },
+          { key: "CDN-Cache-Control", value: CACHE_12_HOURS },
+        ],
+      },
+      {
+        source: "/:locale(en|zh|zh-TW|ja)/source/:platform",
+        headers: [
+          { key: "Cache-Control", value: CACHE_12_HOURS },
+          { key: "CDN-Cache-Control", value: CACHE_12_HOURS },
         ],
       },
     ];

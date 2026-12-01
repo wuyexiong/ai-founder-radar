@@ -317,7 +317,7 @@ test("extractJsonGeneric strips think tags and markdown fences", () => {
 test("i18n config, email validation, and siteUrl fallback behave cleanly", () => {
   const prevSiteUrl = process.env.NEXT_PUBLIC_SITE_URL;
   const prevVercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-  delete process.env.NEXT_PUBLIC_SITE_URL;
+  Reflect.deleteProperty(process.env, "NEXT_PUBLIC_SITE_URL");
   delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
   try {
     assert.equal(getSiteUrl(), "https://radar.aibuildon.com");
@@ -942,18 +942,12 @@ test("on-demand revalidate API enforces secret auth and collects localized paths
   }
 });
 
-test("Vercel cron watchdog detects missed daily sync and auto-dispatches GitHub workflow", async () => {
-  // Verify vercel.json cron expression complies with Hobby once-per-day constraint
-  const vercelJson = JSON.parse(readFileSync("vercel.json", "utf8")) as {
-    crons?: Array<{ path: string; schedule: string }>;
+test("Cloudflare Cron Trigger watchdog detects missed daily sync and auto-dispatches GitHub workflow", async () => {
+  // Verify wrangler.jsonc defines the daily watchdog Cron Trigger (25 1 * * *)
+  const wranglerConfig = JSON.parse(readFileSync("wrangler.jsonc", "utf8")) as {
+    triggers?: { crons?: string[] };
   };
-  assert.equal(vercelJson.crons?.length, 1);
-  assert.equal(vercelJson.crons?.[0]?.path, "/api/cron/watchdog");
-  assert.match(
-    vercelJson.crons?.[0]?.schedule ?? "",
-    /^\d{1,2}\s+\d{1,2}\s+\*\s+\*\s+\*$/,
-    "Cron schedule must run strictly once per day for Vercel Hobby compatibility"
-  );
+  assert.deepEqual(wranglerConfig.triggers?.crons, ["25 1 * * *"]);
 
   const prevEnv = {
     CRON_SECRET: process.env.CRON_SECRET,
@@ -964,7 +958,7 @@ test("Vercel cron watchdog detects missed daily sync and auto-dispatches GitHub 
   delete process.env.CRON_SECRET;
   delete process.env.REVALIDATE_SECRET;
   delete process.env.GITHUB_DISPATCH_TOKEN;
-  delete process.env.GITHUB_REPOSITORY;
+  Reflect.deleteProperty(process.env, "GITHUB_REPOSITORY");
 
   let mockedSelectedCount = 0;
   const mockDailyStatsDb = {

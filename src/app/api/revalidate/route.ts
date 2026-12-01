@@ -1,10 +1,17 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
+import { getRequestWorkerOrigin } from "@/db";
+import { getSiteUrl, LOCALES } from "@/i18n/config";
+import {
+  purgeCloudflareZoneUrls,
+  purgeEdgeCachePaths,
+} from "@/lib/edge-cache";
 import {
   collectRevalidatePaths,
   isAuthorizedRevalidateToken,
   SIGNALS_CORPUS_CACHE_TAG,
 } from "@/lib/revalidate";
+import { SOURCE_PLATFORMS, TOPIC_SLUGS } from "@/lib/seo-taxonomy";
 import { clearSignalsRepoMemoryCache } from "@/lib/signals-repo";
 
 export async function POST(request: NextRequest) {
@@ -32,7 +39,7 @@ export async function POST(request: NextRequest) {
       body = parsed as Record<string, unknown>;
     }
   } catch {
-    // 空 body 同样合法，默认刷新四语种首页、归档模板与 sitemap
+    // 空 body 同样合法，默认刷新四语种首页、专题/信源聚合页与 sitemap
   }
 
   const dateKey = typeof body.dateKey === "string" ? body.dateKey : undefined;
@@ -41,7 +48,9 @@ export async function POST(request: NextRequest) {
   const hasTargetedTopics = Array.isArray(body.topics);
   const hasTargetedSources = Array.isArray(body.sources);
   const targetedTopics = hasTargetedTopics
-    ? (body.topics as unknown[]).filter((v): v is string => typeof v === "string")
+    ? (body.topics as unknown[]).filter(
+        (v): v is string => typeof v === "string"
+      )
     : undefined;
   const targetedSources = hasTargetedSources
     ? (body.sources as unknown[]).filter(
@@ -60,25 +69,77 @@ export async function POST(request: NextRequest) {
     topics: targetedTopics,
     sources: targetedSources,
   });
+
+  // 为 caches.default 与 Cloudflare Zone Purge 展开具体路径（绝不展开或清空历史 /[locale]/signal/[id]）
+  const concretePurgePaths = new Set<string>(paths);
+  if (!hasTargetedTopics) {
+    for (const loc of LOCALES) {
+      for (const slug of TOPIC_SLUGS) {
+        concretePurgePaths.add(`/${loc}/topic/${slug}`);
+      }
+    }
+  }
+  if (!hasTargetedSources) {
+    for (const loc of LOCALES) {
+      for (const platform of SOURCE_PLATFORMS) {
+        concretePurgePaths.add(`/${loc}/source/${platform}`);
+      }
+    }
+  }
+
   clearSignalsRepoMemoryCache();
   try {
     revalidateTag(SIGNALS_CORPUS_CACHE_TAG);
     for (const p of paths) {
       revalidatePath(p);
     }
-    // 仅刷新分片 Sitemap 与常青专题/信源聚合页；禁止全量清空 /[locale]/signal/[id] 历史详情页，避免触发海量 ISR Writes
-    for (const tpl of dynamicTemplatePaths) {
-      revalidatePath(tpl, "page");
-    }
   } catch {
-    // 兼容非 Next.js Server 增量缓存环境（如离线集成单测）
+    // 非请求上下文或单测直调时平滑忽略
   }
+
+  const siteUrl = getSiteUrl();
+  const rawUrlOrigin = (() => {
+    try {
+      return new URL(request.url).origin;
+    } catch {
+      return "";
+    }
+  })();
+  const hostHeader = (
+    request.headers.get("x-forwarded-host") ??
+    request.headers.get("host") ??
+    ""
+  )
+    .split(",")[0]!
+    .trim();
+  const hostOrigin = hostHeader ? `https://${hostHeader}` : "";
+  const purgePathList = Array.from(concretePurgePaths);
+
+  const localPurgedCount = await purgeEdgeCachePaths({
+    origins: [
+      siteUrl,
+      getRequestWorkerOrigin() ?? "",
+      request.nextUrl.origin,
+      rawUrlOrigin,
+      hostOrigin,
+    ],
+    paths: purgePathList,
+  });
+
+  // 若未指定精准 hub 则仅向 Cloudflare Zone Purge 提交核心入口 URL（控制在 30 条批量预算内），指定精准 hub 时全量提交
+  const zoneTargetPaths =
+    hasTargetedTopics && hasTargetedSources ? purgePathList : paths;
+  const zonePurge = await purgeCloudflareZoneUrls({
+    urls: zoneTargetPaths.map((p) => `${siteUrl}${p}`),
+  });
 
   return NextResponse.json(
     {
       ok: true,
       revalidatedTag: SIGNALS_CORPUS_CACHE_TAG,
       revalidated: [...paths, ...dynamicTemplatePaths],
+      edgeCachePurged: localPurgedCount,
+      zonePurge,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

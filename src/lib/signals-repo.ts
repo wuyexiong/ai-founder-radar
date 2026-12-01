@@ -1,17 +1,18 @@
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
-import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import localDatasetRaw from "@/data/local-signals.json";
 import {
   getDb,
+  getRequestInFlightMap,
   hasDatabaseConfigured,
   isTestDbOverrideActive,
+  isWorkersRuntime,
+  markRequestDegradedFallback,
 } from "@/db";
 import { dailyStats, signalItems } from "@/db/schema";
 import { DEFAULT_LOCALE, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
-import { SIGNALS_CORPUS_CACHE_TAG } from "@/lib/revalidate";
 import {
   enforceStrictMetricType,
   formatSignalAgeBadge,
@@ -31,7 +32,10 @@ import {
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
 import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
-import { deriveTraditionalFields, toTraditionalTw } from "@/lib/zh-convert";
+import {
+  deriveTraditionalFieldsLight,
+  toTraditionalTwLight,
+} from "@/lib/zh-tw-light";
 import type {
   DailyOverview,
   IndieToolItem,
@@ -146,7 +150,7 @@ function resolveLocalizedSignal(
   } else if (locale === "zh-TW") {
     localized =
       translations["zh-TW"] ??
-      deriveTraditionalFields({
+      deriveTraditionalFieldsLight({
         title: base.titleZh,
         whatItIs: base.whatItIs,
         businessSignal: base.businessSignal,
@@ -227,7 +231,7 @@ function resolveLocalizedSignal(
     sourceSublabel: localizeSourceSublabel(
       base.sourceSublabel,
       locale,
-      toTraditionalTw
+      toTraditionalTwLight
     ),
     sourceUrl: base.sourceUrl,
     ...(links.productUrl ? { productUrl: links.productUrl } : {}),
@@ -245,7 +249,7 @@ function resolveLocalizedSummary(
 ): string {
   if (locale === "zh") return summaryZh;
   if (locale === "zh-TW") {
-    return summaryTranslations?.["zh-TW"] || toTraditionalTw(summaryZh);
+    return summaryTranslations?.["zh-TW"] || toTraditionalTwLight(summaryZh);
   }
   if (locale === "en") {
     return (
@@ -267,6 +271,7 @@ export const HUB_DISPLAY_ITEMS_LIMIT = 60;
 export const CORPUS_CACHE_REVALIDATE_SECONDS = 43200;
 const CORPUS_MEMORY_TTL_MS = 60_000;
 const DETAIL_MEMORY_TTL_MS = 600_000;
+const MAX_REPO_MEMORY_CACHE_ENTRIES = 32;
 
 interface MemoryCacheEntry {
   expiresAt: number;
@@ -301,9 +306,8 @@ export function clearSignalsRepoMemoryCache(): void {
 
 interface CorpusCacheOptions {
   /**
-   * 设为 true 时仅走进程内内存缓存 + 并发合并，不调用 Next.js `unstable_cache`：
-   * - 避免向 `/[locale]/signal/[id]` 注入 `signals-corpus` 标签导致每日同步清空全站历史详情页；
-   * - 避免 `unstable_cache` 将详情页 30 天 `revalidate` 强行拉低，同时消除单条长尾信号的 Data Cache 写入消耗。
+   * 兼容保留字段：在 Cloudflare Workers 架构下统一采用有界纯数据 Isolate 内存缓存 + 请求内并发合并，
+   * 外层页面级缓存由免费的 Cloudflare Cache API (`caches.default`) 承担，不再依赖 Vercel `unstable_cache`。
    */
   skipPersistentCache?: boolean;
 }
@@ -328,31 +332,29 @@ async function runWithCorpusCache<T>(
     return hit.value as T;
   }
 
+  // 在 Cloudflare Workers 运行时仅在同一请求内合并并发 Promise，严禁跨请求共享 I/O Promise
+  const requestInFlight = getRequestInFlightMap();
+  const activeInFlightMap =
+    requestInFlight ?? (isWorkersRuntime() ? null : repoInFlightCache);
   const inFlightKey = `${scopedKey}:${skipPersistentCache ? "mem" : "dc"}`;
-  const pending = repoInFlightCache.get(inFlightKey);
+  const pending = activeInFlightMap?.get(inFlightKey);
   if (pending) {
     return pending as Promise<T>;
   }
 
   const execute = (async (): Promise<T> => {
-    let result: T;
-    if (skipPersistentCache) {
-      result = await loader();
-    } else {
-      try {
-        const nextCachedLoader = unstable_cache(loader, [scopedKey], {
-          revalidate: CORPUS_CACHE_REVALIDATE_SECONDS,
-          tags: [SIGNALS_CORPUS_CACHE_TAG],
-        });
-        result = await nextCachedLoader();
-      } catch {
-        // Standalone CLI / node:test environment without Next.js incrementalCache store
-        result = await loader();
-      }
-    }
-
+    const result = await loader();
     const prev = repoMemoryCache.get(scopedKey);
     const nextExpiresAt = Date.now() + ttlMs;
+    if (
+      !repoMemoryCache.has(scopedKey) &&
+      repoMemoryCache.size >= MAX_REPO_MEMORY_CACHE_ENTRIES
+    ) {
+      const oldestKey = repoMemoryCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        repoMemoryCache.delete(oldestKey);
+      }
+    }
     repoMemoryCache.set(scopedKey, {
       expiresAt: prev ? Math.max(prev.expiresAt, nextExpiresAt) : nextExpiresAt,
       value: result,
@@ -360,11 +362,11 @@ async function runWithCorpusCache<T>(
     return result;
   })();
 
-  repoInFlightCache.set(inFlightKey, execute);
+  activeInFlightMap?.set(inFlightKey, execute);
   try {
     return await execute;
   } finally {
-    repoInFlightCache.delete(inFlightKey);
+    activeInFlightMap?.delete(inFlightKey);
   }
 }
 
@@ -453,6 +455,7 @@ async function loadRecentRawSignalsUncached(): Promise<{
         "[AI Founder Radar] Hub corpus query failed, falling back to local dataset:",
         safeMsg
       );
+      markRequestDegradedFallback();
     }
   }
 
@@ -723,7 +726,10 @@ const getAllAvailableDatesMemoryOnly = cache(
  * then populates the shared corpus & hub caches in the background on server boot.
  */
 export function warmRadarCorpusOnStartup(): Promise<void> {
-  if (!hasDatabaseConfigured()) {
+  if (
+    !hasDatabaseConfigured() ||
+    (isWorkersRuntime() && !isTestDbOverrideActive())
+  ) {
     return Promise.resolve();
   }
   if (globalForSignalsRepo.__afrStartupWarmPromise) {
@@ -1275,7 +1281,7 @@ function matchesRawRecordSearch(
 
   if (locale === "zh-TW" && !translations["zh-TW"]) {
     chunks.push(
-      toTraditionalTw(
+      toTraditionalTwLight(
         `${rec.titleZh} ${rec.whatItIs} ${rec.businessSignal} ${rec.indieTakeaway} ${(rec.tags ?? []).join(" ")}`
       )
     );
@@ -1572,12 +1578,8 @@ export const getSignalDetailPayload = cache(
     let targetRecord = corpus.records.find((rec) => rec.id === targetId);
     let storageMode = corpus.storageMode;
 
-    // 仅当近期 360 条共享语料未命中且数据库记录已超出缓存窗口时，执行单点主键回查
-    if (
-      !targetRecord &&
-      corpus.storageMode === "supabase" &&
-      corpus.records.length >= RECENT_CORPUS_CACHE_LIMIT
-    ) {
+    // 当近期 360 条内存语料未命中时，直接按主键执行单点回查（保障任何历史或新增 sig-<hash> 旧短链 100% 命中并触发 308 重定向）
+    if (!targetRecord && corpus.storageMode === "supabase") {
       const db = getDb();
       if (db && hasDatabaseConfigured()) {
         try {

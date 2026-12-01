@@ -11,8 +11,10 @@ import {
   translateExistingSignalRow,
 } from "../src/lib/ai-distiller";
 import { sendDailyNewsletterDigests } from "../src/lib/newsletter";
+import { purgeCloudflareZoneUrls } from "../src/lib/edge-cache";
 import {
   buildIndexNowUrlList,
+  collectRevalidatePaths,
   collectTouchedHubSlugs,
   type TargetedHubSlugs,
 } from "../src/lib/revalidate";
@@ -673,7 +675,7 @@ async function main() {
         (r) => r.dateKey !== today
       )?.dateKey;
 
-      // 主动触发 Vercel On-Demand Revalidation：精准刷新首页、当日/前一日归档及本次新增信号实际命中的专题/信源聚合页
+      // 主动触发 Cloudflare Worker /api/revalidate：精准清理受影响的首页、当日/前日归档及命中的专题/信源边缘缓存
       const touchedHubs = collectTouchedHubSlugs(
         newlyDistilled.length > 0 ? newlyDistilled : todayAllItems
       );
@@ -716,53 +718,87 @@ async function triggerOnDemandRevalidate(
   previousDateKey?: string,
   hubTargets?: TargetedHubSlugs
 ) {
-  const secret = process.env.REVALIDATE_SECRET?.trim();
-  if (!secret) {
-    console.log(
-      "ℹ️ 未配置 REVALIDATE_SECRET，跳过主动缓存刷新（线上首页将按 ISR 周期自动更新）。"
-    );
-    return;
-  }
-
   const siteUrl = (
     process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://radar.aibuildon.com"
   ).replace(/\/$/, "");
+  const affectedPaths = collectRevalidatePaths(
+    dateKey,
+    previousDateKey,
+    hubTargets
+  );
+  const affectedUrls = affectedPaths.map((p) => `${siteUrl}${p}`);
+  let workerHandledZonePurge = false;
 
-  try {
-    const res = await fetch(`${siteUrl}/api/revalidate`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${secret}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        dateKey,
-        previousDateKey,
-        ...(hubTargets?.topics ? { topics: hubTargets.topics } : {}),
-        ...(hubTargets?.sources ? { sources: hubTargets.sources } : {}),
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
+  const secret = process.env.REVALIDATE_SECRET?.trim();
+  if (!secret) {
+    console.log(
+      "ℹ️ 未配置 REVALIDATE_SECRET，跳过 Worker /api/revalidate 调用（将按边缘缓存 TTL 自动更新）。"
+    );
+  } else {
+    try {
+      const res = await fetch(`${siteUrl}/api/revalidate`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${secret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          dateKey,
+          previousDateKey,
+          ...(hubTargets?.topics ? { topics: hubTargets.topics } : {}),
+          ...(hubTargets?.sources ? { sources: hubTargets.sources } : {}),
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
 
-    if (res.ok) {
-      console.log(
-        `⚡ 已触发线上按需缓存刷新 (${siteUrl}/api/revalidate)，首页与归档日期切换已即时生效！`
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          zonePurge?: { attempted?: boolean; ok?: boolean };
+        } | null;
+        workerHandledZonePurge = Boolean(json?.zonePurge?.attempted);
+        console.log(
+          `⚡ 已触发线上边缘缓存刷新 (${siteUrl}/api/revalidate)，首页与归档日期切换已即时生效！`
+        );
+      } else {
+        console.warn(
+          `⚠️ 主动缓存刷新返回 HTTP ${res.status}，将回退至边缘缓存周期自动刷新。`
+        );
+      }
+    } catch (err) {
+      console.warn(
+        "⚠️ 主动缓存刷新请求失败（不影响主流程）:",
+        formatSafeError(err)
       );
-      // 顺手预热四语种首页，确保首位访问用户即命中最新 Edge 缓存
-      const locales = ["en", "zh", "zh-TW", "ja"];
-      await Promise.allSettled(
-        locales.map((loc) =>
-          fetch(`${siteUrl}/${loc}`, {
-            method: "GET",
-            signal: AbortSignal.timeout(10_000),
-          })
-        )
-      );
-    } else {
-      console.warn(`⚠️ 主动缓存刷新返回 HTTP ${res.status}，将回退至 ISR 自动刷新。`);
     }
-  } catch (err) {
-    console.warn("⚠️ 主动缓存刷新请求失败（不影响主流程）:", formatSafeError(err));
+  }
+
+  // 若在 GitHub Actions 侧配置了可选的 CF_ZONE_ID + CF_CACHE_PURGE_TOKEN 且 Worker 未执行 Zone Purge，则直接调用 Cloudflare Zone Purge API
+  if (!workerHandledZonePurge) {
+    const purgeOut = await purgeCloudflareZoneUrls({ urls: affectedUrls });
+    if (purgeOut.attempted) {
+      if (purgeOut.ok) {
+        console.log(
+          `🌍 已通过 Cloudflare Zone Purge API 刷新全球边缘节点缓存（${purgeOut.purgedCount} 条 URL / ${purgeOut.batches} 批）！`
+        );
+      } else {
+        console.warn(
+          `⚠️ Cloudflare Zone Purge API 未完全成功 (${purgeOut.errorCode ?? "UNKNOWN"})`
+        );
+      }
+    }
+  }
+
+  if (secret) {
+    // 顺手预热四语种首页，确保首位访问用户即命中最新 Edge 缓存
+    const locales = ["en", "zh", "zh-TW", "ja"];
+    await Promise.allSettled(
+      locales.map((loc) =>
+        fetch(`${siteUrl}/${loc}`, {
+          method: "GET",
+          signal: AbortSignal.timeout(10_000),
+        })
+      )
+    );
   }
 }
 
@@ -773,7 +809,13 @@ async function pingIndexNow(dateKey: string, syncedItems: SignalItem[] = []) {
 
   try {
     const host = new URL(siteUrl).hostname;
-    if (host === "localhost" || host.endsWith(".vercel.app")) return;
+    if (
+      host === "localhost" ||
+      host.endsWith(".workers.dev") ||
+      host.endsWith(".vercel.app")
+    ) {
+      return;
+    }
 
     const urlList = buildIndexNowUrlList({
       siteUrl,
