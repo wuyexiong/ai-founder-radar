@@ -77,6 +77,7 @@ export function HubBenchmarkTable({
                   <td className="max-w-md px-3 py-2 font-medium text-slate-800 dark:text-slate-100">
                     <Link
                       href={rowHref}
+                      prefetch={false}
                       onClick={() => onSelectSignal?.(row)}
                       className="line-clamp-1 transition-colors hover:text-blue-600 dark:hover:text-blue-400"
                     >

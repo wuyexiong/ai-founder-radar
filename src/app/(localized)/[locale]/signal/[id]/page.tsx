@@ -14,7 +14,7 @@ import {
 } from "@/lib/signals-repo";
 import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
 
-export const revalidate = 86400; // 单条信号详情页 24 小时静态 ISR 缓存，支持按需刷新与动态长尾兜底
+export const revalidate = 2592000; // 单条信号详情页 30 天长效静态 ISR 缓存（归档内容固定，避免重复消耗 Vercel ISR Writes）
 export const dynamicParams = true;
 
 export async function generateStaticParams() {

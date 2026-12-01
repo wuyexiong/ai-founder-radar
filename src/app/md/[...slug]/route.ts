@@ -4,7 +4,7 @@ import { buildSignalMarkdownTwin } from "@/lib/feeds";
 import { getSignalDetailPayload } from "@/lib/signals-repo";
 import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
 
-export const revalidate = 86400;
+export const revalidate = 2592000;
 
 export async function GET(
   _request: NextRequest,

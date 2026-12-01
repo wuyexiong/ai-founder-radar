@@ -10,7 +10,7 @@ import {
 } from "@/lib/seo-taxonomy";
 import { getSourceHubPayload } from "@/lib/signals-repo";
 
-export const revalidate = 600;
+export const revalidate = 43200; // 12 小时静态缓存（新信号入库时由 /api/revalidate 按需秒级刷新）
 export const dynamicParams = true;
 
 export function generateStaticParams() {

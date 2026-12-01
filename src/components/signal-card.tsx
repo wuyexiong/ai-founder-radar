@@ -257,6 +257,7 @@ export function SignalCard({
         <div className="flex flex-wrap items-center gap-2">
           <Link
             href={`/${locale}/source/${item.sourcePlatform}`}
+            prefetch={false}
             className="inline-flex items-center gap-1.5 font-medium text-slate-700 transition-colors hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
           >
             <span className={cn("h-2 w-2 rounded-full", platform.dotClass)} />
@@ -278,6 +279,7 @@ export function SignalCard({
           {hubDateHref && !archivedDateHref && (
             <Link
               href={hubDateHref}
+              prefetch={false}
               className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
             >
               <Calendar className="h-3 w-3" />
@@ -287,6 +289,7 @@ export function SignalCard({
           {archivedDateHref && (
             <Link
               href={archivedDateHref}
+              prefetch={false}
               className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
             >
               <Calendar className="h-3 w-3" />
@@ -306,6 +309,7 @@ export function SignalCard({
           </span>
           <Link
             href={detailHref}
+            prefetch={false}
             data-top-pick={isTopPick ? "true" : undefined}
             title={`${
               isTopPick ? dict.topPickTooltip(scoreText) : dict.scoreTooltip
@@ -337,6 +341,7 @@ export function SignalCard({
         <h3 className="text-[16.5px] font-semibold leading-snug text-slate-900 dark:text-slate-50">
           <Link
             href={detailHref}
+            prefetch={false}
             onClick={(e) => handleDetailLinkClick(e, "title")}
             className="transition-colors hover:text-blue-600 focus-visible:text-blue-600 dark:hover:text-blue-400 dark:focus-visible:text-blue-400"
           >

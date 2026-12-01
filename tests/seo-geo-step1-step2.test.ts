@@ -46,6 +46,7 @@ import {
 } from "../src/lib/signal-intel";
 import {
   clearSignalsRepoMemoryCache,
+  CORPUS_CACHE_REVALIDATE_SECONDS,
   getAllAvailableDates,
   getRadarPayload,
   getSignalDetailPayload,
@@ -514,6 +515,51 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         "utf8"
       );
       assert.ok(schemaSource.includes("signal_items_date_score_idx"));
+    });
+
+    it("guards Vercel ISR Write quota: 30d signal detail TTL, 12h+ corpus cache TTL, memory-only detail reads, and prefetch={false} on high-fanout links", async () => {
+      assert.ok(
+        CORPUS_CACHE_REVALIDATE_SECONDS >= 43200,
+        "Corpus Data Cache TTL must be at least 12h since radar:sync triggers on-demand revalidateTag"
+      );
+
+      const signalPageSource = readFileSync(
+        resolve(
+          process.cwd(),
+          "src/app/(localized)/[locale]/signal/[id]/page.tsx"
+        ),
+        "utf8"
+      );
+      assert.match(
+        signalPageSource,
+        /export\s+const\s+revalidate\s*=\s*2592000\b/,
+        "Signal detail route must keep a 30-day ISR revalidate window"
+      );
+
+      const cardSource = readFileSync(
+        resolve(process.cwd(), "src/components/signal-card.tsx"),
+        "utf8"
+      );
+      const detailLinkMatches = [
+        ...cardSource.matchAll(/<Link[\s\S]*?href=\{detailHref\}[\s\S]*?>/g),
+      ];
+      assert.equal(detailLinkMatches.length, 2);
+      for (const m of detailLinkMatches) {
+        assert.ok(
+          m[0].includes("prefetch={false}"),
+          "Every SignalCard detailHref <Link> must disable viewport prefetch"
+        );
+      }
+
+      const tableSource = readFileSync(
+        resolve(process.cwd(), "src/components/hub-benchmark-table.tsx"),
+        "utf8"
+      );
+      assert.match(
+        tableSource,
+        /<Link[\s\S]*?href=\{rowHref\}[\s\S]*?prefetch=\{false\}/,
+        "HubBenchmarkTable row links must disable viewport prefetch"
+      );
     });
 
     it("warms DB corpus cache idempotently on startup and renders zero-CJK accessible loading.tsx skeletons across all route families", async () => {

@@ -419,6 +419,7 @@ export function SignalDetailView({
                       <Link
                         key={loc}
                         href={`/${loc}/signal/${encodeURIComponent(signalSlug)}`}
+                        prefetch={false}
                         role="option"
                         aria-selected={active}
                         onClick={() => {
@@ -820,6 +821,7 @@ export function SignalDetailView({
                       {row.href ? (
                         <Link
                           href={row.href}
+                          prefetch={false}
                           className="font-medium text-blue-700 transition-colors hover:underline dark:text-blue-400"
                         >
                           {row.value}
@@ -921,6 +923,7 @@ export function SignalDetailView({
                   <Link
                     key={slug}
                     href={`/${locale}/topic/${slug}`}
+                    prefetch={false}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-700 tabular-nums dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300"
                   >
                     <span>{topicCopy.label}</span>

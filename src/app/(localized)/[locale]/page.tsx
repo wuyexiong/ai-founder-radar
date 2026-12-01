@@ -5,7 +5,7 @@ import { isValidLocale } from "@/i18n/config";
 import { buildRadarJsonLd, buildRadarMetadata } from "@/lib/seo";
 import { getRadarPayload } from "@/lib/signals-repo";
 
-export const revalidate = 300; // 纯静态 ISR（每 5 分钟增量刷新；配合同步完成后的 /api/revalidate 实现秒级刷新）
+export const revalidate = 3600; // 纯静态 ISR（每 1 小时兜底刷新；日常发刊由 /api/revalidate 实现秒级按需刷新）
 
 interface LocaleHomeProps {
   params: Promise<{ locale: string }>;

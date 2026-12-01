@@ -264,8 +264,9 @@ const ARCHIVE_DATES_LIMIT = 365;
 export const RECENT_CORPUS_CACHE_LIMIT = 360;
 const HUB_SCAN_WINDOW_LIMIT = 1500;
 const HUB_DISPLAY_ITEMS_LIMIT = 200;
-const CORPUS_CACHE_REVALIDATE_SECONDS = 600;
-const CORPUS_MEMORY_TTL_MS = CORPUS_CACHE_REVALIDATE_SECONDS * 1000;
+export const CORPUS_CACHE_REVALIDATE_SECONDS = 43200;
+const CORPUS_MEMORY_TTL_MS = 60_000;
+const DETAIL_MEMORY_TTL_MS = 600_000;
 
 interface MemoryCacheEntry {
   expiresAt: number;
@@ -298,14 +299,28 @@ export function clearSignalsRepoMemoryCache(): void {
   globalForSignalsRepo.__afrStartupWarmPromise = null;
 }
 
+interface CorpusCacheOptions {
+  /**
+   * 设为 true 时仅走进程内内存缓存 + 并发合并，不调用 Next.js `unstable_cache`：
+   * - 避免向 `/[locale]/signal/[id]` 注入 `signals-corpus` 标签导致每日同步清空全站历史详情页；
+   * - 避免 `unstable_cache` 将详情页 30 天 `revalidate` 强行拉低，同时消除单条长尾信号的 Data Cache 写入消耗。
+   */
+  skipPersistentCache?: boolean;
+}
+
 async function runWithCorpusCache<T>(
   cacheKey: string,
-  loader: () => Promise<T>
+  loader: () => Promise<T>,
+  options?: CorpusCacheOptions
 ): Promise<T> {
   if (isTestDbOverrideActive()) {
     return loader();
   }
 
+  const skipPersistentCache = Boolean(options?.skipPersistentCache);
+  const ttlMs = skipPersistentCache
+    ? DETAIL_MEMORY_TTL_MS
+    : CORPUS_MEMORY_TTL_MS;
   const scopedKey = `${cacheKey}:${hasDatabaseConfigured() ? "supabase" : "local"}`;
   const now = Date.now();
   const hit = repoMemoryCache.get(scopedKey);
@@ -313,36 +328,43 @@ async function runWithCorpusCache<T>(
     return hit.value as T;
   }
 
-  const pending = repoInFlightCache.get(scopedKey);
+  const inFlightKey = `${scopedKey}:${skipPersistentCache ? "mem" : "dc"}`;
+  const pending = repoInFlightCache.get(inFlightKey);
   if (pending) {
     return pending as Promise<T>;
   }
 
   const execute = (async (): Promise<T> => {
     let result: T;
-    try {
-      const nextCachedLoader = unstable_cache(loader, [scopedKey], {
-        revalidate: CORPUS_CACHE_REVALIDATE_SECONDS,
-        tags: [SIGNALS_CORPUS_CACHE_TAG],
-      });
-      result = await nextCachedLoader();
-    } catch {
-      // Standalone CLI / node:test environment without Next.js incrementalCache store
+    if (skipPersistentCache) {
       result = await loader();
+    } else {
+      try {
+        const nextCachedLoader = unstable_cache(loader, [scopedKey], {
+          revalidate: CORPUS_CACHE_REVALIDATE_SECONDS,
+          tags: [SIGNALS_CORPUS_CACHE_TAG],
+        });
+        result = await nextCachedLoader();
+      } catch {
+        // Standalone CLI / node:test environment without Next.js incrementalCache store
+        result = await loader();
+      }
     }
 
+    const prev = repoMemoryCache.get(scopedKey);
+    const nextExpiresAt = Date.now() + ttlMs;
     repoMemoryCache.set(scopedKey, {
-      expiresAt: Date.now() + CORPUS_MEMORY_TTL_MS,
+      expiresAt: prev ? Math.max(prev.expiresAt, nextExpiresAt) : nextExpiresAt,
       value: result,
     });
     return result;
   })();
 
-  repoInFlightCache.set(scopedKey, execute);
+  repoInFlightCache.set(inFlightKey, execute);
   try {
     return await execute;
   } finally {
-    repoInFlightCache.delete(scopedKey);
+    repoInFlightCache.delete(inFlightKey);
   }
 }
 
@@ -447,6 +469,16 @@ const getRecentRawSignals = cache(
   }> => runWithCorpusCache("afr-recent-raw-signals-v1", loadRecentRawSignalsUncached)
 );
 
+const getRecentRawSignalsMemoryOnly = cache(
+  async (): Promise<{
+    storageMode: "supabase" | "local-fallback";
+    records: RawSignalRecord[];
+  }> =>
+    runWithCorpusCache("afr-recent-raw-signals-v1", loadRecentRawSignalsUncached, {
+      skipPersistentCache: true,
+    })
+);
+
 interface HubScanRowSummary {
   id: string;
   dateKey: string;
@@ -456,8 +488,10 @@ interface HubScanRowSummary {
   topics: TopicSlug[];
 }
 
-async function computeSeoHubIndexUncached(): Promise<HubDirectory> {
-  const recent = await getRecentRawSignals();
+async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise<HubDirectory> {
+  const recent = options?.skipPersistentCache
+    ? await getRecentRawSignalsMemoryOnly()
+    : await getRecentRawSignals();
   let records: HubScanRowSummary[] = recent.records;
 
   // When DB exceeds the 360-row 2MB-safe cache window, project ONLY lightweight metadata columns
@@ -576,7 +610,16 @@ async function computeSeoHubIndexUncached(): Promise<HubDirectory> {
 
 export const getSeoHubIndex = cache(
   async (): Promise<HubDirectory> =>
-    runWithCorpusCache("afr-seo-hub-index-v1", computeSeoHubIndexUncached)
+    runWithCorpusCache("afr-seo-hub-index-v1", () => computeSeoHubIndexUncached())
+);
+
+const getSeoHubIndexMemoryOnly = cache(
+  async (): Promise<HubDirectory> =>
+    runWithCorpusCache(
+      "afr-seo-hub-index-v1",
+      () => computeSeoHubIndexUncached({ skipPersistentCache: true }),
+      { skipPersistentCache: true }
+    )
 );
 
 async function loadAllDailyOverviewsUncached(): Promise<{
@@ -630,9 +673,26 @@ const getAllDailyOverviews = cache(
   }> => runWithCorpusCache("afr-daily-overviews-v1", loadAllDailyOverviewsUncached)
 );
 
+const getAllDailyOverviewsMemoryOnly = cache(
+  async (): Promise<{
+    storageMode: "supabase" | "local-fallback";
+    overviews: RawDailyOverviewRecord[];
+  }> =>
+    runWithCorpusCache("afr-daily-overviews-v1", loadAllDailyOverviewsUncached, {
+      skipPersistentCache: true,
+    })
+);
+
 export const getAllAvailableDates = cache(
   async (): Promise<string[]> => {
     const { overviews } = await getAllDailyOverviews();
+    return overviews.map((o) => o.dateKey);
+  }
+);
+
+const getAllAvailableDatesMemoryOnly = cache(
+  async (): Promise<string[]> => {
+    const { overviews } = await getAllDailyOverviewsMemoryOnly();
     return overviews.map((o) => o.dateKey);
   }
 );
@@ -652,10 +712,10 @@ export function warmRadarCorpusOnStartup(): Promise<void> {
   const warmJob = (async () => {
     try {
       // Step 1: Establish 1 warm TLS + SCRAM connection using tiny daily_stats table first
-      await getAllDailyOverviews();
+      await getAllDailyOverviewsMemoryOnly();
       // Step 2: Reuse the warm connection to populate corpus & hub index in memory
-      await getRecentRawSignals();
-      await getSeoHubIndex();
+      await getRecentRawSignalsMemoryOnly();
+      await getSeoHubIndexMemoryOnly();
     } catch {
       // Silent background pre-warm; individual route handlers have full local fallback
     }
@@ -1441,9 +1501,9 @@ export const getSignalDetailPayload = cache(
     if (!targetId) return null;
 
     const [dates, hubDirectory, corpus] = await Promise.all([
-      getAllAvailableDates(),
-      getSeoHubIndex(),
-      getRecentRawSignals(),
+      getAllAvailableDatesMemoryOnly(),
+      getSeoHubIndexMemoryOnly(),
+      getRecentRawSignalsMemoryOnly(),
     ]);
 
     let targetRecord = corpus.records.find((rec) => rec.id === targetId);
@@ -1466,7 +1526,8 @@ export const getSignalDetailPayload = cache(
                 .from(signalItems)
                 .where(eq(signalItems.id, targetId))
                 .orderBy(desc(signalItems.score))
-                .limit(1)
+                .limit(1),
+            { skipPersistentCache: true }
           );
           if (rows[0]) {
             targetRecord = mapDbRowToRawRecord(rows[0]);

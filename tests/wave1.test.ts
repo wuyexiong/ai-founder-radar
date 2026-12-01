@@ -874,8 +874,35 @@ test("on-demand revalidate API enforces secret auth and collects localized paths
       revalidated: string[];
     };
     assert.equal(body200.ok, true);
-    assert.ok(body200.revalidated.includes("/[locale]/signal/[id]"));
+    assert.equal(
+      body200.revalidated.includes("/[locale]/signal/[id]"),
+      false,
+      "Must NOT mass-invalidate archival /[locale]/signal/[id] pages on daily sync"
+    );
+    assert.equal(
+      body200.revalidated.includes("/[locale]/daily/[date]"),
+      false,
+      "Must revalidate only targeted dateKey/previousDateKey when dateKey is provided"
+    );
     assert.ok(body200.revalidated.includes("/zh/daily/2026-11-25"));
+    assert.ok(body200.revalidated.includes("/en/daily/2026-11-24"));
+    assert.ok(body200.revalidated.includes("/[locale]/topic/[tag]"));
+
+    const resEmptyBody = await revalidatePost(
+      new NextRequest("https://radar.aibuildon.com/api/revalidate", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-revalidate-secret-123",
+        },
+      })
+    );
+    assert.equal(resEmptyBody.status, 200);
+    const bodyEmpty = (await resEmptyBody.json()) as {
+      ok: boolean;
+      revalidated: string[];
+    };
+    assert.equal(bodyEmpty.revalidated.includes("/[locale]/signal/[id]"), false);
+    assert.ok(bodyEmpty.revalidated.includes("/[locale]/daily/[date]"));
   } finally {
     if (prevSecret === undefined) delete process.env.REVALIDATE_SECRET;
     else process.env.REVALIDATE_SECRET = prevSecret;

@@ -39,6 +39,13 @@ export async function POST(request: NextRequest) {
   const previousDateKey =
     typeof body.previousDateKey === "string" ? body.previousDateKey : undefined;
 
+  const dynamicTemplatePaths = [
+    "/sitemaps/[shard]",
+    ...(!dateKey ? ["/[locale]/daily/[date]"] : []),
+    "/[locale]/topic/[tag]",
+    "/[locale]/source/[platform]",
+  ];
+
   const paths = collectRevalidatePaths(dateKey, previousDateKey);
   clearSignalsRepoMemoryCache();
   try {
@@ -46,12 +53,10 @@ export async function POST(request: NextRequest) {
     for (const p of paths) {
       revalidatePath(p);
     }
-    // 同时失效所有历史归档页、单条信号详情页、分片 Sitemap 与程序化 SEO 专题模板，确保新信号与日期状态立即生效
-    revalidatePath("/sitemaps/[shard]", "page");
-    revalidatePath("/[locale]/daily/[date]", "page");
-    revalidatePath("/[locale]/topic/[tag]", "page");
-    revalidatePath("/[locale]/source/[platform]", "page");
-    revalidatePath("/[locale]/signal/[id]", "page");
+    // 仅刷新分片 Sitemap 与常青专题/信源聚合页；禁止全量清空 /[locale]/signal/[id] 历史详情页，避免触发海量 ISR Writes
+    for (const tpl of dynamicTemplatePaths) {
+      revalidatePath(tpl, "page");
+    }
   } catch {
     // 兼容非 Next.js Server 增量缓存环境（如离线集成单测）
   }
@@ -60,14 +65,7 @@ export async function POST(request: NextRequest) {
     {
       ok: true,
       revalidatedTag: SIGNALS_CORPUS_CACHE_TAG,
-      revalidated: [
-        ...paths,
-        "/sitemaps/[shard]",
-        "/[locale]/daily/[date]",
-        "/[locale]/topic/[tag]",
-        "/[locale]/source/[platform]",
-        "/[locale]/signal/[id]",
-      ],
+      revalidated: [...paths, ...dynamicTemplatePaths],
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

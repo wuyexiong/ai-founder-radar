@@ -2341,6 +2341,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                           <Link
                             key={`rev-leader-${leader.id}`}
                             href={`/${locale}/signal/${encodeURIComponent(leaderSlug)}`}
+                            prefetch={false}
                             onClick={() => handleOpenSignalDetail(leader)}
                             className="group flex items-start justify-between gap-2 rounded-lg p-1.5 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60"
                           >
@@ -2448,6 +2449,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                       <Link
                         key={slug}
                         href={`/${locale}/topic/${slug}`}
+                        prefetch={false}
                         className={cn(
                           "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors tabular-nums",
                           isCurrent
@@ -2495,6 +2497,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                       <Link
                         key={platform}
                         href={`/${locale}/source/${platform}`}
+                        prefetch={false}
                         className={cn(
                           "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors tabular-nums",
                           isCurrent
