@@ -8,7 +8,10 @@ import {
   isValidTopicSlug,
   TOPIC_SLUGS,
 } from "@/lib/seo-taxonomy";
-import { getTopicHubPayload } from "@/lib/signals-repo";
+import {
+  getTopicHubPayload,
+  trimRadarPayloadForClient,
+} from "@/lib/signals-repo";
 
 export const revalidate = 43200; // 12 小时静态缓存（新信号入库时由 /api/revalidate 按需秒级刷新）
 export const dynamicParams = false;
@@ -81,7 +84,7 @@ export default async function TopicHubPage({ params }: TopicHubPageProps) {
           __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <RadarBoard payload={payload} />
+      <RadarBoard payload={trimRadarPayloadForClient(payload)} />
     </>
   );
 }

@@ -888,6 +888,39 @@ test("on-demand revalidate API enforces secret auth and collects localized paths
     assert.ok(body200.revalidated.includes("/en/daily/2026-11-24"));
     assert.ok(body200.revalidated.includes("/[locale]/topic/[tag]"));
 
+    // When radar:sync provides targeted topics & sources, avoid wiping all 80 hub pages
+    const resTargetedHubs = await revalidatePost(
+      new NextRequest("https://radar.aibuildon.com/api/revalidate", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-revalidate-secret-123",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          dateKey: "2026-11-25",
+          previousDateKey: "2026-11-24",
+          topics: ["micro-saas", "invalid-topic"],
+          sources: ["trustmrr", "invalid-source"],
+        }),
+      })
+    );
+    assert.equal(resTargetedHubs.status, 200);
+    const bodyTargeted = (await resTargetedHubs.json()) as {
+      ok: boolean;
+      revalidated: string[];
+    };
+    assert.equal(bodyTargeted.revalidated.includes("/[locale]/topic/[tag]"), false);
+    assert.equal(
+      bodyTargeted.revalidated.includes("/[locale]/source/[platform]"),
+      false
+    );
+    assert.ok(bodyTargeted.revalidated.includes("/en/topic/micro-saas"));
+    assert.ok(bodyTargeted.revalidated.includes("/ja/source/trustmrr"));
+    assert.equal(
+      bodyTargeted.revalidated.includes("/en/topic/invalid-topic"),
+      false
+    );
+
     const resEmptyBody = await revalidatePost(
       new NextRequest("https://radar.aibuildon.com/api/revalidate", {
         method: "POST",

@@ -1,6 +1,6 @@
 import { renderRadarOgImage } from "@/lib/og-renderer";
 
-export const revalidate = 3600;
+export const revalidate = 43200;
 
 export async function GET() {
   const response = renderRadarOgImage({

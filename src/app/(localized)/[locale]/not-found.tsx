@@ -28,6 +28,7 @@ export default function LocalizedNotFound() {
       </p>
       <Link
         href={`/${locale}`}
+        prefetch={false}
         className="mt-5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
       >
         {dict.notFound.backHome}

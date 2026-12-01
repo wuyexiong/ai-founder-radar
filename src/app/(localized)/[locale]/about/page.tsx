@@ -7,7 +7,7 @@ import { isValidLocale, LOCALES } from "@/i18n/config";
 import { getAboutDocCopy } from "@/i18n/static-docs";
 import { buildStaticDocJsonLd, buildStaticDocMetadata } from "@/lib/seo";
 
-export const revalidate = 86400;
+export const revalidate = 2592000;
 export const dynamicParams = false;
 
 export function generateStaticParams() {
@@ -178,12 +178,14 @@ export default async function AboutPage({ params }: AboutPageProps) {
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Link
                   href={`/${locale}`}
+                  prefetch={false}
                   className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-600 dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
                   {copy.exploreCta}
                 </Link>
                 <Link
                   href={`/${locale}/privacy`}
+                  prefetch={false}
                   className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   {copy.privacyCta}

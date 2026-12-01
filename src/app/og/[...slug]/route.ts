@@ -1,9 +1,7 @@
 import type { NextRequest } from "next/server";
 import {
-  DEFAULT_LOCALE,
   isPlausibleArchiveDate,
   isValidLocale,
-  type Locale,
 } from "@/i18n/config";
 import { renderRadarOgImage } from "@/lib/og-renderer";
 import {
@@ -18,11 +16,21 @@ import {
   getSourceHubPayload,
   getTopicHubPayload,
 } from "@/lib/signals-repo";
+import { extractCanonicalSignalId } from "@/lib/utils";
 
 const OG_CACHE_CONTROL =
   "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
 const OG_SIGNAL_ARCHIVE_CACHE_CONTROL =
   "public, max-age=86400, s-maxage=2592000, stale-while-revalidate=2592000";
+const OG_NOT_FOUND_CACHE_CONTROL =
+  "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400";
+
+function ogNotFoundResponse(): Response {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "Cache-Control": OG_NOT_FOUND_CACHE_CONTROL },
+  });
+}
 
 function withOgCacheHeaders(
   res: Response,
@@ -37,8 +45,15 @@ export async function GET(
   context: { params: Promise<{ slug: string[] }> }
 ) {
   const { slug = [] } = await context.params;
+  if (slug.length === 0 || slug.length > 3) {
+    return ogNotFoundResponse();
+  }
+
   const rawLocale = slug[0];
-  const locale: Locale = isValidLocale(rawLocale) ? rawLocale : DEFAULT_LOCALE;
+  if (!isValidLocale(rawLocale)) {
+    return ogNotFoundResponse();
+  }
+  const locale = rawLocale;
   const section = slug[1];
   const target = slug[2];
 
@@ -64,8 +79,10 @@ export async function GET(
 
   // 2. /og/[locale]/daily/[date] -> Daily Archive Briefing
   if (section === "daily") {
-    const requestedDate = isPlausibleArchiveDate(target) ? target : undefined;
-    const enPayload = await getRadarPayload("en", requestedDate, true);
+    if (!target || !isPlausibleArchiveDate(target)) {
+      return ogNotFoundResponse();
+    }
+    const enPayload = await getRadarPayload("en", target, true);
     const topHeadline =
       enPayload.items[0]?.title ||
       enPayload.items[0]?.titleOrig ||
@@ -79,20 +96,15 @@ export async function GET(
         headline: topHeadline,
         subheadline: enPayload.overview.summaryNote,
         items: enPayload.items,
-      })
+      }),
+      OG_SIGNAL_ARCHIVE_CACHE_CONTROL
     );
   }
 
   // 3. /og/[locale]/topic/[tag] -> Evergreen Niche Topic Hub
   if (section === "topic") {
     if (!isValidTopicSlug(target)) {
-      return withOgCacheHeaders(
-        renderRadarOgImage({
-          kind: "topic",
-          locale,
-          headline: "Profitable Micro-SaaS Niche Intelligence Hub",
-        })
-      );
+      return ogNotFoundResponse();
     }
 
     const enCopy = getTopicCopy(target, "en");
@@ -116,13 +128,7 @@ export async function GET(
   // 4. /og/[locale]/source/[platform] -> Primary Source Hub
   if (section === "source") {
     if (!isValidSourcePlatform(target)) {
-      return withOgCacheHeaders(
-        renderRadarOgImage({
-          kind: "source",
-          locale,
-          headline: "Global Indie SaaS Primary Signal Source Hub",
-        })
-      );
+      return ogNotFoundResponse();
     }
 
     const enCopy = getSourceCopy(target, "en");
@@ -145,15 +151,12 @@ export async function GET(
 
   // 5. /og/[locale]/signal/[id] -> Standalone Signal Tear Sheet
   if (section === "signal") {
-    const detail = target ? await getSignalDetailPayload("en", target) : null;
+    if (!target || !extractCanonicalSignalId(target)) {
+      return ogNotFoundResponse();
+    }
+    const detail = await getSignalDetailPayload("en", target);
     if (!detail) {
-      return withOgCacheHeaders(
-        renderRadarOgImage({
-          kind: "signal",
-          locale,
-          headline: "Verified Micro-SaaS & Indie Hacker Commercial Signal",
-        })
-      );
+      return ogNotFoundResponse();
     }
 
     return withOgCacheHeaders(
@@ -170,7 +173,7 @@ export async function GET(
   }
 
   // 6. /og/[locale]/about & /og/[locale]/privacy -> Static Trust & Compliance Cards
-  if (section === "about") {
+  if (section === "about" && slug.length === 2) {
     return withOgCacheHeaders(
       renderRadarOgImage({
         kind: "default",
@@ -180,11 +183,12 @@ export async function GET(
           "How AI Founder Radar Curates Verified Micro-SaaS MRR & Buyer Pain Points",
         subheadline:
           "Twice-daily automated scan across TrustMRR, App Store, Product Hunt, Show/Ask HN, GitHub, Indie Hackers, Acquire & Reddit.",
-      })
+      }),
+      OG_SIGNAL_ARCHIVE_CACHE_CONTROL
     );
   }
 
-  if (section === "privacy") {
+  if (section === "privacy" && slug.length === 2) {
     return withOgCacheHeaders(
       renderRadarOgImage({
         kind: "default",
@@ -194,16 +198,10 @@ export async function GET(
           "Zero-Account Browsing, Local Bookmarks Vault & Double Opt-In Digest",
         subheadline:
           "Transparent disclosure of localStorage preferences, hashed rate-limiting, and one-click RFC 8058 unsubscribe.",
-      })
+      }),
+      OG_SIGNAL_ARCHIVE_CACHE_CONTROL
     );
   }
 
-  // Fallback default card
-  return withOgCacheHeaders(
-    renderRadarOgImage({
-      kind: "default",
-      locale,
-      headline: "5-Minute Daily Micro-SaaS, Verified MRR & Pain Point Radar",
-    })
-  );
+  return ogNotFoundResponse();
 }

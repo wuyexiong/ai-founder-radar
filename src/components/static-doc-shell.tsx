@@ -131,7 +131,7 @@ export function StaticDocShell({
         <div className="mx-auto flex h-full max-w-[1040px] items-center justify-between gap-2.5 px-4 sm:px-6">
           <Link
             href={`/${locale}`}
-            prefetch={true}
+            prefetch={false}
             className="flex shrink-0 items-center gap-2.5"
           >
             <BrandLogoMark className="h-8 w-8 shrink-0" />
@@ -142,7 +142,7 @@ export function StaticDocShell({
 
           <Link
             href={`/${locale}`}
-            prefetch={true}
+            prefetch={false}
             className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-blue-600 sm:inline-flex dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
           >
             {dict.hub.backToLatest}
@@ -174,6 +174,7 @@ export function StaticDocShell({
                       <Link
                         key={loc}
                         href={`/${loc}/${page}`}
+                        prefetch={false}
                         role="option"
                         aria-selected={active}
                         onClick={() => {
@@ -247,6 +248,7 @@ export function StaticDocShell({
           >
             <Link
               href={`/${locale}`}
+              prefetch={false}
               className="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
             >
               {dict.hub.breadcrumbHome}
@@ -259,6 +261,7 @@ export function StaticDocShell({
 
           <Link
             href={`/${locale}`}
+            prefetch={false}
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition-colors hover:text-blue-600 sm:hidden dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
           >
             {dict.hub.backToLatest}
@@ -273,6 +276,7 @@ export function StaticDocShell({
           <div className="mb-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 font-medium text-slate-500 dark:text-slate-400">
             <Link
               href={`/${locale}/about`}
+              prefetch={false}
               aria-current={page === "about" ? "page" : undefined}
               className={cn(
                 "transition-colors hover:text-blue-600 dark:hover:text-blue-400",
@@ -284,6 +288,7 @@ export function StaticDocShell({
             <span>·</span>
             <Link
               href={`/${locale}/privacy`}
+              prefetch={false}
               aria-current={page === "privacy" ? "page" : undefined}
               className={cn(
                 "transition-colors hover:text-blue-600 dark:hover:text-blue-400",

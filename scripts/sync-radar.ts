@@ -11,7 +11,11 @@ import {
   translateExistingSignalRow,
 } from "../src/lib/ai-distiller";
 import { sendDailyNewsletterDigests } from "../src/lib/newsletter";
-import { buildIndexNowUrlList } from "../src/lib/revalidate";
+import {
+  buildIndexNowUrlList,
+  collectTouchedHubSlugs,
+  type TargetedHubSlugs,
+} from "../src/lib/revalidate";
 import {
   buildIncrementalSyncPlan,
   computeMergedScannedCount,
@@ -669,8 +673,11 @@ async function main() {
         (r) => r.dateKey !== today
       )?.dateKey;
 
-      // 主动触发 Vercel On-Demand Revalidation，确保首页、昨日归档页日期箭头与 sitemap 秒级生效
-      await triggerOnDemandRevalidate(today, previousDateKey);
+      // 主动触发 Vercel On-Demand Revalidation：精准刷新首页、当日/前一日归档及本次新增信号实际命中的专题/信源聚合页
+      const touchedHubs = collectTouchedHubSlugs(
+        newlyDistilled.length > 0 ? newlyDistilled : todayAllItems
+      );
+      await triggerOnDemandRevalidate(today, previousDateKey, touchedHubs);
     } else {
       console.log(
         "ℹ️ 本次补采无新增入库条目，保留现有线上缓存与 IndexNow 状态。"
@@ -706,7 +713,8 @@ const INDEXNOW_KEY = "8f4c2e91b7d34a60c5e81239fa047b6d";
 
 async function triggerOnDemandRevalidate(
   dateKey: string,
-  previousDateKey?: string
+  previousDateKey?: string,
+  hubTargets?: TargetedHubSlugs
 ) {
   const secret = process.env.REVALIDATE_SECRET?.trim();
   if (!secret) {
@@ -727,7 +735,12 @@ async function triggerOnDemandRevalidate(
         Authorization: `Bearer ${secret}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ dateKey, previousDateKey }),
+      body: JSON.stringify({
+        dateKey,
+        previousDateKey,
+        ...(hubTargets?.topics ? { topics: hubTargets.topics } : {}),
+        ...(hubTargets?.sources ? { sources: hubTargets.sources } : {}),
+      }),
       signal: AbortSignal.timeout(15_000),
     });
 

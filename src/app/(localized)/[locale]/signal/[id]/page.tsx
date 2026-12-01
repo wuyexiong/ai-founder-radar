@@ -11,6 +11,7 @@ import {
   getIndexableSignalEntries,
   getSignalDetailPayload,
   STATIC_PREBUILD_SIGNALS_LIMIT,
+  trimSignalDetailPayloadForClient,
 } from "@/lib/signals-repo";
 import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
 
@@ -79,7 +80,7 @@ export default async function SignalDetailPage({
           __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SignalDetailView payload={payload} />
+      <SignalDetailView payload={trimSignalDetailPayloadForClient(payload)} />
     </>
   );
 }

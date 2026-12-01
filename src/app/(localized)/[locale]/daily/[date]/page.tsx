@@ -7,9 +7,13 @@ import {
   LOCALES,
 } from "@/i18n/config";
 import { buildRadarJsonLd, buildRadarMetadata } from "@/lib/seo";
-import { getAllAvailableDates, getRadarPayload } from "@/lib/signals-repo";
+import {
+  getAllAvailableDates,
+  getRadarPayload,
+  trimRadarPayloadForClient,
+} from "@/lib/signals-repo";
 
-export const revalidate = 86400; // 历史归档页 24 小时静态缓存（每日同步后由 /api/revalidate 按需秒级刷新）
+export const revalidate = 2592000; // 历史归档页 30 天长效静态缓存（当日与前一日归档由 /api/revalidate 按需精准刷新，避免历史页反复重写）
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
@@ -33,7 +37,7 @@ export async function generateMetadata({
   const { locale, date } = await params;
   if (!isValidLocale(locale) || !isPlausibleArchiveDate(date)) return {};
 
-  const payload = await getRadarPayload(locale, date);
+  const payload = await getRadarPayload(locale, date, true);
   if (payload.activeDate !== date) return {};
 
   return buildRadarMetadata({
@@ -72,7 +76,7 @@ export default async function DailyArchivePage({ params }: DailyArchiveProps) {
           __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <RadarBoard payload={payload} />
+      <RadarBoard payload={trimRadarPayloadForClient(payload)} />
     </>
   );
 }

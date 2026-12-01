@@ -193,13 +193,14 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
     overview,
     items,
     weeklyRevenueLeaders,
-    tools,
+    tools: payloadTools,
     storageMode,
     hub,
     hubDirectory,
   } = payload;
 
   const dict = useMemo(() => getDictionary(locale), [locale]);
+  const tools = payloadTools ?? dict.sidebar.tools;
   const latestDate = availableDates[0];
   const isHubPage = Boolean(hub);
   const defaultTab: TabFilter = isHubPage || isArchiveRoute ? "all" : "top";
@@ -1325,7 +1326,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
           {/* 品牌标识 */}
           <Link
             href={`/${locale}`}
-            prefetch={true}
+            prefetch={false}
             onClick={handleResetHomeNavigation}
             className="flex items-center gap-2.5 shrink-0"
           >
@@ -1344,7 +1345,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
           {isHubPage ? (
             <Link
               href={`/${locale}`}
-              prefetch={true}
+              prefetch={false}
               className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-blue-600 sm:inline-flex dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
             >
               {dict.hub.backToLatest}
@@ -1405,7 +1406,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                   {latestDate && displayedDate !== latestDate && (
                     <Link
                       href={`/${locale}`}
-                      prefetch={datePickerOpen ? true : false}
+                      prefetch={false}
                       onClick={(e) =>
                         handleDateLinkClick(e, latestDate, `/${locale}`)
                       }
@@ -1417,13 +1418,13 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                 </div>
 
                 <div className="thin-scrollbar max-h-64 space-y-3 overflow-y-auto pr-1">
-                  {archiveMonths.map(([month, monthDates], monthIdx) => (
+                  {archiveMonths.map(([month, monthDates]) => (
                     <div key={month}>
                       <div className="mb-1.5 font-mono text-[11px] font-bold text-slate-400 dark:text-slate-500">
                         {month}
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
-                        {monthDates.map((d, idx) => {
+                        {monthDates.map((d) => {
                           const isCurrent = d === displayedDate;
                           const isLatest = d === latestDate;
                           const targetHref = buildLocalePath(
@@ -1436,11 +1437,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                               key={d}
                               href={targetHref}
                               title={d}
-                              prefetch={
-                                datePickerOpen && monthIdx === 0 && idx < 12
-                                  ? true
-                                  : false
-                              }
+                              prefetch={false}
                               onClick={(e) =>
                                 handleDateLinkClick(e, d, targetHref)
                               }
@@ -1534,7 +1531,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                         <Link
                           key={loc}
                           href={buildSwitcherHref(loc)}
-                          prefetch={true}
+                          prefetch={false}
                           role="option"
                           aria-selected={active}
                           onClick={() => {
@@ -1647,6 +1644,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
             >
               <Link
                 href={`/${locale}`}
+                prefetch={false}
                 className="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
               >
                 {dict.hub.breadcrumbHome}
@@ -1722,6 +1720,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
               </div>
               <Link
                 href={`/${locale}`}
+                prefetch={false}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 {dict.hub.backToLatest}
@@ -2136,6 +2135,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                 {isHubPage && items.length === 0 ? (
                   <Link
                     href={`/${locale}`}
+                    prefetch={false}
                     className="mt-3 inline-block rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white dark:bg-blue-600"
                   >
                     {dict.hub.backToLatest}
@@ -2534,6 +2534,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
           <div className="mb-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 font-medium text-slate-500 dark:text-slate-400">
             <Link
               href={`/${locale}/about`}
+              prefetch={false}
               className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
             >
               {dict.footer.aboutLabel}
@@ -2541,6 +2542,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
             <span className="text-slate-300 dark:text-slate-700">·</span>
             <Link
               href={`/${locale}/privacy`}
+              prefetch={false}
               className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
             >
               {dict.footer.privacyLabel}

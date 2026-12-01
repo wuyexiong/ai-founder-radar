@@ -38,15 +38,28 @@ export async function POST(request: NextRequest) {
   const dateKey = typeof body.dateKey === "string" ? body.dateKey : undefined;
   const previousDateKey =
     typeof body.previousDateKey === "string" ? body.previousDateKey : undefined;
+  const hasTargetedTopics = Array.isArray(body.topics);
+  const hasTargetedSources = Array.isArray(body.sources);
+  const targetedTopics = hasTargetedTopics
+    ? (body.topics as unknown[]).filter((v): v is string => typeof v === "string")
+    : undefined;
+  const targetedSources = hasTargetedSources
+    ? (body.sources as unknown[]).filter(
+        (v): v is string => typeof v === "string"
+      )
+    : undefined;
 
   const dynamicTemplatePaths = [
     "/sitemaps/[shard]",
     ...(!dateKey ? ["/[locale]/daily/[date]"] : []),
-    "/[locale]/topic/[tag]",
-    "/[locale]/source/[platform]",
+    ...(!hasTargetedTopics ? ["/[locale]/topic/[tag]"] : []),
+    ...(!hasTargetedSources ? ["/[locale]/source/[platform]"] : []),
   ];
 
-  const paths = collectRevalidatePaths(dateKey, previousDateKey);
+  const paths = collectRevalidatePaths(dateKey, previousDateKey, {
+    topics: targetedTopics,
+    sources: targetedSources,
+  });
   clearSignalsRepoMemoryCache();
   try {
     revalidateTag(SIGNALS_CORPUS_CACHE_TAG);

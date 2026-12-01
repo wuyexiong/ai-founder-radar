@@ -1,7 +1,7 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import React from "react";
@@ -21,6 +21,7 @@ import {
   generateStaticParams as generateLocalizedLlmsParams,
 } from "../src/app/(localized)/[locale]/llms.txt/route";
 import { GET as getSignalMarkdownTwin } from "../src/app/md/[...slug]/route";
+import { GET as getDynamicOgImage } from "../src/app/og/[...slug]/route";
 import robots, { AI_SEARCH_USER_AGENTS } from "../src/app/robots";
 import { GET as getSitemapIndex } from "../src/app/sitemap.xml/route";
 import {
@@ -50,6 +51,10 @@ import {
   getAllAvailableDates,
   getRadarPayload,
   getSignalDetailPayload,
+  HUB_DISPLAY_ITEMS_LIMIT,
+  STATIC_PREBUILD_SIGNALS_LIMIT,
+  trimRadarPayloadForClient,
+  trimSignalDetailPayloadForClient,
   warmRadarCorpusOnStartup,
 } from "../src/lib/signals-repo";
 import {
@@ -583,6 +588,71 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         false,
         "Watchdog health check must not purge signals-corpus tag when already healthy"
       );
+
+      // Guard 12h+ revalidate window across home, sitemap, and OG routes, and 30d on daily archives
+      for (const routeCheck of [
+        { file: "src/app/(localized)/[locale]/page.tsx", min: 43200 },
+        { file: "src/app/sitemap.xml/route.ts", min: 43200 },
+        { file: "src/app/sitemaps/[shard]/route.ts", min: 43200 },
+        { file: "src/app/opengraph-image/route.ts", min: 43200 },
+        { file: "src/app/(localized)/[locale]/daily/[date]/page.tsx", min: 2592000 },
+      ]) {
+        const src = readFileSync(resolve(process.cwd(), routeCheck.file), "utf8");
+        const m = src.match(/export\s+const\s+revalidate\s*=\s*(\d+)\b/);
+        assert.ok(m, `${routeCheck.file} must declare static revalidate`);
+        assert.ok(
+          Number(m[1]) >= routeCheck.min,
+          `${routeCheck.file} revalidate (${m[1]}) must be >= ${routeCheck.min}`
+        );
+      }
+
+      // Guard Hub display cap & static prebuild cap against multi-MB payload / deploy bloat
+      assert.ok(HUB_DISPLAY_ITEMS_LIMIT <= 80);
+      assert.ok(STATIC_PREBUILD_SIGNALS_LIMIT <= 100);
+
+      // Guard ALL <Link> usages across src/ to explicitly include prefetch={false}
+      function collectTsxFiles(dir: string, acc: string[] = []): string[] {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) collectTsxFiles(full, acc);
+          else if (/\.(tsx|ts)$/.test(entry.name)) acc.push(full);
+        }
+        return acc;
+      }
+      for (const file of collectTsxFiles(resolve(process.cwd(), "src"))) {
+        const txt = readFileSync(file, "utf8");
+        for (const m of txt.matchAll(/<Link\b[\s\S]*?>/g)) {
+          // Ignore code comments mentioning `<Link scroll={false}>`
+          const idx = m.index ?? 0;
+          const lineStart = txt.lastIndexOf("\n", idx) + 1;
+          if (txt.slice(lineStart, idx).trimStart().startsWith("//")) continue;
+          assert.ok(
+            m[0].includes("prefetch={false}"),
+            `Missing prefetch={false} on <Link> in ${file}: ${m[0].slice(0, 90)}`
+          );
+        }
+      }
+
+      // Guard client payload trimmers
+      const enHomePayload = await getRadarPayload("en");
+      const trimmedHome = trimRadarPayloadForClient(enHomePayload);
+      assert.equal(trimmedHome.tools, undefined);
+      for (const it of trimmedHome.items) {
+        assert.equal(it.titleZh, "");
+      }
+
+      const enDetail = await getSignalDetailPayload("en", enHomePayload.items[0].id);
+      assert.ok(enDetail);
+      const trimmedDetail = trimSignalDetailPayloadForClient(enDetail);
+      assert.equal(trimmedDetail.tools, undefined);
+      assert.ok(trimmedDetail.relatedItems.length <= 4);
+
+      // Guard /og/[...slug] returning fast 404 on invalid scanner paths instead of rendering PNGs
+      const badOg = await getDynamicOgImage(
+        new NextRequest("https://radar.aibuildon.com/og/en/topic/not-a-real-topic"),
+        { params: Promise.resolve({ slug: ["en", "topic", "not-a-real-topic"] }) }
+      );
+      assert.equal(badOg.status, 404);
     });
 
     it("warms DB corpus cache idempotently on startup and renders zero-CJK accessible loading.tsx skeletons across all route families", async () => {

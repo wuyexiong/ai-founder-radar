@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { isPlausibleArchiveDate, LOCALES } from "@/i18n/config";
 import {
   isValidSourcePlatform,
+  isValidTopicSlug,
   matchCanonicalTopics,
   type TopicMatchCandidate,
   type TopicSlug,
@@ -27,9 +28,36 @@ export function isAuthorizedRevalidateToken(
   return timingSafeEqual(a, b);
 }
 
+export interface TargetedHubSlugs {
+  topics?: readonly string[];
+  sources?: readonly string[];
+}
+
+export function collectTouchedHubSlugs(
+  items: ReadonlyArray<TopicMatchCandidate> = []
+): { topics: TopicSlug[]; sources: SourcePlatform[] } {
+  const topics = new Set<TopicSlug>();
+  const sources = new Set<SourcePlatform>();
+
+  for (const item of items) {
+    if (isValidSourcePlatform(item.sourcePlatform)) {
+      sources.add(item.sourcePlatform);
+    }
+    for (const slug of matchCanonicalTopics(item)) {
+      topics.add(slug);
+    }
+  }
+
+  return {
+    topics: Array.from(topics),
+    sources: Array.from(sources),
+  };
+}
+
 export function collectRevalidatePaths(
   dateKey?: string | null,
-  previousDateKey?: string | null
+  previousDateKey?: string | null,
+  hubTargets?: TargetedHubSlugs
 ): string[] {
   const paths = new Set<string>([
     "/sitemap.xml",
@@ -41,6 +69,13 @@ export function collectRevalidatePaths(
     "/llms-full.txt",
   ]);
 
+  const validTopics = (hubTargets?.topics ?? []).filter((t): t is TopicSlug =>
+    isValidTopicSlug(t)
+  );
+  const validSources = (hubTargets?.sources ?? []).filter(
+    (s): s is SourcePlatform => isValidSourcePlatform(s)
+  );
+
   for (const loc of LOCALES) {
     paths.add(`/${loc}`);
     paths.add(`/${loc}/feed.xml`);
@@ -51,6 +86,12 @@ export function collectRevalidatePaths(
     }
     if (isPlausibleArchiveDate(previousDateKey)) {
       paths.add(`/${loc}/daily/${previousDateKey}`);
+    }
+    for (const slug of validTopics) {
+      paths.add(`/${loc}/topic/${slug}`);
+    }
+    for (const platform of validSources) {
+      paths.add(`/${loc}/source/${platform}`);
     }
   }
 

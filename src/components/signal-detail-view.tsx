@@ -373,7 +373,7 @@ export function SignalDetailView({
         <div className="mx-auto flex h-full max-w-[1040px] items-center justify-between gap-2.5 px-4 sm:px-6">
           <Link
             href={`/${locale}`}
-            prefetch={true}
+            prefetch={false}
             onClick={() => clearDetailReturnContext()}
             className="flex shrink-0 items-center gap-2.5"
           >
@@ -385,7 +385,7 @@ export function SignalDetailView({
 
           <Link
             href={resolvedIssueHref}
-            prefetch={true}
+            prefetch={false}
             scroll={!canRestoreToIssue}
             onClick={handleBackToIssueClick}
             className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-blue-600 sm:inline-flex dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
@@ -497,6 +497,7 @@ export function SignalDetailView({
           >
             <Link
               href={`/${locale}`}
+              prefetch={false}
               onClick={() => clearDetailReturnContext()}
               className="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
             >
@@ -505,6 +506,7 @@ export function SignalDetailView({
             <span>/</span>
             <Link
               href={resolvedIssueHref}
+              prefetch={false}
               scroll={!canRestoreToIssue}
               onClick={handleBackToIssueClick}
               className="font-mono font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
@@ -519,6 +521,7 @@ export function SignalDetailView({
 
           <Link
             href={resolvedIssueHref}
+            prefetch={false}
             scroll={!canRestoreToIssue}
             onClick={handleBackToIssueClick}
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition-colors hover:text-blue-600 sm:hidden dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
@@ -535,6 +538,7 @@ export function SignalDetailView({
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href={`/${locale}/source/${item.sourcePlatform}`}
+                prefetch={false}
                 className="inline-flex items-center gap-1.5 font-semibold text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-blue-400"
               >
                 <span
@@ -557,6 +561,7 @@ export function SignalDetailView({
               )}
               <Link
                 href={resolvedIssueHref}
+                prefetch={false}
                 scroll={!canRestoreToIssue}
                 onClick={handleBackToIssueClick}
                 className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 hover:text-blue-600 dark:bg-slate-800 dark:text-slate-400"
@@ -664,6 +669,7 @@ export function SignalDetailView({
                 <Link
                   key={slug}
                   href={`/${locale}/topic/${slug}`}
+                  prefetch={false}
                   className="inline-flex items-center gap-1 rounded-full border border-blue-200/85 bg-blue-50/60 px-2.5 py-0.5 text-xs font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100/80 dark:border-blue-500/30 dark:bg-blue-950/35 dark:text-blue-300"
                 >
                   <span>{topicCopy.label}</span>
@@ -941,6 +947,7 @@ export function SignalDetailView({
           <div className="mb-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 font-medium text-slate-500 dark:text-slate-400">
             <Link
               href={`/${locale}/about`}
+              prefetch={false}
               className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
             >
               {dict.footer.aboutLabel}
@@ -948,6 +955,7 @@ export function SignalDetailView({
             <span>·</span>
             <Link
               href={`/${locale}/privacy`}
+              prefetch={false}
               className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
             >
               {dict.footer.privacyLabel}

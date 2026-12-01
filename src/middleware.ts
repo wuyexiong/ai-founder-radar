@@ -141,5 +141,7 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon\\.ico|robots\\.txt|sitemap\\.xml|sitemaps/|manifest\\.webmanifest|llms(?:-full)?\\.txt|api/|og(?:/|$)|md(?:/|$)|opengraph-image|icon|apple-icon).*)",
+  ],
 };

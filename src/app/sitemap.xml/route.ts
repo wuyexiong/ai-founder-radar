@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSiteUrl } from "@/i18n/config";
 import { listSitemapShards, renderSitemapIndexXml } from "@/lib/sitemaps";
 
-export const revalidate = 3600;
+export const revalidate = 43200;
 
 export async function GET() {
   const siteUrl = getSiteUrl();
@@ -13,7 +13,7 @@ export async function GET() {
     status: 200,
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
+      "Cache-Control": "public, s-maxage=43200, stale-while-revalidate=86400",
     },
   });
 }

@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import localDatasetRaw from "@/data/local-signals.json";
@@ -89,7 +89,7 @@ export interface RadarPagePayload {
   overview: DailyOverview;
   items: SignalItem[];
   weeklyRevenueLeaders?: SignalItem[];
-  tools: IndieToolItem[];
+  tools?: IndieToolItem[];
   hub?: HubContext;
   hubDirectory?: HubDirectory;
 }
@@ -263,7 +263,7 @@ const ARCHIVE_DATES_LIMIT = 365;
 // Cap full multi-locale JSONB corpus per unstable_cache entry strictly below Next.js 2MB limit (~360 * 3.2KB ≈ 1.15MB)
 export const RECENT_CORPUS_CACHE_LIMIT = 360;
 const HUB_SCAN_WINDOW_LIMIT = 1500;
-const HUB_DISPLAY_ITEMS_LIMIT = 200;
+export const HUB_DISPLAY_ITEMS_LIMIT = 60;
 export const CORPUS_CACHE_REVALIDATE_SECONDS = 43200;
 const CORPUS_MEMORY_TTL_MS = 60_000;
 const DETAIL_MEMORY_TTL_MS = 600_000;
@@ -488,6 +488,71 @@ interface HubScanRowSummary {
   topics: TopicSlug[];
 }
 
+async function loadWiderHubScanRowsUncached(
+  recentRecords: readonly RawSignalRecord[]
+): Promise<HubScanRowSummary[]> {
+  const db = getDb();
+  if (!db || !hasDatabaseConfigured()) {
+    return [...recentRecords];
+  }
+  const recentById = new Map(recentRecords.map((r) => [r.id, r]));
+  const widerRows = await db
+    .select({
+      id: signalItems.id,
+      dateKey: signalItems.dateKey,
+      titleZh: signalItems.titleZh,
+      titleOrig: signalItems.titleOrig,
+      category: signalItems.category,
+      whatItIs: signalItems.whatItIs,
+      businessSignal: signalItems.businessSignal,
+      indieTakeaway: signalItems.indieTakeaway,
+      metricType: signalItems.metricType,
+      tags: signalItems.tags,
+      sourcePlatform: signalItems.sourcePlatform,
+      sourceSublabel: signalItems.sourceSublabel,
+    })
+    .from(signalItems)
+    .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+    .limit(HUB_SCAN_WINDOW_LIMIT);
+
+  if (widerRows.length === 0) {
+    return [...recentRecords];
+  }
+
+  return widerRows.map((row) => {
+    const cachedRecent = recentById.get(row.id);
+    if (cachedRecent) return cachedRecent;
+    return {
+      id: row.id,
+      dateKey: row.dateKey,
+      category: row.category as SignalCategory,
+      metricType: row.metricType as MetricType,
+      sourcePlatform: row.sourcePlatform as SourcePlatform,
+      topics: matchCanonicalTopics({
+        titleZh: row.titleZh,
+        titleOrig: row.titleOrig,
+        whatItIs: row.whatItIs,
+        businessSignal: row.businessSignal,
+        indieTakeaway: row.indieTakeaway,
+        tags: row.tags ?? [],
+        sourcePlatform: row.sourcePlatform as SourcePlatform,
+        sourceSublabel: row.sourceSublabel,
+      }),
+    };
+  });
+}
+
+async function getWiderHubScanRows(
+  recentRecords: readonly RawSignalRecord[],
+  options?: CorpusCacheOptions
+): Promise<HubScanRowSummary[]> {
+  return runWithCorpusCache(
+    "afr-wider-hub-scan-rows-v1",
+    () => loadWiderHubScanRowsUncached(recentRecords),
+    options
+  );
+}
+
 async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise<HubDirectory> {
   const recent = options?.skipPersistentCache
     ? await getRecentRawSignalsMemoryOnly()
@@ -500,54 +565,10 @@ async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise
     recent.storageMode === "supabase" &&
     recent.records.length >= RECENT_CORPUS_CACHE_LIMIT
   ) {
-    const db = getDb();
-    if (db && hasDatabaseConfigured()) {
-      try {
-        const recentById = new Map(recent.records.map((r) => [r.id, r]));
-        const widerRows = await db
-          .select({
-            id: signalItems.id,
-            dateKey: signalItems.dateKey,
-            titleZh: signalItems.titleZh,
-            titleOrig: signalItems.titleOrig,
-            category: signalItems.category,
-            whatItIs: signalItems.whatItIs,
-            businessSignal: signalItems.businessSignal,
-            indieTakeaway: signalItems.indieTakeaway,
-            metricType: signalItems.metricType,
-            tags: signalItems.tags,
-            sourcePlatform: signalItems.sourcePlatform,
-            sourceSublabel: signalItems.sourceSublabel,
-          })
-          .from(signalItems)
-          .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-          .limit(HUB_SCAN_WINDOW_LIMIT);
-        if (widerRows.length > 0) {
-          records = widerRows.map((row) => {
-            const cachedRecent = recentById.get(row.id);
-            if (cachedRecent) return cachedRecent;
-            return {
-              id: row.id,
-              dateKey: row.dateKey,
-              category: row.category as SignalCategory,
-              metricType: row.metricType as MetricType,
-              sourcePlatform: row.sourcePlatform as SourcePlatform,
-              topics: matchCanonicalTopics({
-                titleZh: row.titleZh,
-                titleOrig: row.titleOrig,
-                whatItIs: row.whatItIs,
-                businessSignal: row.businessSignal,
-                indieTakeaway: row.indieTakeaway,
-                tags: row.tags ?? [],
-                sourcePlatform: row.sourcePlatform as SourcePlatform,
-                sourceSublabel: row.sourceSublabel,
-              }),
-            };
-          });
-        }
-      } catch {
-        // Fall back to recent 360-row slice
-      }
+    try {
+      records = await getWiderHubScanRows(recent.records, options);
+    } catch {
+      // Fall back to recent 360-row slice
     }
   }
 
@@ -787,11 +808,18 @@ export const getRadarPayload = cache(
   ): Promise<RadarPagePayload> => {
     const dict = getDictionary(locale);
     const localizedTools = dict.sidebar.tools;
-    const [hubDirectory, dailyMeta, corpus] = await Promise.all([
-      getSeoHubIndex(),
-      getAllDailyOverviews(),
-      getRecentRawSignals(),
-    ]);
+    // 历史归档路由 (/daily/[date]) 仅走内存缓存，避免沾染 signals-corpus 标签被每日同步全量清空
+    const [hubDirectory, dailyMeta, corpus] = isArchiveRoute
+      ? await Promise.all([
+          getSeoHubIndexMemoryOnly(),
+          getAllDailyOverviewsMemoryOnly(),
+          getRecentRawSignalsMemoryOnly(),
+        ])
+      : await Promise.all([
+          getSeoHubIndex(),
+          getAllDailyOverviews(),
+          getRecentRawSignals(),
+        ]);
 
     if (
       dailyMeta.storageMode === "supabase" &&
@@ -848,8 +876,10 @@ export const getRadarPayload = cache(
 
         const dayRawRecords = isFullyCoveredInCorpus
           ? corpus.records.filter((r) => r.dateKey === activeDate)
-          : await runWithCorpusCache(`afr-day-items-v1:${activeDate}`, () =>
-              loadDateRawRecordsByQuery(activeDate)
+          : await runWithCorpusCache(
+              `afr-day-items-v1:${activeDate}`,
+              () => loadDateRawRecordsByQuery(activeDate),
+              { skipPersistentCache: isArchiveRoute }
             );
 
         const mappedItems: SignalItem[] = dayRawRecords.map((rec) =>
@@ -1021,10 +1051,11 @@ function buildHubPayloadFromMatchedRecords(params: {
 
 export const getTopicHubPayload = cache(
   async (locale: Locale, slug: TopicSlug): Promise<RadarPagePayload> => {
+    // 专题聚合页仅走进程内缓存 + 12h 路由级 ISR，由 radar:sync 按实际命中的 topic 精准刷新，避免全量 80 页连坐失效
     const [availableDates, hubDirectory, corpus] = await Promise.all([
-      getAllAvailableDates(),
-      getSeoHubIndex(),
-      getRecentRawSignals(),
+      getAllAvailableDatesMemoryOnly(),
+      getSeoHubIndexMemoryOnly(),
+      getRecentRawSignalsMemoryOnly(),
     ]);
 
     const copy = getTopicCopy(slug, locale);
@@ -1042,16 +1073,39 @@ export const getTopicHubPayload = cache(
           matchedRecords = await runWithCorpusCache(
             `afr-topic-items-v1:${slug}`,
             async () => {
-              const rows = await db
-                .select()
-                .from(signalItems)
-                .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-                .limit(HUB_SCAN_WINDOW_LIMIT);
-              return rows
-                .map(mapDbRowToRawRecord)
-                .filter((rec) => rec.topics.includes(slug))
-                .slice(0, HUB_DISPLAY_ITEMS_LIMIT);
-            }
+              const scanRows = await getWiderHubScanRows(corpus.records, {
+                skipPersistentCache: true,
+              });
+              const targetIds = scanRows
+                .filter((row) => row.topics.includes(slug))
+                .slice(0, HUB_DISPLAY_ITEMS_LIMIT)
+                .map((row) => row.id);
+
+              if (targetIds.length === 0) return [];
+
+              const recentById = new Map(
+                corpus.records.map((rec) => [rec.id, rec])
+              );
+              const missingIds = targetIds.filter((id) => !recentById.has(id));
+              const fetchedById = new Map<string, RawSignalRecord>();
+
+              if (missingIds.length > 0) {
+                const olderRows = await db
+                  .select()
+                  .from(signalItems)
+                  .where(inArray(signalItems.id, missingIds))
+                  .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+                  .limit(missingIds.length);
+                for (const row of olderRows) {
+                  fetchedById.set(row.id, mapDbRowToRawRecord(row));
+                }
+              }
+
+              return targetIds
+                .map((id) => recentById.get(id) ?? fetchedById.get(id))
+                .filter((rec): rec is RawSignalRecord => Boolean(rec));
+            },
+            { skipPersistentCache: true }
           );
         } catch {
           // Fall back to recent cached corpus slice
@@ -1081,9 +1135,9 @@ export const getSourceHubPayload = cache(
     platform: SourcePlatform
   ): Promise<RadarPagePayload> => {
     const [availableDates, hubDirectory, corpus] = await Promise.all([
-      getAllAvailableDates(),
-      getSeoHubIndex(),
-      getRecentRawSignals(),
+      getAllAvailableDatesMemoryOnly(),
+      getSeoHubIndexMemoryOnly(),
+      getRecentRawSignalsMemoryOnly(),
     ]);
     const copy = getSourceCopy(platform, locale);
 
@@ -1118,7 +1172,8 @@ export const getSourceHubPayload = cache(
               .from(signalItems)
               .where(eq(signalItems.sourcePlatform, platform))
               .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-              .limit(HUB_DISPLAY_ITEMS_LIMIT)
+              .limit(HUB_DISPLAY_ITEMS_LIMIT),
+          { skipPersistentCache: true }
         );
         return buildHubPayloadFromMatchedRecords({
           locale,
@@ -1387,7 +1442,7 @@ export async function searchSignalsCorpus(
 
 const VALID_SIGNAL_ID_RE = /^sig-[a-zA-Z0-9_-]{2,80}$/;
 export const SITEMAP_SIGNALS_LIMIT = 5000;
-export const STATIC_PREBUILD_SIGNALS_LIMIT = 500;
+export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
 
 export function isValidSignalId(
   value: string | undefined | null
@@ -1409,7 +1464,7 @@ export interface SignalDetailPayload {
   item: SignalItem;
   benchmark: SignalBenchmarkStats;
   relatedItems: SignalItem[];
-  tools: IndieToolItem[];
+  tools?: IndieToolItem[];
   hubDirectory: HubDirectory;
   latestDateKey: string;
 }
@@ -1421,10 +1476,12 @@ function toIndexableSignalEntry(rec: {
   titleOrig?: string | null;
   metricsBadge?: string | null;
   enTitle?: string | null;
+  enBadge?: string | null;
   translations?: SignalTranslations | null;
 }): IndexableSignalEntry {
   const enTitle = rec.enTitle ?? rec.translations?.en?.title ?? null;
-  const enBadge = rec.translations?.en?.metricsBadge ?? rec.metricsBadge ?? null;
+  const enBadge =
+    rec.enBadge ?? rec.translations?.en?.metricsBadge ?? rec.metricsBadge ?? null;
   return {
     id: rec.id,
     slug: buildSignalSeoSlug({
@@ -1450,6 +1507,7 @@ async function loadSitemapSignalEntriesUncached(): Promise<
     const db = getDb();
     if (db && hasDatabaseConfigured()) {
       try {
+        // 仅投影英文标题与指标纯文本字段，跳过整列 4 语种 translations JSONB，单次节省 ~95% Supabase Egress
         const rows = await db
           .select({
             id: signalItems.id,
@@ -1457,7 +1515,8 @@ async function loadSitemapSignalEntriesUncached(): Promise<
             score: signalItems.score,
             titleOrig: signalItems.titleOrig,
             metricsBadge: signalItems.metricsBadge,
-            translations: signalItems.translations,
+            enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
+            enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
           })
           .from(signalItems)
           .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
@@ -1466,7 +1525,11 @@ async function loadSitemapSignalEntriesUncached(): Promise<
         if (rows.length > 0) {
           return rows
             .filter((row) => isValidSignalId(row.id) && row.score >= 6.3)
-            .map((row) => toIndexableSignalEntry(row));
+            .map((row) =>
+              toIndexableSignalEntry(
+                row as typeof row & { translations?: SignalTranslations | null }
+              )
+            );
         }
       } catch {
         // Fall back safely to cached corpus window
@@ -1585,3 +1648,51 @@ export const getSignalDetailPayload = cache(
     };
   }
 );
+
+function trimSignalItemForClient(item: SignalItem, locale: Locale): SignalItem {
+  return {
+    ...item,
+    titleZh: locale === "zh" ? item.titleZh : "",
+    titleOrig: item.titleOrig === item.title ? "" : item.titleOrig,
+  };
+}
+
+/**
+ * 裁剪跨 Server-to-Client ("use client") 边界序列化的冗余字段，直接减少 HTML + RSC Flight 的 8KB ISR Write 计费块数：
+ * - 移除客户端已通过字典内置的 `tools` 列表；
+ * - 专题/信源聚合页不渲染日期选择器，仅保留首条 `latestDate` 供卡片归档锚点比对；
+ * - 剥离非中文语种下未被 UI 消费的 `titleZh` 以及与主标题完全重复的 `titleOrig`。
+ */
+export function trimRadarPayloadForClient(
+  payload: RadarPagePayload
+): RadarPagePayload {
+  const { tools: _omitTools, ...rest } = payload;
+  const isHub = Boolean(payload.hub);
+  return {
+    ...rest,
+    availableDates: isHub
+      ? payload.availableDates.slice(0, 1)
+      : payload.availableDates,
+    items: payload.items.map((it) => trimSignalItemForClient(it, payload.locale)),
+    ...(payload.weeklyRevenueLeaders
+      ? {
+          weeklyRevenueLeaders: payload.weeklyRevenueLeaders.map((it) =>
+            trimSignalItemForClient(it, payload.locale)
+          ),
+        }
+      : {}),
+  };
+}
+
+export function trimSignalDetailPayloadForClient(
+  payload: SignalDetailPayload
+): SignalDetailPayload {
+  const { tools: _omitTools, ...rest } = payload;
+  return {
+    ...rest,
+    item: trimSignalItemForClient(payload.item, payload.locale),
+    relatedItems: payload.relatedItems
+      .slice(0, 4)
+      .map((it) => trimSignalItemForClient(it, payload.locale)),
+  };
+}

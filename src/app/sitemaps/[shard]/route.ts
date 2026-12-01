@@ -5,7 +5,7 @@ import {
   renderSitemapUrlsetXml,
 } from "@/lib/sitemaps";
 
-export const revalidate = 3600;
+export const revalidate = 43200;
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
@@ -32,7 +32,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
+      "Cache-Control": "public, s-maxage=43200, stale-while-revalidate=86400",
     },
   });
 }
