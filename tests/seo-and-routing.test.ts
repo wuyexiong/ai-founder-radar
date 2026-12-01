@@ -31,8 +31,10 @@ import { getDictionary } from "../src/i18n/dictionaries";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import manifest from "../src/app/manifest";
-import robots from "../src/app/robots";
-import sitemap from "../src/app/sitemap";
+import robots, { AI_SEARCH_USER_AGENTS } from "../src/app/robots";
+import { GET as getSitemapIndex } from "../src/app/sitemap.xml/route";
+import { GET as getSitemapShard } from "../src/app/sitemaps/[shard]/route";
+import { buildAllSitemapEntries, listSitemapShards } from "../src/lib/sitemaps";
 import {
   getDb,
   hasDatabaseConfigured,
@@ -250,15 +252,39 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         ? robotsCfg.rules
         : [robotsCfg.rules];
       assert.deepEqual(rules[0].disallow, ["/api/"]);
+      assert.equal(rules.length, 1 + AI_SEARCH_USER_AGENTS.length);
       assert.equal(
         robotsCfg.sitemap,
         "https://radar.aibuildon.com/sitemap.xml"
       );
 
+      const indexRes = await getSitemapIndex();
+      assert.equal(indexRes.status, 200);
+      const indexXml = await indexRes.text();
+      assert.ok(indexXml.includes("<sitemapindex"));
+      const shards = await listSitemapShards();
+      for (const s of shards) {
+        assert.ok(
+          indexXml.includes(
+            `<loc>https://radar.aibuildon.com/sitemaps/${s.filename}</loc>`
+          )
+        );
+        const shardRes = await getSitemapShard(
+          new NextRequest(
+            `https://radar.aibuildon.com/sitemaps/${s.filename}`
+          ),
+          { params: Promise.resolve({ shard: s.filename }) }
+        );
+        assert.equal(shardRes.status, 200);
+        const shardXml = await shardRes.text();
+        assert.ok(shardXml.includes("<urlset"));
+        assert.ok(shardXml.includes("xhtml:link"));
+      }
+
       const dates = await getAllAvailableDates();
       const hubIndex = await getSeoHubIndex();
       const indexedSignals = await getIndexableSignalEntries();
-      const mapEntries = await sitemap();
+      const mapEntries = await buildAllSitemapEntries();
       assert.equal(
         mapEntries.length,
         LOCALES.length *

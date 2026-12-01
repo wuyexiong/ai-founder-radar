@@ -1,0 +1,361 @@
+import type { MetadataRoute } from "next";
+import { getSiteUrl, HREFLANG_MAP, LOCALES } from "@/i18n/config";
+import { escapeXml } from "@/lib/feeds";
+import {
+  getAllAvailableDates,
+  getIndexableSignalEntries,
+  getSeoHubIndex,
+  type HubDirectory,
+  type IndexableSignalEntry,
+} from "@/lib/signals-repo";
+
+export const SIGNAL_SITEMAP_SHARD_SIZE = 1000;
+
+export interface SitemapShardDescriptor {
+  id: string; // e.g. "core", "hubs", "daily", "signals-0"
+  filename: string; // e.g. "core.xml"
+  lastModified: Date;
+}
+
+function parseSafeLastMod(dateKey: string | undefined, fallback: Date): Date {
+  if (!dateKey) return fallback;
+  const parsed = new Date(`${dateKey}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+}
+
+function buildCoreEntries(siteUrl: string, latestMod: Date): MetadataRoute.Sitemap {
+  const entries: MetadataRoute.Sitemap = [];
+
+  const homeAlternates: Record<string, string> = {};
+  for (const loc of LOCALES) {
+    homeAlternates[HREFLANG_MAP[loc]] = `${siteUrl}/${loc}`;
+  }
+  homeAlternates["x-default"] = `${siteUrl}/en`;
+
+  for (const loc of LOCALES) {
+    entries.push({
+      url: `${siteUrl}/${loc}`,
+      lastModified: latestMod,
+      changeFrequency: "daily",
+      priority: loc === "en" ? 1.0 : 0.95,
+      alternates: {
+        languages: homeAlternates,
+      },
+    });
+  }
+
+  for (const staticPage of ["about", "privacy"] as const) {
+    const docAlternates: Record<string, string> = {};
+    for (const loc of LOCALES) {
+      docAlternates[HREFLANG_MAP[loc]] = `${siteUrl}/${loc}/${staticPage}`;
+    }
+    docAlternates["x-default"] = `${siteUrl}/en/${staticPage}`;
+
+    for (const loc of LOCALES) {
+      entries.push({
+        url: `${siteUrl}/${loc}/${staticPage}`,
+        lastModified: latestMod,
+        changeFrequency: "monthly",
+        priority: staticPage === "about" ? 0.72 : 0.55,
+        alternates: {
+          languages: docAlternates,
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
+function buildHubsEntries(
+  siteUrl: string,
+  hubIndex: HubDirectory,
+  fallbackNow: Date
+): MetadataRoute.Sitemap {
+  const entries: MetadataRoute.Sitemap = [];
+
+  for (const topic of hubIndex.topics) {
+    const topicAlternates: Record<string, string> = {};
+    for (const loc of LOCALES) {
+      topicAlternates[HREFLANG_MAP[loc]] =
+        `${siteUrl}/${loc}/topic/${topic.slug}`;
+    }
+    topicAlternates["x-default"] = `${siteUrl}/en/topic/${topic.slug}`;
+    const lastMod = parseSafeLastMod(topic.lastModifiedDate, fallbackNow);
+
+    for (const loc of LOCALES) {
+      entries.push({
+        url: `${siteUrl}/${loc}/topic/${topic.slug}`,
+        lastModified: lastMod,
+        changeFrequency: "daily",
+        priority: 0.9,
+        alternates: {
+          languages: topicAlternates,
+        },
+      });
+    }
+  }
+
+  for (const src of hubIndex.sources) {
+    const sourceAlternates: Record<string, string> = {};
+    for (const loc of LOCALES) {
+      sourceAlternates[HREFLANG_MAP[loc]] =
+        `${siteUrl}/${loc}/source/${src.platform}`;
+    }
+    sourceAlternates["x-default"] = `${siteUrl}/en/source/${src.platform}`;
+    const lastMod = parseSafeLastMod(src.lastModifiedDate, fallbackNow);
+
+    for (const loc of LOCALES) {
+      entries.push({
+        url: `${siteUrl}/${loc}/source/${src.platform}`,
+        lastModified: lastMod,
+        changeFrequency: "daily",
+        priority: 0.88,
+        alternates: {
+          languages: sourceAlternates,
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
+function buildDailyEntries(
+  siteUrl: string,
+  dates: readonly string[],
+  fallbackNow: Date
+): MetadataRoute.Sitemap {
+  const entries: MetadataRoute.Sitemap = [];
+
+  for (const dateKey of dates) {
+    const dayAlternates: Record<string, string> = {};
+    for (const loc of LOCALES) {
+      dayAlternates[HREFLANG_MAP[loc]] = `${siteUrl}/${loc}/daily/${dateKey}`;
+    }
+    dayAlternates["x-default"] = `${siteUrl}/en/daily/${dateKey}`;
+    const lastMod = parseSafeLastMod(dateKey, fallbackNow);
+
+    for (const loc of LOCALES) {
+      entries.push({
+        url: `${siteUrl}/${loc}/daily/${dateKey}`,
+        lastModified: lastMod,
+        changeFrequency: "weekly",
+        priority: 0.8,
+        alternates: {
+          languages: dayAlternates,
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
+function buildSignalSliceEntries(
+  siteUrl: string,
+  signalSlice: readonly IndexableSignalEntry[],
+  fallbackNow: Date
+): MetadataRoute.Sitemap {
+  const entries: MetadataRoute.Sitemap = [];
+
+  for (const sig of signalSlice) {
+    const encodedSlug = encodeURIComponent(sig.slug || sig.id);
+    const sigAlternates: Record<string, string> = {};
+    for (const loc of LOCALES) {
+      sigAlternates[HREFLANG_MAP[loc]] =
+        `${siteUrl}/${loc}/signal/${encodedSlug}`;
+    }
+    sigAlternates["x-default"] = `${siteUrl}/en/signal/${encodedSlug}`;
+    const lastMod = parseSafeLastMod(sig.dateKey, fallbackNow);
+    const priority =
+      sig.score >= 8.5 ? 0.86 : sig.score >= 7.5 ? 0.82 : 0.76;
+
+    for (const loc of LOCALES) {
+      entries.push({
+        url: `${siteUrl}/${loc}/signal/${encodedSlug}`,
+        lastModified: lastMod,
+        changeFrequency: "monthly",
+        priority,
+        alternates: {
+          languages: sigAlternates,
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
+export async function listSitemapShards(): Promise<SitemapShardDescriptor[]> {
+  const [dates, hubIndex, indexedSignals] = await Promise.all([
+    getAllAvailableDates(),
+    getSeoHubIndex(),
+    getIndexableSignalEntries(),
+  ]);
+  const now = new Date();
+  const latestDateMod = parseSafeLastMod(dates[0], now);
+
+  const hubDates = [
+    ...hubIndex.topics.map((t) => t.lastModifiedDate),
+    ...hubIndex.sources.map((s) => s.lastModifiedDate),
+  ].sort((a, b) => b.localeCompare(a));
+  const latestHubMod = parseSafeLastMod(hubDates[0] ?? dates[0], now);
+
+  const shards: SitemapShardDescriptor[] = [
+    { id: "core", filename: "core.xml", lastModified: latestDateMod },
+  ];
+
+  if (hubIndex.topics.length > 0 || hubIndex.sources.length > 0) {
+    shards.push({ id: "hubs", filename: "hubs.xml", lastModified: latestHubMod });
+  }
+
+  if (dates.length > 0) {
+    shards.push({
+      id: "daily",
+      filename: "daily.xml",
+      lastModified: latestDateMod,
+    });
+  }
+
+  const totalSignalPages = Math.ceil(
+    indexedSignals.length / SIGNAL_SITEMAP_SHARD_SIZE
+  );
+  for (let page = 0; page < totalSignalPages; page += 1) {
+    const firstInPage = indexedSignals[page * SIGNAL_SITEMAP_SHARD_SIZE];
+    shards.push({
+      id: `signals-${page}`,
+      filename: `signals-${page}.xml`,
+      lastModified: parseSafeLastMod(firstInPage?.dateKey, latestDateMod),
+    });
+  }
+
+  return shards;
+}
+
+export async function buildSitemapShardEntries(
+  rawShard: string
+): Promise<MetadataRoute.Sitemap | null> {
+  const shardId = rawShard.trim().replace(/\.xml$/i, "");
+  const siteUrl = getSiteUrl();
+  const now = new Date();
+
+  if (shardId === "core") {
+    const dates = await getAllAvailableDates();
+    return buildCoreEntries(siteUrl, parseSafeLastMod(dates[0], now));
+  }
+
+  if (shardId === "hubs") {
+    const hubIndex = await getSeoHubIndex();
+    if (hubIndex.topics.length === 0 && hubIndex.sources.length === 0) {
+      return null;
+    }
+    return buildHubsEntries(siteUrl, hubIndex, now);
+  }
+
+  if (shardId === "daily") {
+    const dates = await getAllAvailableDates();
+    if (dates.length === 0) return null;
+    return buildDailyEntries(siteUrl, dates, now);
+  }
+
+  const sigMatch = shardId.match(/^signals-(\d+)$/);
+  if (sigMatch) {
+    const pageIdx = Number.parseInt(sigMatch[1], 10);
+    if (!Number.isSafeInteger(pageIdx) || pageIdx < 0) return null;
+    const indexedSignals = await getIndexableSignalEntries();
+    const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
+    if (start >= indexedSignals.length) return null;
+    const slice = indexedSignals.slice(start, start + SIGNAL_SITEMAP_SHARD_SIZE);
+    return buildSignalSliceEntries(siteUrl, slice, now);
+  }
+
+  return null;
+}
+
+/**
+ * Aggregates all shard entries for parity assertions and offline full-graph verification.
+ */
+export async function buildAllSitemapEntries(): Promise<MetadataRoute.Sitemap> {
+  const shards = await listSitemapShards();
+  const groups = await Promise.all(
+    shards.map((s) => buildSitemapShardEntries(s.id))
+  );
+  return groups.flatMap((g) => g ?? []);
+}
+
+export function renderSitemapIndexXml(
+  siteUrl: string,
+  shards: readonly SitemapShardDescriptor[]
+): string {
+  const base = siteUrl.trim().replace(/\/$/, "");
+  const body = shards
+    .map((s) =>
+      [
+        "  <sitemap>",
+        `    <loc>${escapeXml(`${base}/sitemaps/${s.filename}`)}</loc>`,
+        `    <lastmod>${escapeXml(s.lastModified.toISOString())}</lastmod>`,
+        "  </sitemap>",
+      ].join("\n")
+    )
+    .join("\n");
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    body,
+    "</sitemapindex>",
+    "",
+  ].join("\n");
+}
+
+export function renderSitemapUrlsetXml(
+  entries: readonly MetadataRoute.Sitemap[number][]
+): string {
+  const urlNodes = entries
+    .map((entry) => {
+      const lastModIso =
+        entry.lastModified instanceof Date
+          ? entry.lastModified.toISOString()
+          : entry.lastModified
+            ? new Date(entry.lastModified).toISOString()
+            : null;
+      const languages = entry.alternates?.languages as
+        | Record<string, string | undefined>
+        | undefined;
+      const altLines = languages
+        ? Object.entries(languages)
+            .filter(([, href]) => Boolean(href))
+            .map(
+              ([hreflang, href]) =>
+                `    <xhtml:link rel="alternate" hreflang="${escapeXml(hreflang)}" href="${escapeXml(String(href))}" />`
+            )
+            .join("\n")
+        : "";
+
+      return [
+        "  <url>",
+        `    <loc>${escapeXml(entry.url)}</loc>`,
+        lastModIso ? `    <lastmod>${escapeXml(lastModIso)}</lastmod>` : "",
+        entry.changeFrequency
+          ? `    <changefreq>${escapeXml(entry.changeFrequency)}</changefreq>`
+          : "",
+        typeof entry.priority === "number"
+          ? `    <priority>${entry.priority.toFixed(2).replace(/\.?0+$/, "")}</priority>`
+          : "",
+        altLines,
+        "  </url>",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n");
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+    urlNodes,
+    "</urlset>",
+    "",
+  ].join("\n");
+}

@@ -46,6 +46,7 @@ import {
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
 import { buildSignalFaqEntries } from "@/lib/seo";
+import { buildSignalFactSheet } from "@/lib/signal-intel";
 import { resolveSignalLinks } from "@/lib/signal-meta";
 import type { SignalDetailPayload } from "@/lib/signals-repo";
 import {
@@ -89,7 +90,8 @@ export function SignalDetailView({
 }: {
   payload: SignalDetailPayload;
 }) {
-  const { locale, item, relatedItems, hubDirectory, latestDateKey } = payload;
+  const { locale, item, benchmark, relatedItems, hubDirectory, latestDateKey } =
+    payload;
   const dict = useMemo(() => getDictionary(locale), [locale]);
   const lens = getCardLensLabels(dict.card, item.category);
   const signalSlug = useMemo(
@@ -103,9 +105,13 @@ export function SignalDetailView({
       }),
     [item]
   );
+  const factRows = useMemo(
+    () => buildSignalFactSheet({ locale, item, benchmark }),
+    [locale, item, benchmark]
+  );
   const faqEntries = useMemo(
-    () => buildSignalFaqEntries(locale, item),
-    [locale, item]
+    () => buildSignalFaqEntries(locale, item, benchmark),
+    [locale, item, benchmark]
   );
 
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
@@ -774,6 +780,61 @@ export function SignalDetailView({
           </div>
         </article>
 
+        {/* 结构化商业档案与站内赛道分位基准表（提升页面独家信息增量与 AI 搜索表格摘录权重） */}
+        <section
+          id="fact-sheet"
+          aria-labelledby="signal-factsheet-heading"
+          className="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
+        >
+          <h2
+            id="signal-factsheet-heading"
+            className="mb-3.5 text-base font-bold tracking-tight text-slate-900 dark:text-white"
+          >
+            {dict.signalDetail.factSheetHeading}
+          </h2>
+          <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+            <table className="w-full border-collapse text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-slate-200/80 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
+                  <th scope="col" className="w-44 px-3.5 py-2.5 sm:w-52">
+                    {dict.signalDetail.factColDimension}
+                  </th>
+                  <th scope="col" className="px-3.5 py-2.5">
+                    {dict.signalDetail.factColValue}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800/70 dark:bg-[#111827]">
+                {factRows.map((row) => (
+                  <tr
+                    key={row.key}
+                    className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35"
+                  >
+                    <th
+                      scope="row"
+                      className="align-top px-3.5 py-2.5 font-semibold text-slate-700 whitespace-nowrap dark:text-slate-300"
+                    >
+                      {row.label}
+                    </th>
+                    <td className="px-3.5 py-2.5 leading-relaxed text-slate-800 tabular-nums dark:text-slate-200">
+                      {row.href ? (
+                        <Link
+                          href={row.href}
+                          className="font-medium text-blue-700 transition-colors hover:underline dark:text-blue-400"
+                        >
+                          {row.value}
+                        </Link>
+                      ) : (
+                        row.value
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         {/* 可见结构化商业问答区（与页面 FAQPage JSON-LD 1:1 严格对称，增强搜索精选摘要命中率） */}
         <section
           id="faq"
@@ -924,12 +985,21 @@ export function SignalDetailView({
             </a>
             <span>·</span>
             <a
-              href="/llms.txt"
+              href={`/${locale}/llms-full.txt`}
               target="_blank"
               rel="noopener noreferrer"
               className="font-mono transition-colors hover:text-blue-600 dark:hover:text-blue-400"
             >
               {dict.footer.llmsLabel}
+            </a>
+            <span>·</span>
+            <a
+              href={`/${locale}/signal/${encodeURIComponent(signalSlug)}.md`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+            >
+              {dict.signalDetail.markdownTwinLabel}
             </a>
             <span>·</span>
             <a

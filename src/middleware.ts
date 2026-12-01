@@ -6,6 +6,15 @@ import {
   LOCALE_COOKIE,
 } from "@/i18n/config";
 
+function prefersMarkdownOverHtml(acceptHeader: string | null): boolean {
+  if (!acceptHeader) return false;
+  const lower = acceptHeader.toLowerCase();
+  if (!lower.includes("text/markdown")) return false;
+  const mdIdx = lower.indexOf("text/markdown");
+  const htmlIdx = lower.indexOf("text/html");
+  return htmlIdx === -1 || mdIdx < htmlIdx;
+}
+
 export function middleware(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
 
@@ -21,6 +30,27 @@ export function middleware(request: NextRequest) {
     return response;
   }
 
+  // Single-Signal Markdown Twin URL: /[locale]/signal/[id].md -> internal rewrite to /md/[locale]/signal/[id]
+  const localizedMdMatch = pathname.match(/^\/([^/]+)\/signal\/([^/]+)\.md$/i);
+  if (localizedMdMatch && isValidLocale(localizedMdMatch[1])) {
+    const url = request.nextUrl.clone();
+    url.pathname = `/md/${localizedMdMatch[1]}/signal/${localizedMdMatch[2]}`;
+    return NextResponse.rewrite(url);
+  }
+
+  // Unprefixed /signal/[id].md -> locale-negotiated 307 redirect to /[preferred]/signal/[id].md
+  if (/^\/signal\/[^/]+\.md$/i.test(pathname)) {
+    const preferred = detectPreferredLocale(
+      request.headers.get("accept-language"),
+      request.cookies.get(LOCALE_COOKIE)?.value
+    );
+    const url = request.nextUrl.clone();
+    url.pathname = `/${preferred}${pathname}`;
+    const response = NextResponse.redirect(url, 307);
+    response.headers.set("Vary", "Accept-Language, Cookie");
+    return response;
+  }
+
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
@@ -29,6 +59,8 @@ export function middleware(request: NextRequest) {
     pathname === "/manifest.webmanifest" ||
     pathname === "/og" ||
     pathname.startsWith("/og/") ||
+    pathname === "/md" ||
+    pathname.startsWith("/md/") ||
     pathname.startsWith("/opengraph-image") ||
     pathname.startsWith("/icon") ||
     pathname.startsWith("/apple-icon") ||
@@ -89,6 +121,19 @@ export function middleware(request: NextRequest) {
       url.pathname = `/${firstSegment}/daily/${legacyDate}`;
       url.searchParams.delete("date");
       return NextResponse.redirect(url, 308);
+    }
+
+    // 4. AI Agent Content Negotiation: Accept: text/markdown on /[locale]/signal/[id]
+    if (
+      segments.length === 3 &&
+      segments[1] === "signal" &&
+      prefersMarkdownOverHtml(request.headers.get("accept"))
+    ) {
+      const url = request.nextUrl.clone();
+      url.pathname = `/md/${firstSegment}/signal/${segments[2]}`;
+      const response = NextResponse.rewrite(url);
+      response.headers.set("Vary", "Accept");
+      return response;
     }
   }
 

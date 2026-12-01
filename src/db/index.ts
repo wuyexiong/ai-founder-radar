@@ -64,9 +64,11 @@ export function getDb() {
   if (!globalForDb.__afrCachedDb || globalForDb.__afrCachedDbUrl !== cleanUrl) {
     const client = postgres(cleanUrl, {
       prepare: false, // 同时兼容 Supabase Pooler 与 Neon Pooler
+      fetch_types: false, // 跳过每次冷连接自动查 pg_catalog.pg_type 的跨洋额外 RTT（本项目仅使用内置基础列类型与 JSONB）
       max: 5,
       connect_timeout: 10,
       idle_timeout: 60,
+      keep_alive: 30,
       ...(shouldRequireTls(cleanUrl) ? { ssl: "require" as const } : {}),
     });
     globalForDb.__afrCachedDb = drizzle(client, { schema });

@@ -7,6 +7,12 @@ import {
 } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 import {
+  buildEnrichedSignalFaqEntries,
+  extractSignalEntityName,
+  type SignalBenchmarkStats,
+  type SignalFaqItem,
+} from "@/lib/signal-intel";
+import {
   buildSignalSeoSlug,
   extractCanonicalSignalId,
   toSafeHttpUrl,
@@ -19,6 +25,25 @@ function buildTwitterAttribution(): { site?: string; creator?: string } {
   if (!handle) return {};
   const tag = `@${handle}`;
   return { site: tag, creator: tag };
+}
+
+export function buildPublisherOrganization(siteUrl: string) {
+  const handle = getConfiguredXHandle();
+  const sameAs = [
+    "https://github.com/wuyexiong/ai-founder-radar",
+    ...(handle ? [`https://x.com/${handle}`] : []),
+  ];
+  return {
+    "@type": "Organization",
+    "@id": `${siteUrl}/#organization`,
+    name: "AI Founder Radar",
+    url: siteUrl,
+    logo: {
+      "@type": "ImageObject",
+      url: `${siteUrl}/icon.svg`,
+    },
+    sameAs,
+  };
 }
 
 interface BuildSeoParams {
@@ -157,6 +182,7 @@ export function buildRadarJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
+        publisher: buildPublisherOrganization(siteUrl),
       },
       {
         "@type": "CollectionPage",
@@ -185,121 +211,20 @@ export function buildRadarJsonLd({
   };
 }
 
-export interface SignalFaqEntry {
-  question: string;
-  answer: string;
-}
+export type SignalFaqEntry = SignalFaqItem;
 
 export function buildSignalFaqEntries(
   locale: Locale,
-  item: SignalItem
+  item: SignalItem,
+  benchmark?: SignalBenchmarkStats
 ): SignalFaqEntry[] {
-  const title = item.title.trim();
-  const badge = item.metricsBadge.trim();
-
-  if (locale === "zh") {
-    const q1 =
-      item.category === "pain_point"
-        ? `「${title}」反映了海外哪类用户的什么真实痛点？`
-        : item.category === "ai_trend"
-          ? `「${title}」是什么项目，核心解决什么技术或业务问题？`
-          : `「${title}」是什么产品，主要解决什么具体痛点？`;
-    const q2 =
-      item.category === "pain_point"
-        ? "该需求的真实付费意愿与市场商业信号有多强？"
-        : item.category === "ai_trend"
-          ? `该开源 / AI 项目的增长数据（${badge || "商业热度"}）与变现潜力如何？`
-          : `它是如何赚钱变现的（${badge || "定价与获客模型"}）？`;
-    const q3 =
-      item.category === "pain_point"
-        ? "独立开发者如何针对该痛点快速切入做 MVP 破局？"
-        : "独立开发者与一人公司如何复刻或借势切入这个细分机会？";
-
-    return [
-      { question: q1, answer: item.whatItIs },
-      { question: q2, answer: item.businessSignal },
-      { question: q3, answer: item.indieTakeaway },
-    ];
-  }
-
-  if (locale === "zh-TW") {
-    const q1 =
-      item.category === "pain_point"
-        ? `「${title}」反映了海外哪類使用者的什麼真實痛點？`
-        : item.category === "ai_trend"
-          ? `「${title}」是什麼專案，核心解決什麼技術或業務問題？`
-          : `「${title}」是什麼產品，主要解決什麼具體痛點？`;
-    const q2 =
-      item.category === "pain_point"
-        ? "該需求的真實付費意願與市場商業信號有多強？"
-        : item.category === "ai_trend"
-          ? `該開源 / AI 專案的成長數據（${badge || "商業熱度"}）與變現潛力如何？`
-          : `它是如何賺錢變現的（${badge || "定價與獲客模型"}）？`;
-    const q3 =
-      item.category === "pain_point"
-        ? "獨立開發者如何針對該痛點快速切入打造 MVP？"
-        : "獨立開發者與一人公司如何複製或切入這個細分商機？";
-
-    return [
-      { question: q1, answer: item.whatItIs },
-      { question: q2, answer: item.businessSignal },
-      { question: q3, answer: item.indieTakeaway },
-    ];
-  }
-
-  if (locale === "ja") {
-    const q1 =
-      item.category === "pain_point"
-        ? `「${title}」では、どのような顧客課題・不満が指摘されていますか？`
-        : item.category === "ai_trend"
-          ? `「${title}」とはどのようなOSS・AI技術で、何を解決しますか？`
-          : `「${title}」とはどのようなプロダクトで、誰の課題を解決していますか？`;
-    const q2 =
-      item.category === "pain_point"
-        ? "この課題に対する課金意欲や市場ニーズの強さはどの程度ですか？"
-        : item.category === "ai_trend"
-          ? `注目指標（${badge || "トラクション"}）と商用マネタイズの可能性は？`
-          : `どのような価格設計・収益モデル（${badge || "MRR・集客導線"}）でマネタイズしていますか？`;
-    const q3 =
-      item.category === "pain_point"
-        ? "個人開発者がこのニーズに対して最小構成（MVP）で参入する切り口は？"
-        : "個人開発者がこのビジネスモデルを再現・応用するための戦略は？";
-
-    return [
-      { question: q1, answer: item.whatItIs },
-      { question: q2, answer: item.businessSignal },
-      { question: q3, answer: item.indieTakeaway },
-    ];
-  }
-
-  // English (strictly ASCII/Latin — zero CJK)
-  const q1 =
-    item.category === "pain_point"
-      ? `What specific buyer pain point is highlighted in "${title}"?`
-      : item.category === "ai_trend"
-        ? `What does "${title}" do and what technical workflow does it solve?`
-        : `What is "${title}" and what problem does it solve?`;
-  const q2 =
-    item.category === "pain_point"
-      ? "How strong is the willingness to pay and validated market demand?"
-      : item.category === "ai_trend"
-        ? `What is the current traction (${badge || "growth signal"}) and commercialization model?`
-        : `How does it make money (${badge || "pricing, MRR & acquisition"})?`;
-  const q3 =
-    item.category === "pain_point"
-      ? "How can an indie developer ship a focused MVP wedge for this demand?"
-      : "How can solo founders replicate or adapt this Micro-SaaS playbook?";
-
-  return [
-    { question: q1, answer: item.whatItIs },
-    { question: q2, answer: item.businessSignal },
-    { question: q3, answer: item.indieTakeaway },
-  ];
+  return buildEnrichedSignalFaqEntries(locale, item, benchmark);
 }
 
 export interface BuildSignalDetailSeoParams {
   locale: Locale;
   item: SignalItem;
+  benchmark?: SignalBenchmarkStats;
 }
 
 function resolveCanonicalSignalSlug(item: SignalItem): string {
@@ -348,6 +273,7 @@ export function buildSignalDetailMetadata({
       languages,
       types: {
         "application/rss+xml": `${siteUrl}/${locale}/feed.xml`,
+        "text/markdown": `${siteUrl}${canonicalPath}.md`,
       },
     },
     openGraph: {
@@ -390,6 +316,7 @@ export function buildSignalDetailMetadata({
 export function buildSignalDetailJsonLd({
   locale,
   item,
+  benchmark,
 }: BuildSignalDetailSeoParams) {
   const dict = getDictionary(locale);
   const siteUrl = getSiteUrl();
@@ -398,12 +325,17 @@ export function buildSignalDetailJsonLd({
   const homeUrl = `${siteUrl}/${locale}`;
   const dailyUrl = `${siteUrl}/${locale}/daily/${item.dateKey}`;
   const pageUrl = `${siteUrl}/${locale}/signal/${encodedSlug}`;
+  const ogImageUrl = `${siteUrl}/og/${locale}/signal/${encodedSlug}`;
 
+  const safeProductUrl = toSafeHttpUrl(item.productUrl);
   const externalUrls = [item.productUrl, item.discussionUrl, item.sourceUrl]
     .map((u) => toSafeHttpUrl(u))
     .filter((u) => u !== "#");
   const uniqueSameAs = Array.from(new Set(externalUrls));
-  const faqEntries = buildSignalFaqEntries(locale, item);
+  const faqEntries = buildSignalFaqEntries(locale, item, benchmark);
+  const entityName = extractSignalEntityName(item, locale);
+  const isSoftwareEntity =
+    item.category === "revenue" || item.category === "launch";
 
   return {
     "@context": "https://schema.org",
@@ -415,6 +347,7 @@ export function buildSignalDetailJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
+        publisher: buildPublisherOrganization(siteUrl),
       },
       {
         "@type": "BreadcrumbList",
@@ -447,11 +380,29 @@ export function buildSignalDetailJsonLd({
         mainEntityOfPage: pageUrl,
         headline: item.title,
         description: `${item.whatItIs} ${item.businessSignal}`,
+        image: ogImageUrl,
         datePublished: item.dateKey,
         dateModified: item.dateKey,
         inLanguage: HREFLANG_MAP[locale],
+        author: { "@id": `${siteUrl}/#organization` },
+        publisher: { "@id": `${siteUrl}/#organization` },
         isPartOf: { "@id": `${siteUrl}/#website` },
         breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
+        ...(isSoftwareEntity
+          ? {
+              about: {
+                "@type": "SoftwareApplication",
+                name: entityName,
+                applicationCategory:
+                  item.sourcePlatform === "appstore"
+                    ? "MobileApplication"
+                    : "BusinessApplication",
+                operatingSystem:
+                  item.sourcePlatform === "appstore" ? "iOS" : "Web",
+                ...(safeProductUrl !== "#" ? { url: safeProductUrl } : {}),
+              },
+            }
+          : {}),
         ...(uniqueSameAs.length > 0 ? { sameAs: uniqueSameAs } : {}),
       },
       {
@@ -603,6 +554,7 @@ export function buildHubJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
+        publisher: buildPublisherOrganization(siteUrl),
       },
       {
         "@type": "BreadcrumbList",
@@ -746,6 +698,7 @@ export function buildStaticDocJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
+        publisher: buildPublisherOrganization(siteUrl),
       },
       {
         "@type": "BreadcrumbList",

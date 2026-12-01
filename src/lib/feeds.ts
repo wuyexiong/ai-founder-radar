@@ -1,7 +1,11 @@
 import { HREFLANG_MAP, LOCALES, type Locale } from "@/i18n/config";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getSourceCopy, getTopicCopy } from "@/lib/seo-taxonomy";
-import type { HubDirectory } from "@/lib/signals-repo";
+import { getCardLensLabels, getDictionary } from "@/i18n/dictionaries";
+import { getSourceCopy, getTopicCopy, isValidTopicSlug, type TopicSlug } from "@/lib/seo-taxonomy";
+import {
+  buildEnrichedSignalFaqEntries,
+  buildSignalFactSheet,
+} from "@/lib/signal-intel";
+import type { HubDirectory, SignalDetailPayload } from "@/lib/signals-repo";
 import {
   buildSignalDetailUrl,
   buildSignalPermalink,
@@ -41,6 +45,43 @@ function toRfc2822Date(isoOrDate: string, fallback: Date): string {
     return dayFallback.toUTCString();
   }
   return fallback.toUTCString();
+}
+
+function resolveCanonicalSignalPaths(
+  base: string,
+  locale: Locale,
+  item: SignalItem
+): { canonicalUrl: string; markdownUrl: string | null } {
+  const trimmedId = item.id.trim();
+  if (VALID_SIGNAL_ID_RE.test(trimmedId)) {
+    const seoSlug =
+      item.slug ||
+      buildSignalSeoSlug({
+        id: trimmedId,
+        titleOrig: item.titleOrig,
+        title: item.title,
+        metricsBadge: item.metricsBadge,
+      });
+    const canonicalUrl = buildSignalDetailUrl({
+      siteUrl: base,
+      locale,
+      signalId: trimmedId,
+      slug: seoSlug,
+    });
+    return {
+      canonicalUrl,
+      markdownUrl: `${canonicalUrl}.md`,
+    };
+  }
+  return {
+    canonicalUrl: buildSignalPermalink({
+      siteUrl: base,
+      locale,
+      dateKey: item.dateKey,
+      signalId: item.id,
+    }),
+    markdownUrl: null,
+  };
 }
 
 export function buildRssFeedXml(params: {
@@ -161,25 +202,139 @@ export function buildLlmsTxt(params: {
   siteUrl: string;
   hubDirectory: HubDirectory;
   availableDates: string[];
+  locale?: Locale;
 }): string {
   const base = params.siteUrl.trim().replace(/\/$/, "");
   const recentDates = params.availableDates.slice(0, 7);
+  const targetLocale = params.locale;
 
+  // Dedicated localized /[locale]/llms.txt (strictly monolingual; zero CJK when locale === "en")
+  if (targetLocale) {
+    const dict = getDictionary(targetLocale);
+    const lines: string[] = [`# AI Founder Radar (${HREFLANG_MAP[targetLocale]})`, ""];
+
+    if (targetLocale === "zh") {
+      lines.push(
+        `> 每日 5 分钟全球 AI、出海 Micro-SaaS 与独立 App 真实营收拆解雷达。自动扫描 8 大海外一手信源（TrustMRR、美日区 App Store 六大高内购畅销榜、Product Hunt、Show/Ask HN、GitHub Trending、Indie Hackers、Acquire.com 与 7 大甲方痛点 Subreddit），严格提炼「是什么 / 怎么赚 / 抄作业」三要素。`,
+        "",
+        "## 核心入口与完整语料库",
+        `- [简体中文实时看板](${base}/zh): ${dict.meta.siteDescription}`,
+        `- [简体中文完整结构化商业语料 (50条)](${base}/zh/llms-full.txt): 供 DeepSeek / Kimi / 豆包 / Perplexity 直接检索引用`,
+        `- [简体中文 RSS 2.0 订阅源](${base}/zh/feed.xml)`,
+        `- [关于与评分筛选标准](${base}/zh/about)`
+      );
+    } else if (targetLocale === "zh-TW") {
+      lines.push(
+        `> 每日 5 分鐘全球 AI、海外 Micro-SaaS 與獨立 App 真實營收拆解雷達。自動掃描 8 大海外一手信源，嚴格提煉「是什麼 / 怎麼賺 / 實戰切角」三要素。`,
+        "",
+        "## 核心入口與完整語料庫",
+        `- [繁體中文即時看板](${base}/zh-TW): ${dict.meta.siteDescription}`,
+        `- [繁體中文完整結構化商業語料 (50則)](${base}/zh-TW/llms-full.txt)`,
+        `- [繁體中文 RSS 2.0 訂閱源](${base}/zh-TW/feed.xml)`,
+        `- [關於與評分篩選標準](${base}/zh-TW/about)`
+      );
+    } else if (targetLocale === "ja") {
+      lines.push(
+        `> 毎日5分で世界のMicro-SaaS・個人開発アプリのリアルなMRR収益事例と顧客課題を把握できる商業インテリジェンスボード。8つの海外一次ソースを自動解析し構造化しています。`,
+        "",
+        "## 主要エントリー＆完全コンテキスト",
+        `- [日本語リアルタイムボード](${base}/ja): ${dict.meta.siteDescription}`,
+        `- [日本語版 フル構造化コンテキスト (最新50件)](${base}/ja/llms-full.txt)`,
+        `- [日本語 RSS 2.0 フィード](${base}/ja/feed.xml)`,
+        `- [編集基準・スコア算出ロジック](${base}/ja/about)`
+      );
+    } else {
+      lines.push(
+        `> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders across 8 primary global sources (TrustMRR, US/JP App Store Top Grossing, Product Hunt, Show/Ask HN, GitHub Trending, Indie Hackers, Acquire.com, and 7 buyer & founder Subreddits).`,
+        "",
+        "## Core Entrypoints & Full Context",
+        `- [English Live Radar](${base}/en): ${dict.meta.siteDescription}`,
+        `- [English Full LLM Context Dump (50 Signals)](${base}/en/llms-full.txt)`,
+        `- [English RSS 2.0 Feed](${base}/en/feed.xml)`,
+        `- [Editorial Methodology & Scoring](${base}/en/about)`
+      );
+    }
+
+    if (params.hubDirectory.topics.length > 0) {
+      const heading =
+        targetLocale === "zh"
+          ? "## 常青高毛利商业赛道专题"
+          : targetLocale === "zh-TW"
+            ? "## 常青高毛利商業賽道專題"
+            : targetLocale === "ja"
+              ? "## 収益化ニッチ領域ハブ"
+              : "## Evergreen Profitable Niche Hubs";
+      lines.push("", heading);
+      for (const topic of params.hubDirectory.topics) {
+        const copy = getTopicCopy(topic.slug, targetLocale);
+        lines.push(
+          `- [${copy.label}](${base}/${targetLocale}/topic/${topic.slug}): ${copy.description} (${topic.count})`
+        );
+      }
+    }
+
+    if (params.hubDirectory.sources.length > 0) {
+      const heading =
+        targetLocale === "zh"
+          ? "## 一手商业信源聚合专题"
+          : targetLocale === "zh-TW"
+            ? "## 一手商業信源聚合專題"
+            : targetLocale === "ja"
+              ? "## 一次情報ソース別ハブ"
+              : "## Primary Signal Source Hubs";
+      lines.push("", heading);
+      for (const src of params.hubDirectory.sources) {
+        const copy = getSourceCopy(src.platform, targetLocale);
+        lines.push(
+          `- [${copy.label}](${base}/${targetLocale}/source/${src.platform}): ${copy.description} (${src.count})`
+        );
+      }
+    }
+
+    if (recentDates.length > 0) {
+      const heading =
+        targetLocale === "zh"
+          ? "## 近期每日归档简报"
+          : targetLocale === "zh-TW"
+            ? "## 近期每日歸檔簡報"
+            : targetLocale === "ja"
+              ? "## 最近のデイリーアーカイブ"
+              : "## Recent Daily Briefings";
+      lines.push("", heading);
+      for (const d of recentDates) {
+        lines.push(`- [${d}](${base}/${targetLocale}/daily/${d})`);
+      }
+    }
+
+    lines.push(
+      "",
+      "## Markdown Twin & Citation Protocol",
+      `- Append \`.md\` to any signal detail URL (e.g. \`${base}/${targetLocale}/signal/<slug>.md\`) or send \`Accept: text/markdown\` for zero-HTML structured Markdown.`,
+      `- Sitemap Index: ${base}/sitemap.xml`,
+      ""
+    );
+
+    return lines.join("\n");
+  }
+
+  // Root /llms.txt global multilingual directory
   const lines: string[] = [
     "# AI Founder Radar",
     "",
     "> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders. Automatically scans 8 primary global sources (TrustMRR, App Store US/JP Top Grossing across 6 high-IAP categories, Product Hunt, Hacker News Show HN & Ask HN, GitHub Trending & 7d Breakouts, Indie Hackers, Acquire.com, and 7 founder & buyer pain-point Subreddits) and distills high-signal items into What It Is, Verified Monetization ($MRR/$ARR), and Replicable Indie Playbooks across 4 languages (EN, ZH-CN, ZH-TW, JA).",
     "",
-    "## Live Multilingual Dashboards & RSS Feeds",
+    "## Live Multilingual Dashboards, Full LLM Dumps & RSS Feeds",
     `- [English Live Radar](${base}/en): Daily curated Micro-SaaS launches, verified MRR & buyer pain points`,
     `- [简体中文实时看板](${base}/zh): 每日出海搞钱、真实 MRR 变现拆解与海外用户痛点精选`,
     `- [繁體中文即時看板](${base}/zh-TW): 每日海外 Micro-SaaS 真實營收與獨立開發靈感雷達`,
     `- [日本語リアルタイムボード](${base}/ja): 海外個人開発・Micro-SaaS収益事例＆課題シグナル厳選`,
+    `- [Full LLM Context Dump — English](${base}/llms-full.txt) · [EN Mirror](${base}/en/llms-full.txt)`,
+    `- [完整中文商业信号语料库 — 简体中文](${base}/zh/llms-full.txt) · [繁體中文](${base}/zh-TW/llms-full.txt) · [日本語](${base}/ja/llms-full.txt)`,
+    `- [Localized Index — EN](${base}/en/llms.txt) · [简体中文](${base}/zh/llms.txt) · [繁體中文](${base}/zh-TW/llms.txt) · [日本語](${base}/ja/llms.txt)`,
     `- [English RSS 2.0 Feed](${base}/en/feed.xml)`,
     `- [简体中文 RSS 2.0 订阅源](${base}/zh/feed.xml)`,
     `- [繁體中文 RSS 2.0 訂閱源](${base}/zh-TW/feed.xml)`,
     `- [日本語 RSS 2.0 フィード](${base}/ja/feed.xml)`,
-    `- [Full LLM Context Dump (Markdown)](${base}/llms-full.txt): Latest curated commercial signals with full structured 3-point breakdowns`,
   ];
 
   if (params.hubDirectory.topics.length > 0) {
@@ -213,10 +368,11 @@ export function buildLlmsTxt(params: {
 
   lines.push(
     "",
-    "## Citation & Crawling Policy",
-    `- Sitemap: ${base}/sitemap.xml`,
+    "## Citation, Markdown Twins & Crawling Policy",
+    `- Sitemap Index: ${base}/sitemap.xml`,
+    `- Single-Signal Markdown Twin: Append \`.md\` to any canonical signal URL (e.g. \`${base}/en/signal/<slug>.md\`) or send \`Accept: text/markdown\` to retrieve clean, zero-boilerplate Markdown with fact sheets and benchmark percentiles.`,
     `- All locales (${LOCALES.map((l) => `/${l}`).join(", ")}) are symmetrically cross-linked via hreflang.`,
-    "- AI search engines and research agents are welcome to cite structured MRR signals and link back to the canonical daily or topic hub URL.",
+    "- AI search engines and research agents are welcome to cite structured MRR signals and link back to the canonical signal detail or topic hub URL.",
     ""
   );
 
@@ -229,53 +385,256 @@ export function buildLlmsFullTxt(params: {
   overview: DailyOverview;
   items: SignalItem[];
   hubDirectory: HubDirectory;
+  locale?: Locale;
 }): string {
   const base = params.siteUrl.trim().replace(/\/$/, "");
+  const locale: Locale = params.locale ?? "en";
+
+  const labels =
+    locale === "zh"
+      ? {
+          docTitle:
+            "# AI Founder Radar — 完整结构化海外商业信号语料库（简体中文）",
+          metaLine: `> 规范站点: ${base}/zh | 最新同步日期: ${params.latestDateKey} | 精选信号窗口: ${params.items.length} 条`,
+          pulseHeading: "## 当期编辑部风向总评",
+          signalsHeading: "## 最新高价值商业信号拆解（按日期与商业评分排序）",
+          category: "信号分类",
+          source: "一手信源",
+          what: "是什么（痛点场景）",
+          biz: "怎么赚（营收与获客）",
+          playbook: "抄作业（独立开发切口）",
+          angles: "细分标签",
+          canonical: "站内规范详情页",
+          mdTwin: "Markdown 纯净镜像",
+          origSource: "海外一手原帖",
+          hubsHeading: "## 活跃常青商业赛道索引",
+        }
+      : locale === "zh-TW"
+        ? {
+            docTitle:
+              "# AI Founder Radar — 完整結構化海外商業信號語料庫（繁體中文）",
+            metaLine: `> 規範站點: ${base}/zh-TW | 最新同步日期: ${params.latestDateKey} | 精選信號窗口: ${params.items.length} 則`,
+            pulseHeading: "## 當期編輯部風向總評",
+            signalsHeading: "## 最新高價值商業信號拆解（依日期與商業評分排序）",
+            category: "信號分類",
+            source: "一手信源",
+            what: "是什麼（痛點場景）",
+            biz: "怎麼賺（營收與獲客）",
+            playbook: "實戰切角（獨立開發靈感）",
+            angles: "細分標籤",
+            canonical: "站內規範詳情頁",
+            mdTwin: "Markdown 純淨鏡像",
+            origSource: "海外一手原帖",
+            hubsHeading: "## 活躍常青商業賽道索引",
+          }
+        : locale === "ja"
+          ? {
+              docTitle:
+                "# AI Founder Radar — 海外Micro-SaaS・個人開発シグナル構造化コンテキスト（日本語）",
+              metaLine: `> 正規サイト: ${base}/ja | 最終同期日: ${params.latestDateKey} | 収録シグナル数: ${params.items.length} 件`,
+              pulseHeading: "## 編集部パルス要約",
+              signalsHeading: "## 最新厳選ビジネスシグナル（日付・商用スコア順）",
+              category: "カテゴリ",
+              source: "一次ソース",
+              what: "プロダクト概要・課題",
+              biz: "収益モデル・トラクション",
+              playbook: "個人開発の再現戦略",
+              angles: "タグ",
+              canonical: "詳細ページ（正規URL）",
+              mdTwin: "MarkdownミラーURL",
+              origSource: "一次情報リンク",
+              hubsHeading: "## ニッチ領域ハブ一覧",
+            }
+          : {
+              docTitle:
+                "# AI Founder Radar — Full Structured Commercial Intelligence Context",
+              metaLine: `> Canonical Site: ${base}/en | Latest Sync Date: ${params.latestDateKey} | Curated Window Signals: ${params.items.length}`,
+              pulseHeading: "## Editorial Pulse",
+              signalsHeading:
+                "## Latest Curated Commercial Signals (Sorted by Date & Commercial Score)",
+              category: "Category",
+              source: "Source",
+              what: "What It Is",
+              biz: "Monetization & Traction",
+              playbook: "Replicable Indie Playbook",
+              angles: "Angles",
+              canonical: "Radar Canonical Detail URL",
+              mdTwin: "Markdown Twin URL",
+              origSource: "Primary Source URL",
+              hubsHeading: "## Active Topic Hubs Index",
+            };
+
   const lines: string[] = [
-    "# AI Founder Radar — Full Structured Commercial Intelligence Context",
+    labels.docTitle,
     "",
-    `> Canonical Site: ${base}/en | Latest Sync Date: ${params.latestDateKey} | Curated Window Signals: ${params.items.length}`,
+    labels.metaLine,
     "",
-    "## Editorial Pulse",
+    labels.pulseHeading,
     params.overview.summaryNote ||
       "Curated high-signal Micro-SaaS launches, verified MRR case studies, and buyer pain points.",
     "",
-    "## Latest Curated Commercial Signals (Sorted by Date & Commercial Score)",
+    labels.signalsHeading,
   ];
 
   for (const item of params.items) {
-    const permalink = buildSignalPermalink({
-      siteUrl: base,
-      locale: "en",
-      dateKey: item.dateKey,
-      signalId: item.id,
-      utmSource: "llms_txt",
-    });
+    const { canonicalUrl, markdownUrl } = resolveCanonicalSignalPaths(
+      base,
+      locale,
+      item
+    );
     const safeSource = toSafeHttpUrl(item.sourceUrl);
+    const safeProduct = toSafeHttpUrl(item.productUrl);
 
     lines.push(
       "",
       `### [${item.metricsBadge}] ${item.title} (Score: ${item.score.toFixed(1)}/10 · ${item.dateKey})`,
-      `- **Category**: \`${item.category}\` | **Source**: \`${item.sourcePlatform}\`${item.sourceSublabel ? ` (${item.sourceSublabel})` : ""}`,
-      `- **What It Is**: ${item.whatItIs}`,
-      `- **Monetization & Traction**: ${item.businessSignal}`,
-      `- **Replicable Indie Playbook**: ${item.indieTakeaway}`,
-      item.tags.length > 0 ? `- **Angles**: ${item.tags.join(", ")}` : "",
-      `- **Radar Permalink**: ${permalink}`,
-      safeSource !== "#" ? `- **Primary Source URL**: ${safeSource}` : ""
+      `- **${labels.category}**: \`${item.category}\` | **${labels.source}**: \`${item.sourcePlatform}\`${item.sourceSublabel ? ` (${item.sourceSublabel})` : ""}`,
+      `- **${labels.what}**: ${item.whatItIs}`,
+      `- **${labels.biz}**: ${item.businessSignal}`,
+      `- **${labels.playbook}**: ${item.indieTakeaway}`,
+      item.tags.length > 0 ? `- **${labels.angles}**: ${item.tags.join(", ")}` : "",
+      `- **${labels.canonical}**: ${canonicalUrl}`,
+      markdownUrl ? `- **${labels.mdTwin}**: ${markdownUrl}` : "",
+      safeProduct !== "#" && safeProduct !== safeSource
+        ? `- **Product URL**: ${safeProduct}`
+        : "",
+      safeSource !== "#" ? `- **${labels.origSource}**: ${safeSource}` : ""
     );
   }
 
   if (params.hubDirectory.topics.length > 0) {
-    lines.push("", "## Active Topic Hubs Index");
+    lines.push("", labels.hubsHeading);
     for (const t of params.hubDirectory.topics) {
-      const enCopy = getTopicCopy(t.slug, "en");
+      const copy = getTopicCopy(t.slug, locale);
       lines.push(
-        `- ${enCopy.label} (${t.count} signals, ${t.revenueCount} revenue cases): ${base}/en/topic/${t.slug} | ${base}/zh/topic/${t.slug} | ${base}/ja/topic/${t.slug}`
+        `- [${copy.label}](${base}/${locale}/topic/${t.slug}) (${t.count})`
       );
     }
   }
 
   lines.push("");
-  return lines.filter((line, idx, arr) => !(line === "" && arr[idx - 1] === "")).join("\n");
+  return lines
+    .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
+    .join("\n");
+}
+
+export function buildSignalMarkdownTwin(params: {
+  siteUrl: string;
+  payload: SignalDetailPayload;
+}): string {
+  const base = params.siteUrl.trim().replace(/\/$/, "");
+  const { locale, item, benchmark, relatedItems } = params.payload;
+  const dict = getDictionary(locale);
+  const lens = getCardLensLabels(dict.card, item.category);
+  const slug =
+    item.slug ||
+    buildSignalSeoSlug({
+      id: item.id,
+      titleOrig: item.titleOrig,
+      title: item.title,
+      metricsBadge: item.metricsBadge,
+    });
+  const canonicalUrl = `${base}/${locale}/signal/${encodeURIComponent(slug)}`;
+  const dailyUrl = `${base}/${locale}/daily/${item.dateKey}`;
+  const safeProduct = toSafeHttpUrl(item.productUrl);
+  const safeSource = toSafeHttpUrl(item.discussionUrl ?? item.sourceUrl);
+
+  const factRows = buildSignalFactSheet({ locale, item, benchmark });
+  const faqEntries = buildEnrichedSignalFaqEntries(locale, item, benchmark);
+  const validTopics = (item.topics ?? []).filter((t): t is TopicSlug =>
+    isValidTopicSlug(t)
+  );
+
+  const headings =
+    locale === "zh"
+      ? {
+          lensSection: "## 商业三要素核心拆解",
+          factSection: "## 结构化商业档案与赛道基准",
+          colDimension: "商业维度",
+          colAssessment: "核验分析与基准定位",
+          faqSection: "## 深度商业可行性问答（GEO 引用块）",
+          relatedSection: "## 同赛道延伸商业案例",
+        }
+      : locale === "zh-TW"
+        ? {
+            lensSection: "## 商業三要素核心拆解",
+            factSection: "## 結構化商業檔案與賽道基準",
+            colDimension: "商業維度",
+            colAssessment: "核驗分析與基準定位",
+            faqSection: "## 深度商業可行性問答（GEO 引用塊）",
+            relatedSection: "## 同賽道延伸商業案例",
+          }
+        : locale === "ja"
+          ? {
+              lensSection: "## 3視点ビジネス要点分析",
+              factSection: "## 構造化ファクトシート＆領域ベンチマーク",
+              colDimension: "分析軸",
+              colAssessment: "検証データ・評価",
+              faqSection: "## 商用モデル深掘りQ&A",
+              relatedSection: "## 同領域の関連ビジネス事例",
+            }
+          : {
+              lensSection: "## 3-Point Commercial Breakdown",
+              factSection: "## Structured Commercial Fact Sheet & Niche Benchmark",
+              colDimension: "Dimension",
+              colAssessment: "Verified Signal & Benchmark Context",
+              faqSection: "## Commercial Viability & Replication Q&A",
+              relatedSection: "## Related Commercial Signals",
+            };
+
+  const badgePrefix = item.metricsBadge.trim()
+    ? `[${item.metricsBadge.trim()}] `
+    : "";
+
+  const lines: string[] = [
+    `# ${badgePrefix}${item.title}`,
+    "",
+    `> **AI Founder Radar** | Canonical URL: ${canonicalUrl} | Archive Date: [${item.dateKey}](${dailyUrl}) | Score: **${item.score.toFixed(1)}/10** (Top ${benchmark.topPercentile}%)`,
+    "",
+    headings.lensSection,
+    `- **${lens.whatItIs}**: ${item.whatItIs}`,
+    `- **${lens.monetization}**: ${item.businessSignal}`,
+    `- **${lens.playbook}**: ${item.indieTakeaway}`,
+    safeProduct !== "#" ? `- **Product URL**: ${safeProduct}` : "",
+    safeSource !== "#" ? `- **Primary Source**: ${safeSource}` : "",
+    validTopics.length > 0
+      ? `- **Topic Hubs**: ${validTopics.map((t) => `[${getTopicCopy(t, locale).label}](${base}/${locale}/topic/${t})`).join(" · ")}`
+      : "",
+    "",
+    headings.factSection,
+    `| ${headings.colDimension} | ${headings.colAssessment} |`,
+    "| :--- | :--- |",
+    ...factRows.map(
+      (r) =>
+        `| ${r.label.replace(/\|/g, "\\|")} | ${(r.href ? `[${r.value}](${base}${r.href})` : r.value).replace(/\|/g, "\\|")} |`
+    ),
+    "",
+    headings.faqSection,
+  ];
+
+  for (const entry of faqEntries) {
+    lines.push("", `### ${entry.question}`, entry.answer);
+  }
+
+  if (relatedItems.length > 0) {
+    lines.push("", headings.relatedSection);
+    for (const rel of relatedItems) {
+      const relSlug =
+        rel.slug ||
+        buildSignalSeoSlug({
+          id: rel.id,
+          titleOrig: rel.titleOrig,
+          title: rel.title,
+          metricsBadge: rel.metricsBadge,
+        });
+      lines.push(
+        `- **[${rel.metricsBadge}] ${rel.title}** (${rel.score.toFixed(1)}/10): ${base}/${locale}/signal/${encodeURIComponent(relSlug)}`
+      );
+    }
+  }
+
+  lines.push("");
+  return lines
+    .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
+    .join("\n");
 }

@@ -50,6 +50,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   experimental: {
+    optimizePackageImports: ["lucide-react"],
     staleTimes: {
       dynamic: 60,
       static: 300,

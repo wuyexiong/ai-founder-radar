@@ -236,7 +236,21 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
       assert.ok(fullBody.includes("- **What It Is**:"));
       assert.ok(fullBody.includes("- **Monetization & Traction**:"));
       assert.ok(fullBody.includes("- **Replicable Indie Playbook**:"));
-      assert.ok(fullBody.includes("utm_source=llms_txt#"));
+      assert.ok(
+        fullBody.includes(
+          "- **Radar Canonical Detail URL**: https://radar.aibuildon.com/en/signal/"
+        )
+      );
+      assert.ok(
+        fullBody.includes(
+          "- **Markdown Twin URL**: https://radar.aibuildon.com/en/signal/"
+        ) && fullBody.includes(".md")
+      );
+      assert.equal(
+        fullBody.includes("utm_source=llms_txt#"),
+        false,
+        "llms-full.txt must link to clean canonical /signal/[slug] URLs without #hash fragments"
+      );
 
       const paths = collectRevalidatePaths("2026-11-24", "2026-11-23");
       assert.ok(paths.includes("/llms.txt"));

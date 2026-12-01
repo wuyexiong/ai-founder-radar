@@ -18,6 +18,10 @@ import {
   resolveSignalLinks,
 } from "@/lib/signal-meta";
 import {
+  computeSignalBenchmarkStats,
+  type SignalBenchmarkStats,
+} from "@/lib/signal-intel";
+import {
   getSourceCopy,
   getTopicCopy,
   isValidSourcePlatform,
@@ -84,6 +88,7 @@ export interface RadarPagePayload {
   activeDate: string;
   overview: DailyOverview;
   items: SignalItem[];
+  weeklyRevenueLeaders?: SignalItem[];
   tools: IndieToolItem[];
   hub?: HubContext;
   hubDirectory?: HubDirectory;
@@ -270,6 +275,7 @@ interface MemoryCacheEntry {
 const globalForSignalsRepo = globalThis as unknown as {
   __afrRepoMemoryCache?: Map<string, MemoryCacheEntry>;
   __afrRepoInFlightCache?: Map<string, Promise<unknown>>;
+  __afrStartupWarmPromise?: Promise<void> | null;
 };
 
 const repoMemoryCache =
@@ -289,6 +295,7 @@ const repoInFlightCache =
 export function clearSignalsRepoMemoryCache(): void {
   repoMemoryCache.clear();
   repoInFlightCache.clear();
+  globalForSignalsRepo.__afrStartupWarmPromise = null;
 }
 
 async function runWithCorpusCache<T>(
@@ -440,11 +447,21 @@ const getRecentRawSignals = cache(
   }> => runWithCorpusCache("afr-recent-raw-signals-v1", loadRecentRawSignalsUncached)
 );
 
+interface HubScanRowSummary {
+  id: string;
+  dateKey: string;
+  category: SignalCategory;
+  metricType: MetricType;
+  sourcePlatform: SourcePlatform;
+  topics: TopicSlug[];
+}
+
 async function computeSeoHubIndexUncached(): Promise<HubDirectory> {
   const recent = await getRecentRawSignals();
-  let records = recent.records;
+  let records: HubScanRowSummary[] = recent.records;
 
-  // When DB exceeds the 360-row 2MB-safe cache window, scan up to 1,500 rows and cache ONLY the ~2KB HubDirectory summary
+  // When DB exceeds the 360-row 2MB-safe cache window, project ONLY lightweight metadata columns
+  // (skipping the bulky 4-locale `translations` JSONB) for up to 1,500 rows and cache the ~2KB summary
   if (
     recent.storageMode === "supabase" &&
     recent.records.length >= RECENT_CORPUS_CACHE_LIMIT
@@ -452,13 +469,47 @@ async function computeSeoHubIndexUncached(): Promise<HubDirectory> {
     const db = getDb();
     if (db && hasDatabaseConfigured()) {
       try {
+        const recentById = new Map(recent.records.map((r) => [r.id, r]));
         const widerRows = await db
-          .select()
+          .select({
+            id: signalItems.id,
+            dateKey: signalItems.dateKey,
+            titleZh: signalItems.titleZh,
+            titleOrig: signalItems.titleOrig,
+            category: signalItems.category,
+            whatItIs: signalItems.whatItIs,
+            businessSignal: signalItems.businessSignal,
+            indieTakeaway: signalItems.indieTakeaway,
+            metricType: signalItems.metricType,
+            tags: signalItems.tags,
+            sourcePlatform: signalItems.sourcePlatform,
+            sourceSublabel: signalItems.sourceSublabel,
+          })
           .from(signalItems)
           .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
           .limit(HUB_SCAN_WINDOW_LIMIT);
         if (widerRows.length > 0) {
-          records = widerRows.map(mapDbRowToRawRecord);
+          records = widerRows.map((row) => {
+            const cachedRecent = recentById.get(row.id);
+            if (cachedRecent) return cachedRecent;
+            return {
+              id: row.id,
+              dateKey: row.dateKey,
+              category: row.category as SignalCategory,
+              metricType: row.metricType as MetricType,
+              sourcePlatform: row.sourcePlatform as SourcePlatform,
+              topics: matchCanonicalTopics({
+                titleZh: row.titleZh,
+                titleOrig: row.titleOrig,
+                whatItIs: row.whatItIs,
+                businessSignal: row.businessSignal,
+                indieTakeaway: row.indieTakeaway,
+                tags: row.tags ?? [],
+                sourcePlatform: row.sourcePlatform as SourcePlatform,
+                sourceSublabel: row.sourceSublabel,
+              }),
+            };
+          });
         }
       } catch {
         // Fall back to recent 360-row slice
@@ -586,6 +637,34 @@ export const getAllAvailableDates = cache(
   }
 );
 
+/**
+ * Warms the remote PostgreSQL pool connection first via lightweight `daily_stats`,
+ * then populates the shared corpus & hub caches in the background on server boot.
+ */
+export function warmRadarCorpusOnStartup(): Promise<void> {
+  if (!hasDatabaseConfigured()) {
+    return Promise.resolve();
+  }
+  if (globalForSignalsRepo.__afrStartupWarmPromise) {
+    return globalForSignalsRepo.__afrStartupWarmPromise;
+  }
+
+  const warmJob = (async () => {
+    try {
+      // Step 1: Establish 1 warm TLS + SCRAM connection using tiny daily_stats table first
+      await getAllDailyOverviews();
+      // Step 2: Reuse the warm connection to populate corpus & hub index in memory
+      await getRecentRawSignals();
+      await getSeoHubIndex();
+    } catch {
+      // Silent background pre-warm; individual route handlers have full local fallback
+    }
+  })();
+
+  globalForSignalsRepo.__afrStartupWarmPromise = warmJob;
+  return warmJob;
+}
+
 async function loadDateRawRecordsByQuery(
   dateKey: string
 ): Promise<RawSignalRecord[]> {
@@ -615,6 +694,30 @@ export const getRecentLocalizedSignals = cache(
     return { latestDateKey, items };
   }
 );
+
+function selectWeeklyRevenueLeaders(
+  records: readonly RawSignalRecord[],
+  activeDate: string,
+  locale: Locale
+): SignalItem[] {
+  const candidates = records.filter(
+    (rec) =>
+      rec.category === "revenue" ||
+      rec.metricType === "revenue"
+  );
+  // Prioritize non-activeDate historical winners first so homepage carries unique cross-day value,
+  // then backfill with top revenue items from activeDate if corpus has only 1 date
+  const crossDay = candidates
+    .filter((rec) => rec.dateKey !== activeDate)
+    .sort((a, b) => b.score - a.score || b.dateKey.localeCompare(a.dateKey));
+  const sameDay = candidates
+    .filter((rec) => rec.dateKey === activeDate)
+    .sort((a, b) => b.score - a.score);
+
+  return [...crossDay, ...sameDay]
+    .slice(0, 5)
+    .map((rec) => resolveLocalizedSignal(rec, locale));
+}
 
 export const getRadarPayload = cache(
   async (
@@ -692,6 +795,9 @@ export const getRadarPayload = cache(
         const mappedItems: SignalItem[] = dayRawRecords.map((rec) =>
           resolveLocalizedSignal(rec, locale)
         );
+        const weeklyRevenueLeaders = !isArchiveRoute
+          ? selectWeeklyRevenueLeaders(corpus.records, activeDate, locale)
+          : undefined;
 
         return {
           locale,
@@ -712,6 +818,7 @@ export const getRadarPayload = cache(
             ),
           },
           items: mappedItems,
+          ...(weeklyRevenueLeaders ? { weeklyRevenueLeaders } : {}),
           tools: localizedTools,
           hubDirectory,
         };
@@ -743,6 +850,9 @@ export const getRadarPayload = cache(
     const items = corpus.records
       .filter((item) => item.dateKey === activeDate)
       .map((item) => resolveLocalizedSignal(item, locale));
+    const weeklyRevenueLeaders = !isArchiveRoute
+      ? selectWeeklyRevenueLeaders(corpus.records, activeDate, locale)
+      : undefined;
 
     return {
       locale,
@@ -763,6 +873,7 @@ export const getRadarPayload = cache(
         ),
       },
       items,
+      ...(weeklyRevenueLeaders ? { weeklyRevenueLeaders } : {}),
       tools: localizedTools,
       hubDirectory,
     };
@@ -1236,6 +1347,7 @@ export interface SignalDetailPayload {
   locale: Locale;
   storageMode: "supabase" | "local-fallback";
   item: SignalItem;
+  benchmark: SignalBenchmarkStats;
   relatedItems: SignalItem[];
   tools: IndieToolItem[];
   hubDirectory: HubDirectory;
@@ -1393,11 +1505,16 @@ export const getSignalDetailPayload = cache(
     const dict = getDictionary(locale);
     const latestDateKey =
       dates[0] ?? corpus.records[0]?.dateKey ?? targetRecord.dateKey;
+    const benchmark = computeSignalBenchmarkStats(
+      targetRecord,
+      corpus.records
+    );
 
     return {
       locale,
       storageMode,
       item: resolveLocalizedSignal(targetRecord, locale),
+      benchmark,
       relatedItems: relatedRecords.map((rec) =>
         resolveLocalizedSignal(rec, locale)
       ),

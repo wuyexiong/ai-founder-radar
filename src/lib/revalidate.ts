@@ -33,6 +33,10 @@ export function collectRevalidatePaths(
 ): string[] {
   const paths = new Set<string>([
     "/sitemap.xml",
+    "/sitemaps/core.xml",
+    "/sitemaps/hubs.xml",
+    "/sitemaps/daily.xml",
+    "/sitemaps/signals-0.xml",
     "/llms.txt",
     "/llms-full.txt",
   ]);
@@ -40,6 +44,8 @@ export function collectRevalidatePaths(
   for (const loc of LOCALES) {
     paths.add(`/${loc}`);
     paths.add(`/${loc}/feed.xml`);
+    paths.add(`/${loc}/llms.txt`);
+    paths.add(`/${loc}/llms-full.txt`);
     if (isPlausibleArchiveDate(dateKey)) {
       paths.add(`/${loc}/daily/${dateKey}`);
     }

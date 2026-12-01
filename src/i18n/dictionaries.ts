@@ -64,6 +64,8 @@ export interface Dictionary {
     searchingArchive: string;
     archiveMatchesHeading: (count: number) => string;
     archiveMatchesSubnote: string;
+    moreTodayHeading: (count: number) => string;
+    moreTodaySubnote: string;
   };
   savedToolbar: {
     title: (count: number) => string;
@@ -129,6 +131,10 @@ export interface Dictionary {
     viewOriginalCta: string;
     copyShareCta: string;
     shareXCta: string;
+    factSheetHeading: string;
+    factColDimension: string;
+    factColValue: string;
+    markdownTwinLabel: string;
     faqHeading: string;
     relatedHeading: string;
     relatedSubnote: string;
@@ -136,6 +142,8 @@ export interface Dictionary {
   sidebar: {
     top3Title: string;
     top3Locate: string;
+    weeklyRevenueTitle: string;
+    weeklyRevenueBadge: string;
     toolboxTitle: string;
     toolboxBadge: string;
     tools: IndieToolItem[];
@@ -286,6 +294,9 @@ const EN_DICT: Dictionary = {
       `📚 Historical Archive Matches (${count})`,
     archiveMatchesSubnote:
       "Matched across earlier daily issues — click any date pill to jump to that issue",
+    moreTodayHeading: (count) => `📡 More Curated Signals Today (${count})`,
+    moreTodaySubnote:
+      "Full daily coverage beyond Top Picks (viability score 6.3–8.4) — click any card for full breakdown",
   },
   savedToolbar: {
     title: (count) =>
@@ -399,6 +410,10 @@ const EN_DICT: Dictionary = {
     viewOriginalCta: "Read Original Post",
     copyShareCta: "Copy Brief & Link",
     shareXCta: "Share on X",
+    factSheetHeading: "Structured Commercial Fact Sheet & Niche Benchmark",
+    factColDimension: "Dimension",
+    factColValue: "Verified Breakdown & Corpus Benchmark",
+    markdownTwinLabel: "Markdown (.md)",
     faqHeading: "Commercial Viability & Indie Replication FAQ",
     relatedHeading: "Related High-Signal Cases",
     relatedSubnote:
@@ -407,6 +422,8 @@ const EN_DICT: Dictionary = {
   sidebar: {
     top3Title: "🏆 Today's Top 3 Signals",
     top3Locate: "Jump to card",
+    weeklyRevenueTitle: "💵 Verified Revenue Leaders",
+    weeklyRevenueBadge: "Archive",
     toolboxTitle: "Zero-Cost Indie Stack",
     toolboxBadge: "Generous Free Tier",
     tools: [
@@ -616,6 +633,9 @@ const ZH_DICT: Dictionary = {
     archiveMatchesHeading: (count) => `📚 跨期历史归档匹配（${count} 条）`,
     archiveMatchesSubnote:
       "以下卡片命中自往期历史库，点击卡片顶部日期胶囊即可直达对应归档期",
+    moreTodayHeading: (count) => `📡 同日更多精选商业信号（${count} 条）`,
+    moreTodaySubnote:
+      "完整收录当日评分 6.3–8.4 的商业化新品、开源基建与细分痛点，点击标题可查看结构化拆解",
   },
   savedToolbar: {
     title: (count) => `本地灵感收藏夹（${count} 条）`,
@@ -728,6 +748,10 @@ const ZH_DICT: Dictionary = {
     viewOriginalCta: "查看一手原帖",
     copyShareCta: "复制三要素与链接",
     shareXCta: "分享到 X",
+    factSheetHeading: "结构化商业档案与赛道分位基准",
+    factColDimension: "商业分析维度",
+    factColValue: "核验结构与站内赛道水位",
+    markdownTwinLabel: "Markdown (.md)",
     faqHeading: "商业模式与抄作业拆解问答（FAQ）",
     relatedHeading: "同赛道延伸高分案例",
     relatedSubnote: "按相同商业赛道与变现切口交叉匹配的历史精选信号",
@@ -735,6 +759,8 @@ const ZH_DICT: Dictionary = {
   sidebar: {
     top3Title: "🏆 当日高分商机 Top 3",
     top3Locate: "点击定位",
+    weeklyRevenueTitle: "💵 近期验证营收风向标",
+    weeklyRevenueBadge: "跨期精选",
     toolboxTitle: "出海建站零成本工具箱",
     toolboxBadge: "精选免费层",
     tools: [
@@ -938,6 +964,9 @@ const ZH_TW_DICT: Dictionary = {
     archiveMatchesHeading: (count) => `📚 跨期歷史歸檔匹配（${count} 則）`,
     archiveMatchesSubnote:
       "以下卡片命中自往期歷史庫，點擊卡片頂部日期膠囊即可直達對應歸檔期",
+    moreTodayHeading: (count) => `📡 同日更多精選商業信號（${count} 則）`,
+    moreTodaySubnote:
+      "完整收錄當日評分 6.3–8.4 的商業化新品、開源基建與細分痛點，點擊標題可檢視結構化拆解",
   },
   savedToolbar: {
     title: (count) => `本機靈感收藏夾（${count} 則）`,
@@ -1050,6 +1079,10 @@ const ZH_TW_DICT: Dictionary = {
     viewOriginalCta: "檢視一手原帖",
     copyShareCta: "複製三要素與連結",
     shareXCta: "分享到 X",
+    factSheetHeading: "結構化商業檔案與賽道分位基準",
+    factColDimension: "商業分析維度",
+    factColValue: "核驗結構與站內賽道表現",
+    markdownTwinLabel: "Markdown (.md)",
     faqHeading: "商業模式與實戰拆解問答（FAQ）",
     relatedHeading: "同賽道延伸高分案例",
     relatedSubnote: "按相同商業賽道與變現切角交叉匹配的歷史精選信號",
@@ -1057,6 +1090,8 @@ const ZH_TW_DICT: Dictionary = {
   sidebar: {
     top3Title: "🏆 當日高分商機 Top 3",
     top3Locate: "點擊定位",
+    weeklyRevenueTitle: "💵 近期驗證營收風向標",
+    weeklyRevenueBadge: "跨期精選",
     toolboxTitle: "獨立開發零成本工具箱",
     toolboxBadge: "精選免費方案",
     tools: [
@@ -1260,6 +1295,9 @@ const JA_DICT: Dictionary = {
     archiveMatchesHeading: (count) => `📚 過去アーカイブ横断一致（${count} 件）`,
     archiveMatchesSubnote:
       "過去号から一致したカードです。日付ピルをクリックすると該当号へ移動できます",
+    moreTodayHeading: (count) => `📡 本日のその他厳選シグナル（${count} 件）`,
+    moreTodaySubnote:
+      "スコア 6.3〜8.4 の商用ローンチ・OSS・顧客課題も全件収録しています",
   },
   savedToolbar: {
     title: (count) => `ローカル保存ボックス（${count} 件）`,
@@ -1372,6 +1410,10 @@ const JA_DICT: Dictionary = {
     viewOriginalCta: "一次情報（元記事）を見る",
     copyShareCta: "要約とリンクをコピー",
     shareXCta: "X でシェア",
+    factSheetHeading: "構造化ビジネスファクトシート＆領域ベンチマーク",
+    factColDimension: "分析項目",
+    factColValue: "検証データ・領域内ポジション",
+    markdownTwinLabel: "Markdown (.md)",
     faqHeading: "収益モデル＆個人開発の再現戦略 FAQ",
     relatedHeading: "関連する高スコア事例",
     relatedSubnote: "同じニッチ領域・収益モデルから抽出した厳選シグナル",
@@ -1379,6 +1421,8 @@ const JA_DICT: Dictionary = {
   sidebar: {
     top3Title: "🏆 本日の高スコア Top 3",
     top3Locate: "クリックで移動",
+    weeklyRevenueTitle: "💵 検証済み収益リーダー事例",
+    weeklyRevenueBadge: "横断注目",
     toolboxTitle: "個人開発ゼロコストツール箱",
     toolboxBadge: "無料枠あり",
     tools: [

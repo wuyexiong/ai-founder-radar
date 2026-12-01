@@ -68,6 +68,7 @@ export default async function SignalDetailPage({
   const jsonLd = buildSignalDetailJsonLd({
     locale,
     item: payload.item,
+    benchmark: payload.benchmark,
   });
 
   return (

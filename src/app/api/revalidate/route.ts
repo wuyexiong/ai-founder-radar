@@ -46,7 +46,8 @@ export async function POST(request: NextRequest) {
     for (const p of paths) {
       revalidatePath(p);
     }
-    // 同时失效所有历史归档页、单条信号详情页与程序化 SEO 专题模板，确保新信号与日期状态立即生效
+    // 同时失效所有历史归档页、单条信号详情页、分片 Sitemap 与程序化 SEO 专题模板，确保新信号与日期状态立即生效
+    revalidatePath("/sitemaps/[shard]", "page");
     revalidatePath("/[locale]/daily/[date]", "page");
     revalidatePath("/[locale]/topic/[tag]", "page");
     revalidatePath("/[locale]/source/[platform]", "page");
@@ -61,6 +62,7 @@ export async function POST(request: NextRequest) {
       revalidatedTag: SIGNALS_CORPUS_CACHE_TAG,
       revalidated: [
         ...paths,
+        "/sitemaps/[shard]",
         "/[locale]/daily/[date]",
         "/[locale]/topic/[tag]",
         "/[locale]/source/[platform]",

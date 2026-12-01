@@ -77,6 +77,7 @@ import {
   type ThemeMode,
 } from "@/lib/theme";
 import {
+  buildSignalSeoSlug,
   buildTrackedOutboundUrl,
   cn,
   formatHeaderArchiveDate,
@@ -191,6 +192,7 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
     activeDate,
     overview,
     items,
+    weeklyRevenueLeaders,
     tools,
     storageMode,
     hub,
@@ -837,6 +839,29 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
       return haystack.includes(q);
     });
   }, [platformScopedItems, activeTag, searchQuery]);
+
+  // 首页默认 "top" 视图下：将同日其余精选信号（6.3–8.4 分）完整输出至下方分区，确保 SSR HTML 100% 覆盖 ItemList JSON-LD 并向全部详情页传递内链权重
+  const remainingDailyItems = useMemo(() => {
+    if (
+      isHubPage ||
+      isArchiveRoute ||
+      activeTab !== "top" ||
+      activePlatform !== null ||
+      activeTag !== null ||
+      searchQuery.trim().length > 0
+    ) {
+      return [];
+    }
+    return items.filter((item) => !item.isTopPick);
+  }, [
+    isHubPage,
+    isArchiveRoute,
+    activeTab,
+    activePlatform,
+    activeTag,
+    searchQuery,
+    items,
+  ]);
 
   // 双层搜索第二层：当关键词 >= 2 字符时，260ms 防抖 + AbortController 跨期检索全库历史记录
   const trimmedSearch = searchQuery.trim().slice(0, 64);
@@ -2132,6 +2157,44 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
               </div>
             ) : null}
 
+            {/* 首页默认精选视图补充区：SSR 完整渲染同日其余信号，对齐结构化数据可见性规范 */}
+            {remainingDailyItems.length > 0 && (
+              <section
+                id="more-curated-today"
+                aria-label={dict.filters.moreTodayHeading(
+                  remainingDailyItems.length
+                )}
+                className={cn(
+                  "mt-6 space-y-3.5 border-t border-slate-200/90 pt-5 transition-opacity duration-150 dark:border-slate-800/90",
+                  isSwitchingDate && "opacity-60 pointer-events-none"
+                )}
+              >
+                <div className="rounded-xl border border-slate-200/85 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-[#111827]">
+                  <h2 className="text-xs font-bold text-slate-900 dark:text-white">
+                    {dict.filters.moreTodayHeading(remainingDailyItems.length)}
+                  </h2>
+                  <p className="mt-0.5 text-[11.5px] text-slate-500 dark:text-slate-400">
+                    {dict.filters.moreTodaySubnote}
+                  </p>
+                </div>
+
+                <div className="space-y-3.5">
+                  {remainingDailyItems.map((item) => (
+                    <SignalCard
+                      key={item.id}
+                      item={item}
+                      locale={locale}
+                      dict={dict.card}
+                      isBookmarked={Boolean(savedSnapshots[item.id])}
+                      isHighlighted={highlightedId === item.id}
+                      onToggleBookmark={toggleBookmark}
+                      onOpenDetail={handleOpenSignalDetail}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* 跨期历史归档匹配分区（自动剔除当前页已展示的同 ID 卡片，点击日期胶囊直达对应期） */}
             {filteredItems.length > 0 && isCrossSearchPending && (
               <div className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-white/80 py-3.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-[#111827]/70 dark:text-slate-400">
@@ -2248,6 +2311,61 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                   </div>
                 </div>
               )}
+
+              {/* 模块 1b：首页专属跨期验证营收风向标（构建常青首页与单日归档页的内容差异化及深层内链） */}
+              {!isHubPage &&
+                !isArchiveRoute &&
+                weeklyRevenueLeaders &&
+                weeklyRevenueLeaders.length > 0 && (
+                  <div className="rounded-xl border border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]">
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {dict.sidebar.weeklyRevenueTitle}
+                      </h2>
+                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                        {dict.sidebar.weeklyRevenueBadge}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {weeklyRevenueLeaders.map((leader) => {
+                        const pMeta = PLATFORM_META[leader.sourcePlatform];
+                        const leaderSlug =
+                          leader.slug ||
+                          buildSignalSeoSlug({
+                            id: leader.id,
+                            titleOrig: leader.titleOrig,
+                            title: leader.title,
+                            metricsBadge: leader.metricsBadge,
+                          });
+                        return (
+                          <Link
+                            key={`rev-leader-${leader.id}`}
+                            href={`/${locale}/signal/${encodeURIComponent(leaderSlug)}`}
+                            onClick={() => handleOpenSignalDetail(leader)}
+                            className="group flex items-start justify-between gap-2 rounded-lg p-1.5 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                          >
+                            <div className="min-w-0">
+                              <div className="line-clamp-1 text-xs font-medium text-slate-800 group-hover:text-blue-600 dark:text-slate-200 dark:group-hover:text-blue-400">
+                                {leader.title}
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
+                                {pMeta && <span>{pMeta.label}</span>}
+                                <span>·</span>
+                                <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                                  {leader.metricsBadge}
+                                </span>
+                                <span>·</span>
+                                <span className="font-mono text-[10.5px]">
+                                  {leader.dateKey.slice(5)}
+                                </span>
+                              </div>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
               {/* 模块 2：出海建站零成本工具箱 */}
               <div className="rounded-xl border border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]">
