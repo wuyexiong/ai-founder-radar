@@ -623,6 +623,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       };
 
       let whereLookupCount = 0;
+      let orderByScanCount = 0;
       const widerRows = [...mockRows, deepRow];
       setDbForTests({
         select() {
@@ -630,6 +631,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
             from() {
               return {
                 orderBy() {
+                  orderByScanCount += 1;
                   return {
                     limit: async (n: number) => widerRows.slice(0, n),
                   };
@@ -652,7 +654,8 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
 
       const deepDetail = await getSignalDetailPayload("en", "sig-deep-archive-001");
       assert.ok(deepDetail);
-      assert.equal(whereLookupCount, 1);
+      assert.equal(orderByScanCount, 0, "Cold detail lookup must NOT run full 360-row scan");
+      assert.equal(whereLookupCount, 2, "Cold detail lookup runs 1 PK query + 1 narrow related query");
       assert.equal(deepDetail.item.title, "Early Archive SaaS Case");
       assert.equal(deepDetail.item.productUrl, "https://earlybilling.io/");
       assert.equal(

@@ -1,9 +1,10 @@
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { cache } from "react";
 import localDatasetRaw from "@/data/local-signals.json";
 import {
   getDb,
   getRequestInFlightMap,
+  getRequestValueCache,
   hasDatabaseConfigured,
   isTestDbOverrideActive,
   isWorkersRuntime,
@@ -28,6 +29,7 @@ import {
   isValidSourcePlatform,
   matchCanonicalTopics,
   SOURCE_PLATFORMS,
+  TOPIC_DEFINITIONS,
   TOPIC_SLUGS,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
@@ -266,6 +268,8 @@ function resolveLocalizedSummary(
 const ARCHIVE_DATES_LIMIT = 365;
 // Cap full multi-locale JSONB corpus per unstable_cache entry strictly below Next.js 2MB limit (~360 * 3.2KB ≈ 1.15MB)
 export const RECENT_CORPUS_CACHE_LIMIT = 360;
+const WORKER_RECENT_CORPUS_LIMIT = 120;
+const WORKER_TOPIC_SCAN_LIMIT = 120;
 const HUB_SCAN_WINDOW_LIMIT = 1500;
 export const HUB_DISPLAY_ITEMS_LIMIT = 60;
 export const CORPUS_CACHE_REVALIDATE_SECONDS = 43200;
@@ -404,8 +408,262 @@ function mapDbRowToRawRecord(
     sourcePlatform: row.sourcePlatform as SourcePlatform,
     sourceSublabel: row.sourceSublabel,
     sourceUrl: row.sourceUrl,
-    publishedAt: row.publishedAt.toISOString(),
+    publishedAt:
+      row.publishedAt instanceof Date
+        ? row.publishedAt.toISOString()
+        : String(row.publishedAt),
     translations: row.translations,
+  };
+}
+
+function isWorkerProdRuntime(): boolean {
+  return isWorkersRuntime() && !isTestDbOverrideActive();
+}
+
+function getWarmMemoryCacheValue<T>(cacheKey: string): T | null {
+  if (isTestDbOverrideActive()) return null;
+  const scopedKey = `${cacheKey}:${hasDatabaseConfigured() ? "supabase" : "local"}`;
+  const hit = repoMemoryCache.get(scopedKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value as T;
+  }
+  return null;
+}
+
+function buildLightweightHubDirectory(latestDateKey: string): HubDirectory {
+  return {
+    topics: TOPIC_SLUGS.map((slug) => ({
+      slug,
+      count: 0,
+      revenueCount: 0,
+      lastModifiedDate: latestDateKey,
+    })),
+    sources: SOURCE_PLATFORMS.map((platform) => ({
+      platform,
+      count: 0,
+      revenueCount: 0,
+      lastModifiedDate: latestDateKey,
+    })),
+  };
+}
+
+function getWarmOrLightweightHubDirectory(latestDateKey: string): HubDirectory {
+  return (
+    getWarmMemoryCacheValue<HubDirectory>("afr-seo-hub-index-v1") ??
+    buildLightweightHubDirectory(latestDateKey)
+  );
+}
+
+function resolveRecordCanonicalSlug(record: RawSignalRecord): string {
+  return buildSignalSeoSlug({
+    id: record.id,
+    enTitle: record.translations?.en?.title,
+    titleOrig: record.titleOrig,
+    metricsBadge: record.translations?.en?.metricsBadge || record.metricsBadge,
+  });
+}
+
+function computeStaticSignalBenchmarkStats(
+  target: RawSignalRecord,
+  related: readonly RawSignalRecord[]
+): SignalBenchmarkStats {
+  const topPercentile =
+    target.score >= 9.2
+      ? 5
+      : target.score >= 8.8
+        ? 10
+        : target.score >= 8.5
+          ? 18
+          : target.score >= 8.2
+            ? 28
+            : target.score >= 7.8
+              ? 42
+              : target.score >= 7.4
+                ? 58
+                : target.score >= 7.0
+                  ? 72
+                  : 85;
+  const corpusSize = RECENT_CORPUS_CACHE_LIMIT;
+  const higherOrEqualRank = Math.max(
+    1,
+    Math.round((topPercentile / 100) * corpusSize)
+  );
+
+  const primaryTopicSlug: TopicSlug | null = target.topics[0] ?? null;
+  const samplePool = [target, ...related.filter((r) => r.id !== target.id)];
+  const topicPeers = primaryTopicSlug
+    ? samplePool.filter((r) => r.topics.includes(primaryTopicSlug))
+    : [];
+  const effectivePeers = topicPeers.length > 0 ? topicPeers : samplePool;
+  const peerCount = effectivePeers.length;
+  const peerRevenueCount = effectivePeers.filter(
+    (r) => r.category === "revenue" || r.metricType === "revenue"
+  ).length;
+  const sumScore = effectivePeers.reduce((acc, r) => acc + r.score, 0);
+  const peerAvgScore =
+    peerCount > 0 ? Math.round((sumScore / peerCount) * 10) / 10 : target.score;
+
+  return {
+    corpusSize,
+    peerCount,
+    peerRevenueCount,
+    peerAvgScore,
+    higherOrEqualRank,
+    topPercentile: Math.min(99, Math.max(1, topPercentile)),
+    primaryTopicSlug,
+  };
+}
+
+interface NarrowDbRow {
+  id: string;
+  dateKey: string;
+  titleZh: string;
+  titleOrig: string;
+  category: string;
+  whatItIs: string;
+  businessSignal: string;
+  indieTakeaway: string;
+  metricsBadge: string;
+  metricType: string;
+  tags: string[] | null;
+  score: number;
+  isTopPick: boolean;
+  sourcePlatform: string;
+  sourceSublabel: string;
+  sourceUrl: string;
+  publishedAt: Date | string;
+  translations?: SignalTranslations | null;
+  metaJson?: SignalTranslations["_meta"] | null;
+  localeBlock?: LocalizedSignalFields | null;
+  enTitle?: string | null;
+  enBadge?: string | null;
+}
+
+function buildNarrowLocaleSelect(locale: Locale) {
+  const baseColumns = {
+    id: signalItems.id,
+    dateKey: signalItems.dateKey,
+    titleZh: signalItems.titleZh,
+    titleOrig: signalItems.titleOrig,
+    category: signalItems.category,
+    whatItIs: signalItems.whatItIs,
+    businessSignal: signalItems.businessSignal,
+    indieTakeaway: signalItems.indieTakeaway,
+    metricsBadge: signalItems.metricsBadge,
+    metricType: signalItems.metricType,
+    tags: signalItems.tags,
+    score: signalItems.score,
+    isTopPick: signalItems.isTopPick,
+    sourcePlatform: signalItems.sourcePlatform,
+    sourceSublabel: signalItems.sourceSublabel,
+    sourceUrl: signalItems.sourceUrl,
+    publishedAt: signalItems.publishedAt,
+    metaJson: sql<SignalTranslations["_meta"] | null>`${signalItems.translations}->'_meta'`,
+  };
+
+  if (locale === "en") {
+    return {
+      ...baseColumns,
+      localeBlock: sql<LocalizedSignalFields | null>`${signalItems.translations}->'en'`,
+    };
+  }
+  if (locale === "zh-TW") {
+    return {
+      ...baseColumns,
+      localeBlock: sql<LocalizedSignalFields | null>`${signalItems.translations}->'zh-TW'`,
+      enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
+      enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
+    };
+  }
+  if (locale === "ja") {
+    return {
+      ...baseColumns,
+      localeBlock: sql<LocalizedSignalFields | null>`${signalItems.translations}->'ja'`,
+      enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
+      enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
+    };
+  }
+  return {
+    ...baseColumns,
+    enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
+    enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
+  };
+}
+
+function reconstructTranslationsFromNarrowRow(
+  row: NarrowDbRow,
+  locale: Locale
+): SignalTranslations | null | undefined {
+  if (row.translations !== undefined) {
+    return row.translations;
+  }
+  const reconstructed: SignalTranslations = {};
+  if (row.metaJson) {
+    reconstructed._meta = row.metaJson;
+  }
+  if (
+    row.localeBlock &&
+    (locale === "en" || locale === "zh-TW" || locale === "ja")
+  ) {
+    reconstructed[locale] = row.localeBlock;
+  }
+  if (locale !== "en" && (row.enTitle || row.enBadge)) {
+    reconstructed.en = {
+      title: row.enTitle || row.titleOrig || row.titleZh,
+      whatItIs: "",
+      businessSignal: "",
+      indieTakeaway: "",
+      metricsBadge: row.enBadge || row.metricsBadge,
+      tags: [],
+    };
+  }
+  return Object.keys(reconstructed).length > 0 ? reconstructed : null;
+}
+
+function mapNarrowDbRowToRawRecord(
+  row: NarrowDbRow,
+  locale: Locale,
+  options?: { skipTopics?: boolean }
+): RawSignalRecord {
+  const tags = row.tags ?? [];
+  const translations = reconstructTranslationsFromNarrowRow(row, locale);
+  const topics = options?.skipTopics
+    ? []
+    : matchCanonicalTopics({
+        titleZh: row.titleZh,
+        titleOrig: row.titleOrig,
+        whatItIs: row.whatItIs,
+        businessSignal: row.businessSignal,
+        indieTakeaway: row.indieTakeaway,
+        tags,
+        sourcePlatform: row.sourcePlatform as SourcePlatform,
+        sourceSublabel: row.sourceSublabel,
+        translations,
+      });
+
+  return {
+    id: row.id,
+    dateKey: row.dateKey,
+    titleZh: row.titleZh,
+    titleOrig: row.titleOrig,
+    category: row.category as SignalCategory,
+    whatItIs: row.whatItIs,
+    businessSignal: row.businessSignal,
+    indieTakeaway: row.indieTakeaway,
+    metricsBadge: row.metricsBadge,
+    metricType: row.metricType as MetricType,
+    tags,
+    topics,
+    score: row.score,
+    isTopPick: row.isTopPick,
+    sourcePlatform: row.sourcePlatform as SourcePlatform,
+    sourceSublabel: row.sourceSublabel,
+    sourceUrl: row.sourceUrl,
+    publishedAt:
+      row.publishedAt instanceof Date
+        ? row.publishedAt.toISOString()
+        : String(row.publishedAt),
+    translations,
   };
 }
 
@@ -431,11 +689,14 @@ async function loadRecentRawSignalsUncached(): Promise<{
   const db = getDb();
   if (db && hasDatabaseConfigured()) {
     try {
+      const limit = isWorkerProdRuntime()
+        ? WORKER_RECENT_CORPUS_LIMIT
+        : RECENT_CORPUS_CACHE_LIMIT;
       const rows = await db
         .select()
         .from(signalItems)
         .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-        .limit(RECENT_CORPUS_CACHE_LIMIT);
+        .limit(limit);
 
       if (rows.length > 0) {
         return {
@@ -556,25 +817,9 @@ async function getWiderHubScanRows(
   );
 }
 
-async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise<HubDirectory> {
-  const recent = options?.skipPersistentCache
-    ? await getRecentRawSignalsMemoryOnly()
-    : await getRecentRawSignals();
-  let records: HubScanRowSummary[] = recent.records;
-
-  // When DB exceeds the 360-row 2MB-safe cache window, project ONLY lightweight metadata columns
-  // (skipping the bulky 4-locale `translations` JSONB) for up to 1,500 rows and cache the ~2KB summary
-  if (
-    recent.storageMode === "supabase" &&
-    recent.records.length >= RECENT_CORPUS_CACHE_LIMIT
-  ) {
-    try {
-      records = await getWiderHubScanRows(recent.records, options);
-    } catch {
-      // Fall back to recent 360-row slice
-    }
-  }
-
+function aggregateHubDirectoryFromRows(
+  records: readonly HubScanRowSummary[]
+): HubDirectory {
   const topicMap = new Map<TopicSlug, ActiveTopicStat>();
   const sourceMap = new Map<SourcePlatform, ActiveSourceStat>();
 
@@ -582,7 +827,6 @@ async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise
     const isRevenue =
       record.category === "revenue" || record.metricType === "revenue";
 
-    // Source aggregation
     const prevSource = sourceMap.get(record.sourcePlatform);
     if (!prevSource) {
       sourceMap.set(record.sourcePlatform, {
@@ -599,7 +843,6 @@ async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise
       }
     }
 
-    // Canonical Topic aggregation (uses pre-computed topics on RawSignalRecord)
     for (const slug of record.topics) {
       const prevTopic = topicMap.get(slug);
       if (!prevTopic) {
@@ -630,6 +873,84 @@ async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise
     .sort((a, b) => b.count - a.count);
 
   return { topics, sources };
+}
+
+async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise<HubDirectory> {
+  if (isWorkerProdRuntime() && hasDatabaseConfigured()) {
+    const warmCorpus = getWarmMemoryCacheValue<{
+      storageMode: "supabase" | "local-fallback";
+      records: RawSignalRecord[];
+    }>("afr-recent-raw-signals-v1");
+    if (warmCorpus) {
+      return aggregateHubDirectoryFromRows(warmCorpus.records);
+    }
+    const db = getDb();
+    if (db) {
+      try {
+        const scalarRows = await db
+          .select({
+            id: signalItems.id,
+            dateKey: signalItems.dateKey,
+            titleZh: signalItems.titleZh,
+            titleOrig: signalItems.titleOrig,
+            category: signalItems.category,
+            whatItIs: signalItems.whatItIs,
+            businessSignal: signalItems.businessSignal,
+            indieTakeaway: signalItems.indieTakeaway,
+            metricType: signalItems.metricType,
+            tags: signalItems.tags,
+            sourcePlatform: signalItems.sourcePlatform,
+            sourceSublabel: signalItems.sourceSublabel,
+          })
+          .from(signalItems)
+          .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+          .limit(WORKER_TOPIC_SCAN_LIMIT);
+        if (scalarRows.length > 0) {
+          return aggregateHubDirectoryFromRows(
+            scalarRows.map((row) => ({
+              id: row.id,
+              dateKey: row.dateKey,
+              category: row.category as SignalCategory,
+              metricType: row.metricType as MetricType,
+              sourcePlatform: row.sourcePlatform as SourcePlatform,
+              topics: matchCanonicalTopics({
+                titleZh: row.titleZh,
+                titleOrig: row.titleOrig,
+                whatItIs: row.whatItIs,
+                businessSignal: row.businessSignal,
+                indieTakeaway: row.indieTakeaway,
+                tags: row.tags ?? [],
+                sourcePlatform: row.sourcePlatform as SourcePlatform,
+                sourceSublabel: row.sourceSublabel,
+              }),
+            }))
+          );
+        }
+      } catch {
+        // Fall through to standard path
+      }
+    }
+  }
+
+  const recent = options?.skipPersistentCache
+    ? await getRecentRawSignalsMemoryOnly()
+    : await getRecentRawSignals();
+  let records: HubScanRowSummary[] = recent.records;
+
+  // When DB exceeds the 360-row 2MB-safe cache window, project ONLY lightweight metadata columns
+  // (skipping the bulky 4-locale `translations` JSONB) for up to 1,500 rows and cache the ~2KB summary
+  if (
+    recent.storageMode === "supabase" &&
+    recent.records.length >= RECENT_CORPUS_CACHE_LIMIT
+  ) {
+    try {
+      records = await getWiderHubScanRows(recent.records, options);
+    } catch {
+      // Fall back to recent 360-row slice
+    }
+  }
+
+  return aggregateHubDirectoryFromRows(records);
 }
 
 export const getSeoHubIndex = cache(
@@ -770,11 +1091,45 @@ export const getRecentLocalizedSignals = cache(
     locale: Locale = DEFAULT_LOCALE,
     limit = 40
   ): Promise<{ latestDateKey: string; items: SignalItem[] }> => {
+    const cappedLimit = Math.max(1, limit);
+    if (
+      isWorkerProdRuntime() &&
+      hasDatabaseConfigured() &&
+      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
+    ) {
+      const db = getDb();
+      if (db) {
+        try {
+          const [dates, rows] = await Promise.all([
+            getAllAvailableDates(),
+            db
+              .select(buildNarrowLocaleSelect(locale))
+              .from(signalItems)
+              .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+              .limit(cappedLimit),
+          ]);
+          if (rows.length > 0) {
+            const items = rows.map((row) =>
+              resolveLocalizedSignal(
+                mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale),
+                locale
+              )
+            );
+            const latestDateKey =
+              items[0]?.dateKey ?? dates[0] ?? "2026-11-23";
+            return { latestDateKey, items };
+          }
+        } catch {
+          // Fall through to standard path
+        }
+      }
+    }
+
     const [dates, corpus] = await Promise.all([
       getAllAvailableDates(),
       getRecentRawSignals(),
     ]);
-    const capped = corpus.records.slice(0, Math.max(1, limit));
+    const capped = corpus.records.slice(0, cappedLimit);
     const items = capped.map((rec) => resolveLocalizedSignal(rec, locale));
     const latestDateKey =
       items[0]?.dateKey ?? dates[0] ?? "2026-11-23";
@@ -812,8 +1167,175 @@ export const getRadarPayload = cache(
     requestedDate?: string,
     isArchiveRoute = false
   ): Promise<RadarPagePayload> => {
+    const valueCache = getRequestValueCache();
+    const requestCacheKey = `radar-payload:${locale}:${requestedDate ?? "latest"}:${isArchiveRoute ? "archive" : "home"}`;
+    if (valueCache?.has(requestCacheKey)) {
+      return valueCache.get(requestCacheKey) as RadarPagePayload;
+    }
+
     const dict = getDictionary(locale);
     const localizedTools = dict.sidebar.tools;
+
+    if (
+      isWorkerProdRuntime() &&
+      hasDatabaseConfigured() &&
+      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
+    ) {
+      const db = getDb();
+      if (db) {
+        try {
+          const dailyMeta = await getAllDailyOverviewsMemoryOnly();
+          if (
+            dailyMeta.storageMode === "supabase" &&
+            dailyMeta.overviews.length > 0
+          ) {
+            const availableDates = dailyMeta.overviews.map((o) => o.dateKey);
+            let activeOverviewRow: RawDailyOverviewRecord | undefined =
+              requestedDate
+                ? dailyMeta.overviews.find((o) => o.dateKey === requestedDate)
+                : undefined;
+
+            const oldestCachedOverviewDate =
+              availableDates[availableDates.length - 1];
+            if (
+              !activeOverviewRow &&
+              requestedDate &&
+              dailyMeta.overviews.length >= ARCHIVE_DATES_LIMIT &&
+              oldestCachedOverviewDate &&
+              requestedDate < oldestCachedOverviewDate
+            ) {
+              const exactRows = await db
+                .select()
+                .from(dailyStats)
+                .where(eq(dailyStats.dateKey, requestedDate))
+                .limit(1);
+              if (exactRows[0]) {
+                activeOverviewRow = {
+                  dateKey: exactRows[0].dateKey,
+                  scannedCount: exactRows[0].scannedCount,
+                  selectedCount: exactRows[0].selectedCount,
+                  estimatedReadMinutes: exactRows[0].estimatedReadMinutes,
+                  summaryNote: exactRows[0].summaryNote,
+                  summaryTranslations: exactRows[0].summaryTranslations,
+                };
+              }
+            }
+
+            if (!activeOverviewRow) {
+              activeOverviewRow = dailyMeta.overviews[0];
+            }
+
+            const activeDate = activeOverviewRow.dateKey;
+            const [dayRows, crossDayRows] = await Promise.all([
+              runWithCorpusCache(
+                `afr-day-items-loc-v1:${activeDate}:${locale}`,
+                () =>
+                  db
+                    .select(buildNarrowLocaleSelect(locale))
+                    .from(signalItems)
+                    .where(eq(signalItems.dateKey, activeDate))
+                    .orderBy(desc(signalItems.score)),
+                { skipPersistentCache: isArchiveRoute }
+              ),
+              !isArchiveRoute
+                ? runWithCorpusCache(
+                    `afr-weekly-rev-loc-v1:${activeDate}:${locale}`,
+                    () =>
+                      db
+                        .select(buildNarrowLocaleSelect(locale))
+                        .from(signalItems)
+                        .where(
+                          and(
+                            or(
+                              eq(signalItems.category, "revenue"),
+                              eq(signalItems.metricType, "revenue")
+                            ),
+                            ne(signalItems.dateKey, activeDate)
+                          )
+                        )
+                        .orderBy(
+                          desc(signalItems.score),
+                          desc(signalItems.dateKey)
+                        )
+                        .limit(5),
+                    { skipPersistentCache: false }
+                  )
+                : Promise.resolve([]),
+            ]);
+
+            const dayRawRecords = dayRows.map((row) =>
+              mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale)
+            );
+            const mappedItems = dayRawRecords.map((rec) =>
+              resolveLocalizedSignal(rec, locale)
+            );
+
+            let weeklyRevenueLeaders: SignalItem[] | undefined;
+            if (!isArchiveRoute) {
+              const crossDayMapped = crossDayRows.map((row) =>
+                resolveLocalizedSignal(
+                  mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale),
+                  locale
+                )
+              );
+              if (crossDayMapped.length < 5) {
+                const seenIds = new Set(crossDayMapped.map((it) => it.id));
+                const sameDayBackfill = mappedItems
+                  .filter(
+                    (it) =>
+                      !seenIds.has(it.id) &&
+                      (it.category === "revenue" || it.metricType === "revenue")
+                  )
+                  .slice(0, 5 - crossDayMapped.length);
+                weeklyRevenueLeaders = [...crossDayMapped, ...sameDayBackfill];
+              } else {
+                weeklyRevenueLeaders = crossDayMapped.slice(0, 5);
+              }
+            }
+
+            const workerPayload: RadarPagePayload = {
+              locale,
+              storageMode: "supabase",
+              isArchiveRoute,
+              availableDates,
+              activeDate,
+              overview: {
+                dateKey: activeOverviewRow.dateKey,
+                scannedCount: activeOverviewRow.scannedCount,
+                selectedCount: activeOverviewRow.selectedCount,
+                estimatedReadMinutes: activeOverviewRow.estimatedReadMinutes,
+                summaryNote: resolveLocalizedSummary(
+                  activeOverviewRow.summaryNote,
+                  activeOverviewRow.summaryTranslations,
+                  locale,
+                  activeOverviewRow.selectedCount
+                ),
+              },
+              items: mappedItems,
+              ...(weeklyRevenueLeaders ? { weeklyRevenueLeaders } : {}),
+              tools: localizedTools,
+              hubDirectory: getWarmOrLightweightHubDirectory(activeDate),
+            };
+            valueCache?.set(requestCacheKey, workerPayload);
+            return workerPayload;
+          }
+        } catch (error) {
+          const safeMsg =
+            error instanceof Error
+              ? error.message.replace(
+                  /(postgres(?:ql)?:\/\/)([^@\s]+)@/gi,
+                  "$1***@"
+                )
+              : "Database query error";
+          console.warn(
+            "[AI Founder Radar] Worker narrow radar query failed, falling back:",
+            safeMsg
+          );
+          markRequestDegradedFallback();
+        }
+      }
+    }
+
     // 历史归档路由 (/daily/[date]) 仅走内存缓存，避免沾染 signals-corpus 标签被每日同步全量清空
     const [hubDirectory, dailyMeta, corpus] = isArchiveRoute
       ? await Promise.all([
@@ -1057,6 +1579,94 @@ function buildHubPayloadFromMatchedRecords(params: {
 
 export const getTopicHubPayload = cache(
   async (locale: Locale, slug: TopicSlug): Promise<RadarPagePayload> => {
+    const valueCache = getRequestValueCache();
+    const requestCacheKey = `topic-hub:${locale}:${slug}`;
+    if (valueCache?.has(requestCacheKey)) {
+      return valueCache.get(requestCacheKey) as RadarPagePayload;
+    }
+
+    const copy = getTopicCopy(slug, locale);
+
+    if (
+      isWorkerProdRuntime() &&
+      hasDatabaseConfigured() &&
+      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
+    ) {
+      const db = getDb();
+      if (db) {
+        try {
+          const [availableDates, scanRows] = await Promise.all([
+            getAllAvailableDatesMemoryOnly(),
+            runWithCorpusCache(
+              `afr-topic-scan-loc-v1:${locale}`,
+              () =>
+                db
+                  .select(buildNarrowLocaleSelect(locale))
+                  .from(signalItems)
+                  .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+                  .limit(WORKER_TOPIC_SCAN_LIMIT),
+              { skipPersistentCache: true }
+            ),
+          ]);
+
+          if (scanRows.length > 0) {
+            const topicDef = TOPIC_DEFINITIONS[slug];
+            const filteredRows: NarrowDbRow[] = [];
+            for (const raw of scanRows) {
+              const row = raw as NarrowDbRow;
+              const byPlatform =
+                topicDef.platforms?.includes(
+                  row.sourcePlatform as SourcePlatform
+                ) ?? false;
+              if (byPlatform) {
+                filteredRows.push(row);
+                continue;
+              }
+              const enTitleVal =
+                row.enTitle ??
+                (locale === "en" ? row.localeBlock?.title ?? "" : "");
+              const hay = [
+                row.titleOrig,
+                row.titleZh,
+                row.whatItIs,
+                row.businessSignal,
+                row.indieTakeaway,
+                row.sourceSublabel,
+                ...(row.tags ?? []),
+                enTitleVal,
+              ].join(" ");
+              if (topicDef.pattern.test(hay)) {
+                filteredRows.push(row);
+              }
+            }
+
+            const matchedRecords = filteredRows
+              .slice(0, HUB_DISPLAY_ITEMS_LIMIT)
+              .map((row) => mapNarrowDbRowToRawRecord(row, locale));
+            const latestDateKey =
+              availableDates[0] ?? matchedRecords[0]?.dateKey ?? "2026-11-23";
+            const workerPayload = buildHubPayloadFromMatchedRecords({
+              locale,
+              storageMode: "supabase",
+              availableDates,
+              hubDirectory: getWarmOrLightweightHubDirectory(latestDateKey),
+              kind: "topic",
+              slug,
+              label: copy.label,
+              seoTitle: copy.seoTitle,
+              h1: copy.h1,
+              description: copy.description,
+              matchedRecords,
+            });
+            valueCache?.set(requestCacheKey, workerPayload);
+            return workerPayload;
+          }
+        } catch {
+          // Fall through to standard path
+        }
+      }
+    }
+
     // 专题聚合页仅走进程内缓存 + 12h 路由级 ISR，由 radar:sync 按实际命中的 topic 精准刷新，避免全量 80 页连坐失效
     const [availableDates, hubDirectory, corpus] = await Promise.all([
       getAllAvailableDatesMemoryOnly(),
@@ -1064,7 +1674,6 @@ export const getTopicHubPayload = cache(
       getRecentRawSignalsMemoryOnly(),
     ]);
 
-    const copy = getTopicCopy(slug, locale);
     let matchedRecords = corpus.records.filter((rec) =>
       rec.topics.includes(slug)
     );
@@ -1140,12 +1749,69 @@ export const getSourceHubPayload = cache(
     locale: Locale,
     platform: SourcePlatform
   ): Promise<RadarPagePayload> => {
+    const valueCache = getRequestValueCache();
+    const requestCacheKey = `source-hub:${locale}:${platform}`;
+    if (valueCache?.has(requestCacheKey)) {
+      return valueCache.get(requestCacheKey) as RadarPagePayload;
+    }
+
+    const copy = getSourceCopy(platform, locale);
+
+    if (
+      isWorkerProdRuntime() &&
+      hasDatabaseConfigured() &&
+      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
+    ) {
+      const db = getDb();
+      if (db) {
+        try {
+          const [availableDates, rows] = await Promise.all([
+            getAllAvailableDatesMemoryOnly(),
+            runWithCorpusCache(
+              `afr-source-items-loc-v1:${platform}:${locale}`,
+              () =>
+                db
+                  .select(buildNarrowLocaleSelect(locale))
+                  .from(signalItems)
+                  .where(eq(signalItems.sourcePlatform, platform))
+                  .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+                  .limit(HUB_DISPLAY_ITEMS_LIMIT),
+              { skipPersistentCache: true }
+            ),
+          ]);
+          if (rows.length > 0) {
+            const matchedRecords = rows.map((row) =>
+              mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale)
+            );
+            const latestDateKey =
+              availableDates[0] ?? matchedRecords[0]?.dateKey ?? "2026-11-23";
+            const workerPayload = buildHubPayloadFromMatchedRecords({
+              locale,
+              storageMode: "supabase",
+              availableDates,
+              hubDirectory: getWarmOrLightweightHubDirectory(latestDateKey),
+              kind: "source",
+              slug: platform,
+              label: copy.label,
+              seoTitle: copy.seoTitle,
+              h1: copy.h1,
+              description: copy.description,
+              matchedRecords,
+            });
+            valueCache?.set(requestCacheKey, workerPayload);
+            return workerPayload;
+          }
+        } catch {
+          // Fall through to standard path
+        }
+      }
+    }
+
     const [availableDates, hubDirectory, corpus] = await Promise.all([
       getAllAvailableDatesMemoryOnly(),
       getSeoHubIndexMemoryOnly(),
       getRecentRawSignalsMemoryOnly(),
     ]);
-    const copy = getSourceCopy(platform, locale);
 
     // 当语料窗口未触及 360 条安全缓存上限时，直接从内存零查询切片返回
     if (corpus.records.length < RECENT_CORPUS_CACHE_LIMIT) {
@@ -1504,45 +2170,39 @@ function toIndexableSignalEntry(rec: {
 async function loadSitemapSignalEntriesUncached(): Promise<
   IndexableSignalEntry[]
 > {
-  const corpus = await getRecentRawSignals();
+  const db = getDb();
+  if (db && hasDatabaseConfigured()) {
+    try {
+      // 仅投影英文标题与指标纯文本字段，跳过整列 4 语种 translations JSONB，单次节省 ~95% Supabase Egress
+      const rows = await db
+        .select({
+          id: signalItems.id,
+          dateKey: signalItems.dateKey,
+          score: signalItems.score,
+          titleOrig: signalItems.titleOrig,
+          metricsBadge: signalItems.metricsBadge,
+          enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
+          enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
+        })
+        .from(signalItems)
+        .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+        .limit(SITEMAP_SIGNALS_LIMIT);
 
-  if (
-    corpus.storageMode === "supabase" &&
-    corpus.records.length >= RECENT_CORPUS_CACHE_LIMIT
-  ) {
-    const db = getDb();
-    if (db && hasDatabaseConfigured()) {
-      try {
-        // 仅投影英文标题与指标纯文本字段，跳过整列 4 语种 translations JSONB，单次节省 ~95% Supabase Egress
-        const rows = await db
-          .select({
-            id: signalItems.id,
-            dateKey: signalItems.dateKey,
-            score: signalItems.score,
-            titleOrig: signalItems.titleOrig,
-            metricsBadge: signalItems.metricsBadge,
-            enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
-            enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
-          })
-          .from(signalItems)
-          .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-          .limit(SITEMAP_SIGNALS_LIMIT);
-
-        if (rows.length > 0) {
-          return rows
-            .filter((row) => isValidSignalId(row.id) && row.score >= 6.3)
-            .map((row) =>
-              toIndexableSignalEntry(
-                row as typeof row & { translations?: SignalTranslations | null }
-              )
-            );
-        }
-      } catch {
-        // Fall back safely to cached corpus window
+      if (rows.length > 0) {
+        return rows
+          .filter((row) => isValidSignalId(row.id) && row.score >= 6.3)
+          .map((row) =>
+            toIndexableSignalEntry(
+              row as typeof row & { translations?: SignalTranslations | null }
+            )
+          );
       }
+    } catch {
+      // Fall back safely to cached corpus window
     }
   }
 
+  const corpus = await getRecentRawSignals();
   return corpus.records
     .filter((rec) => isValidSignalId(rec.id) && rec.score >= 6.3)
     .slice(0, SITEMAP_SIGNALS_LIMIT)
@@ -1561,6 +2221,153 @@ export const getIndexableSignalEntries = cache(
   }
 );
 
+export interface ResolvedSignalRecord {
+  storageMode: "supabase" | "local-fallback";
+  record: RawSignalRecord;
+  canonicalSlug: string;
+}
+
+function findLocalRawSignalById(targetId: string): RawSignalRecord | null {
+  const item = localDataset.items.find((it) => it.id === targetId);
+  if (!item) return null;
+  return {
+    ...item,
+    topics: matchCanonicalTopics(item),
+    publishedAt: item.publishedAt,
+  };
+}
+
+/**
+ * 轻量主键点查（供 `worker/index.ts` 前置 308/404 拦截器与 `getSignalDetailPayload` 复用）：
+ * - 命中请求级 `AsyncLocalStorage.valueCache` 后零重复查询；
+ * - 未热启动时仅执行 1 次主键点查，绝不拉取 360 行大 JSONB 或触发宽表正则扫描。
+ */
+export async function resolveSignalRecordById(
+  rawIdOrSlug: string
+): Promise<ResolvedSignalRecord | null> {
+  const targetId = extractCanonicalSignalId(rawIdOrSlug);
+  if (!targetId) return null;
+
+  const valueCache = getRequestValueCache();
+  const valueKey = `signal-row:${targetId}`;
+  if (valueCache?.has(valueKey)) {
+    return (valueCache.get(valueKey) as ResolvedSignalRecord | null) ?? null;
+  }
+
+  const requestInFlight = getRequestInFlightMap();
+  const inFlightKey = `resolve-signal-row:${targetId}`;
+  const pending = requestInFlight?.get(inFlightKey);
+  if (pending) {
+    return pending as Promise<ResolvedSignalRecord | null>;
+  }
+
+  const execute = (async (): Promise<ResolvedSignalRecord | null> => {
+    const warmCorpus = getWarmMemoryCacheValue<{
+      storageMode: "supabase" | "local-fallback";
+      records: RawSignalRecord[];
+    }>("afr-recent-raw-signals-v1");
+    const warmMatch = warmCorpus?.records.find((rec) => rec.id === targetId);
+    if (warmMatch && warmCorpus) {
+      const resolved: ResolvedSignalRecord = {
+        storageMode: warmCorpus.storageMode,
+        record: warmMatch,
+        canonicalSlug: resolveRecordCanonicalSlug(warmMatch),
+      };
+      valueCache?.set(valueKey, resolved);
+      return resolved;
+    }
+
+    const db = getDb();
+    if (db && hasDatabaseConfigured()) {
+      try {
+        const rows = await runWithCorpusCache(
+          `afr-signal-detail-v1:${targetId}`,
+          () =>
+            db
+              .select()
+              .from(signalItems)
+              .where(eq(signalItems.id, targetId))
+              .orderBy(desc(signalItems.score))
+              .limit(1),
+          { skipPersistentCache: true }
+        );
+        if (rows[0]) {
+          const record = mapDbRowToRawRecord(rows[0]);
+          const resolved: ResolvedSignalRecord = {
+            storageMode: "supabase",
+            record,
+            canonicalSlug: resolveRecordCanonicalSlug(record),
+          };
+          valueCache?.set(valueKey, resolved);
+          return resolved;
+        }
+        valueCache?.set(valueKey, null);
+        return null;
+      } catch (error) {
+        const safeMsg =
+          error instanceof Error
+            ? error.message.replace(
+                /(postgres(?:ql)?:\/\/)([^@\s]+)@/gi,
+                "$1***@"
+              )
+            : "Database query error";
+        console.warn(
+          "[AI Founder Radar] Single signal lookup failed, falling back to local dataset:",
+          safeMsg
+        );
+        markRequestDegradedFallback();
+      }
+    }
+
+    const localMatch = findLocalRawSignalById(targetId);
+    if (!localMatch) {
+      valueCache?.set(valueKey, null);
+      return null;
+    }
+    const resolved: ResolvedSignalRecord = {
+      storageMode: "local-fallback",
+      record: localMatch,
+      canonicalSlug: resolveRecordCanonicalSlug(localMatch),
+    };
+    valueCache?.set(valueKey, resolved);
+    return resolved;
+  })();
+
+  requestInFlight?.set(inFlightKey, execute);
+  try {
+    return await execute;
+  } finally {
+    requestInFlight?.delete(inFlightKey);
+  }
+}
+
+function selectRelatedFromRecords(
+  targetRecord: RawSignalRecord,
+  records: readonly RawSignalRecord[]
+): RawSignalRecord[] {
+  const targetTopics = new Set(targetRecord.topics);
+  return records
+    .filter((rec) => rec.id !== targetRecord.id)
+    .map((rec) => {
+      let sharedTopicCount = 0;
+      for (const t of rec.topics) {
+        if (targetTopics.has(t)) sharedTopicCount += 1;
+      }
+      const relevance =
+        sharedTopicCount * 4 +
+        (rec.category === targetRecord.category ? 2 : 0) +
+        (rec.sourcePlatform === targetRecord.sourcePlatform ? 1 : 0);
+      return { rec, relevance };
+    })
+    .sort((a, b) => {
+      if (b.relevance !== a.relevance) return b.relevance - a.relevance;
+      if (b.rec.score !== a.rec.score) return b.rec.score - a.rec.score;
+      return b.rec.dateKey.localeCompare(a.rec.dateKey);
+    })
+    .slice(0, 6)
+    .map(({ rec }) => rec);
+}
+
 export const getSignalDetailPayload = cache(
   async (
     locale: Locale,
@@ -1569,85 +2376,202 @@ export const getSignalDetailPayload = cache(
     const targetId = extractCanonicalSignalId(rawIdOrSlug);
     if (!targetId) return null;
 
-    const [dates, hubDirectory, corpus] = await Promise.all([
-      getAllAvailableDatesMemoryOnly(),
-      getSeoHubIndexMemoryOnly(),
-      getRecentRawSignalsMemoryOnly(),
-    ]);
-
-    let targetRecord = corpus.records.find((rec) => rec.id === targetId);
-    let storageMode = corpus.storageMode;
-
-    // 当近期 360 条内存语料未命中时，直接按主键执行单点回查（保障任何历史或新增 sig-<hash> 旧短链 100% 命中并触发 308 重定向）
-    if (!targetRecord && corpus.storageMode === "supabase") {
-      const db = getDb();
-      if (db && hasDatabaseConfigured()) {
-        try {
-          const rows = await runWithCorpusCache(
-            `afr-signal-detail-v1:${targetId}`,
-            () =>
-              db
-                .select()
-                .from(signalItems)
-                .where(eq(signalItems.id, targetId))
-                .orderBy(desc(signalItems.score))
-                .limit(1),
-            { skipPersistentCache: true }
-          );
-          if (rows[0]) {
-            targetRecord = mapDbRowToRawRecord(rows[0]);
-            storageMode = "supabase";
-          }
-        } catch {
-          // Fall back gracefully
-        }
-      }
+    const valueCache = getRequestValueCache();
+    const detailCacheKey = `signal-detail:${locale}:${targetId}`;
+    if (valueCache?.has(detailCacheKey)) {
+      return (valueCache.get(detailCacheKey) as SignalDetailPayload | null) ?? null;
     }
 
-    if (!targetRecord) return null;
+    const requestInFlight = getRequestInFlightMap();
+    const inFlightKey = `detail-payload:${locale}:${targetId}`;
+    const pending = requestInFlight?.get(inFlightKey);
+    if (pending) {
+      return pending as Promise<SignalDetailPayload | null>;
+    }
 
-    const targetTopics = new Set(targetRecord.topics);
-    const relatedRecords = corpus.records
-      .filter((rec) => rec.id !== targetRecord!.id)
-      .map((rec) => {
-        let sharedTopicCount = 0;
-        for (const t of rec.topics) {
-          if (targetTopics.has(t)) sharedTopicCount += 1;
+    const execute = (async (): Promise<SignalDetailPayload | null> => {
+      const dict = getDictionary(locale);
+
+      // 1. 若当前 Isolate 内存语料已预热，直接复用内存计算精确基准与关联列表（0 DB 消耗）
+      const warmCorpus = getWarmMemoryCacheValue<{
+        storageMode: "supabase" | "local-fallback";
+        records: RawSignalRecord[];
+      }>("afr-recent-raw-signals-v1");
+
+      if (warmCorpus) {
+        let targetRecord = warmCorpus.records.find((rec) => rec.id === targetId);
+        let storageMode = warmCorpus.storageMode;
+        if (!targetRecord) {
+          const resolved = await resolveSignalRecordById(targetId);
+          if (!resolved) {
+            valueCache?.set(detailCacheKey, null);
+            return null;
+          }
+          targetRecord = resolved.record;
+          storageMode = resolved.storageMode;
         }
-        const relevance =
-          sharedTopicCount * 4 +
-          (rec.category === targetRecord!.category ? 2 : 0) +
-          (rec.sourcePlatform === targetRecord!.sourcePlatform ? 1 : 0);
-        return { rec, relevance };
-      })
-      .sort((a, b) => {
-        if (b.relevance !== a.relevance) return b.relevance - a.relevance;
-        if (b.rec.score !== a.rec.score) return b.rec.score - a.rec.score;
-        return b.rec.dateKey.localeCompare(a.rec.dateKey);
-      })
-      .slice(0, 6)
-      .map(({ rec }) => rec);
+        const warmOverviews = getWarmMemoryCacheValue<{
+          overviews: RawDailyOverviewRecord[];
+        }>("afr-daily-overviews-v1");
+        const latestDateKey =
+          warmOverviews?.overviews[0]?.dateKey ??
+          warmCorpus.records[0]?.dateKey ??
+          targetRecord.dateKey;
+        const relatedRecords = selectRelatedFromRecords(
+          targetRecord,
+          warmCorpus.records
+        );
+        const payload: SignalDetailPayload = {
+          locale,
+          storageMode,
+          item: resolveLocalizedSignal(targetRecord, locale),
+          benchmark: computeSignalBenchmarkStats(
+            targetRecord,
+            warmCorpus.records
+          ),
+          relatedItems: relatedRecords.map((rec) =>
+            resolveLocalizedSignal(rec, locale)
+          ),
+          tools: dict.sidebar.tools,
+          hubDirectory: getWarmOrLightweightHubDirectory(latestDateKey),
+          latestDateKey,
+        };
+        valueCache?.set(detailCacheKey, payload);
+        return payload;
+      }
 
-    const dict = getDictionary(locale);
-    const latestDateKey =
-      dates[0] ?? corpus.records[0]?.dateKey ?? targetRecord.dateKey;
-    const benchmark = computeSignalBenchmarkStats(
-      targetRecord,
-      corpus.records
-    );
+      // 2. 冷启动数据库直查路径：1 次主键点查（或复用前置拦截器请求级缓存）+ 至多 6 条同 category 窄列关联查询
+      const db = getDb();
+      if (db && hasDatabaseConfigured()) {
+        const resolved = await resolveSignalRecordById(targetId);
+        if (!resolved) {
+          valueCache?.set(detailCacheKey, null);
+          return null;
+        }
 
-    return {
-      locale,
-      storageMode,
-      item: resolveLocalizedSignal(targetRecord, locale),
-      benchmark,
-      relatedItems: relatedRecords.map((rec) =>
-        resolveLocalizedSignal(rec, locale)
-      ),
-      tools: dict.sidebar.tools,
-      hubDirectory,
-      latestDateKey,
-    };
+        const targetRecord = resolved.record;
+        if (resolved.storageMode === "local-fallback") {
+          const localRecords = getLocalRawRecords();
+          const hubDirectory = await getSeoHubIndexMemoryOnly();
+          const relatedRecords = selectRelatedFromRecords(
+            targetRecord,
+            localRecords
+          );
+          const latestDateKey =
+            localDataset.overviews[0]?.dateKey ?? targetRecord.dateKey;
+          const payload: SignalDetailPayload = {
+            locale,
+            storageMode: "local-fallback",
+            item: resolveLocalizedSignal(targetRecord, locale),
+            benchmark: computeSignalBenchmarkStats(targetRecord, localRecords),
+            relatedItems: relatedRecords.map((rec) =>
+              resolveLocalizedSignal(rec, locale)
+            ),
+            tools: dict.sidebar.tools,
+            hubDirectory,
+            latestDateKey,
+          };
+          valueCache?.set(detailCacheKey, payload);
+          return payload;
+        }
+
+        let relatedRows: NarrowDbRow[] = [];
+        try {
+          const queried = await runWithCorpusCache(
+            `afr-signal-related-v1:${targetRecord.id}:${locale}`,
+            () =>
+              db
+                .select(buildNarrowLocaleSelect(locale))
+                .from(signalItems)
+                .where(
+                  and(
+                    eq(signalItems.category, targetRecord.category),
+                    ne(signalItems.id, targetRecord.id)
+                  )
+                )
+                .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+                .limit(6),
+            { skipPersistentCache: true }
+          );
+          relatedRows = queried as NarrowDbRow[];
+        } catch {
+          relatedRows = [];
+        }
+
+        const relatedRecords = relatedRows
+          .filter((row) => row.id !== targetRecord.id)
+          .slice(0, 6)
+          .map((row) => mapNarrowDbRowToRawRecord(row, locale));
+
+        const warmOverviews = getWarmMemoryCacheValue<{
+          overviews: RawDailyOverviewRecord[];
+        }>("afr-daily-overviews-v1");
+        const maxRelatedDate = relatedRecords[0]?.dateKey ?? "";
+        const latestDateKey =
+          warmOverviews?.overviews[0]?.dateKey ??
+          (maxRelatedDate > targetRecord.dateKey
+            ? maxRelatedDate
+            : targetRecord.dateKey);
+
+        const payload: SignalDetailPayload = {
+          locale,
+          storageMode: "supabase",
+          item: resolveLocalizedSignal(targetRecord, locale),
+          benchmark: computeStaticSignalBenchmarkStats(
+            targetRecord,
+            relatedRecords
+          ),
+          relatedItems: relatedRecords.map((rec) =>
+            resolveLocalizedSignal(rec, locale)
+          ),
+          tools: dict.sidebar.tools,
+          hubDirectory: getWarmOrLightweightHubDirectory(latestDateKey),
+          latestDateKey,
+        };
+        valueCache?.set(detailCacheKey, payload);
+        return payload;
+      }
+
+      // 3. 离线本地降级路径（无 DB 配置或离线单测）
+      const [dates, hubDirectory, corpus] = await Promise.all([
+        getAllAvailableDatesMemoryOnly(),
+        getSeoHubIndexMemoryOnly(),
+        getRecentRawSignalsMemoryOnly(),
+      ]);
+      const targetRecord = corpus.records.find((rec) => rec.id === targetId);
+      if (!targetRecord) {
+        valueCache?.set(detailCacheKey, null);
+        return null;
+      }
+
+      const relatedRecords = selectRelatedFromRecords(
+        targetRecord,
+        corpus.records
+      );
+      const latestDateKey =
+        dates[0] ?? corpus.records[0]?.dateKey ?? targetRecord.dateKey;
+      const payload: SignalDetailPayload = {
+        locale,
+        storageMode: corpus.storageMode,
+        item: resolveLocalizedSignal(targetRecord, locale),
+        benchmark: computeSignalBenchmarkStats(targetRecord, corpus.records),
+        relatedItems: relatedRecords.map((rec) =>
+          resolveLocalizedSignal(rec, locale)
+        ),
+        tools: dict.sidebar.tools,
+        hubDirectory,
+        latestDateKey,
+      };
+      valueCache?.set(detailCacheKey, payload);
+      return payload;
+    })();
+
+    requestInFlight?.set(inFlightKey, execute);
+    try {
+      return await execute;
+    } finally {
+      requestInFlight?.delete(inFlightKey);
+    }
   }
 );
 

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { getDb, hasDatabaseConfigured } from "@/db";
+import { getDb, getNativeFetch, hasDatabaseConfigured } from "@/db";
 import { dailyStats } from "@/db/schema";
 import {
   getShanghaiDateKey,
@@ -95,7 +95,8 @@ export async function executeWatchdogCheck(options?: {
     : { ref: "main" };
 
   try {
-    const res = await fetch(dispatchUrl, {
+    const nativeFetch = getNativeFetch();
+    const res = await nativeFetch(dispatchUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${dispatchToken}`,

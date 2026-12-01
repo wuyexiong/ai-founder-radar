@@ -6,14 +6,23 @@ import {
 import { isValidLocale } from "../src/i18n/config";
 import {
   EDGE_TTL_FAST_404,
+  type EdgeCachePolicy,
   getDefaultEdgeCache,
   resolveEdgeCachePolicy,
   toVersionedEdgeCacheRequest,
 } from "../src/lib/edge-cache";
-import { getSignalDetailPayload } from "../src/lib/signals-repo";
-import { buildSignalSeoSlug, extractCanonicalSignalId } from "../src/lib/utils";
+import { resolveSignalRecordById } from "../src/lib/signals-repo";
+import { extractCanonicalSignalId } from "../src/lib/utils";
 import { executeWatchdogCheck } from "../src/lib/watchdog";
 import { prefersMarkdownOverHtml } from "../src/middleware";
+
+const VINEXT_ORIG_FETCH_KEY = Symbol.for("vinext.fetchCache.originalFetch");
+const rawWorkerFetch =
+  (globalThis as unknown as Record<symbol, typeof globalThis.fetch | undefined>)[
+    VINEXT_ORIG_FETCH_KEY
+  ] ?? globalThis.fetch;
+const workerNativeFetch: typeof globalThis.fetch = (input, init) =>
+  rawWorkerFetch.call(globalThis, input, init);
 
 function syncWorkerEnvToProcessEnv(env: Env): void {
   const record = env as unknown as Record<string, unknown>;
@@ -26,12 +35,17 @@ function syncWorkerEnvToProcessEnv(env: Env): void {
 
 function applyEdgeCacheHeaders(
   response: Response,
-  cacheControl: string,
+  policy: EdgeCachePolicy,
   cacheStatus: "HIT" | "MISS"
 ): Response {
   const headers = new Headers(response.headers);
-  headers.set("Cache-Control", cacheControl);
-  headers.set("CDN-Cache-Control", cacheControl);
+  const clientCacheControl = policy.clientCacheControl ?? policy.cacheControl;
+  const cdnCacheControl = policy.cdnCacheControl ?? policy.cacheControl;
+  headers.set("Cache-Control", clientCacheControl);
+  headers.set("CDN-Cache-Control", cdnCacheControl);
+  if (policy.vary) {
+    headers.set("Vary", policy.vary);
+  }
   headers.set("X-Radar-Edge-Cache", cacheStatus);
   return new Response(response.body, {
     status: response.status,
@@ -42,9 +56,9 @@ function applyEdgeCacheHeaders(
 
 /**
  * 在进入 `<Suspense>` 流式渲染前对 `/[locale]/signal/[id]` 执行 HTTP 协议级前置决策：
- * 1. 访问 Google 已收录旧短链 `/[locale]/signal/sig-<hash>` 或非规范前缀时，直接返回真实 HTTP `308 Permanent Redirect`（避免因 `loading.tsx` 流式提前冲刷 200 头导致退化为客户端跳转）；
+ * 1. 访问 Google 已收录旧短链 `/[locale]/signal/sig-<hash>` 或非规范前缀时，仅执行 1 次主键点查后直接返回真实 HTTP `308 Permanent Redirect`；
  * 2. 访问不存在的 `sig-*` 记录时，直接返回真实 HTTP `404 Not Found`（杜绝 Google Search Console 软 404）；
- * 3. 访问规范语义化长链接时，查询结果已写入内存缓存，后续 `SignalDetailPage` 零重复查库。
+ * 3. 访问规范语义化长链接时，将行记录写入请求级 `AsyncLocalStorage` 缓存，后续 `generateMetadata` 与 `SignalDetailPage` 零重复查库。
  */
 async function resolvePreStreamSignalResponse(
   request: Request
@@ -87,8 +101,8 @@ async function resolvePreStreamSignalResponse(
     });
   }
 
-  const detail = await getSignalDetailPayload(locale, decodedSegment);
-  if (!detail) {
+  const resolved = await resolveSignalRecordById(decodedSegment);
+  if (!resolved) {
     return new Response("Not Found", {
       status: 404,
       headers: {
@@ -99,10 +113,8 @@ async function resolvePreStreamSignalResponse(
     });
   }
 
-  const canonicalSlug =
-    detail.item.slug || buildSignalSeoSlug(detail.item);
-  if (decodedSegment !== canonicalSlug) {
-    const targetPath = `/${locale}/signal/${encodeURIComponent(canonicalSlug)}${url.search}`;
+  if (decodedSegment !== resolved.canonicalSlug) {
+    const targetPath = `/${locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}${url.search}`;
     return new Response(null, {
       status: 308,
       headers: {
@@ -135,7 +147,7 @@ export default {
       try {
         const hit = await edgeCache.match(versionedCacheKey);
         if (hit) {
-          return applyEdgeCacheHeaders(hit, policy.cacheControl, "HIT");
+          return applyEdgeCacheHeaders(hit, policy, "HIT");
         }
       } catch {
         // Cache API 异常时平滑降级回源渲染
@@ -151,14 +163,17 @@ export default {
           assets: env.ASSETS,
           hyperdriveConnectionString: env.HYPERDRIVE?.connectionString,
           workerOrigin: outerOrigin,
+          nativeFetch: workerNativeFetch,
           onCleanup: (cleanupPromise) => ctx.waitUntil(cleanupPromise),
         },
         async () => {
-          const preStreamSignal = await resolvePreStreamSignalResponse(request);
-          if (preStreamSignal) return preStreamSignal;
-          const res = await handler.fetch(request, env, ctx);
-          usedDegradedFallback = didRequestUseDegradedFallback();
-          return res;
+          try {
+            const preStreamSignal = await resolvePreStreamSignalResponse(request);
+            if (preStreamSignal) return preStreamSignal;
+            return await handler.fetch(request, env, ctx);
+          } finally {
+            usedDegradedFallback = didRequestUseDegradedFallback();
+          }
         }
       );
 
@@ -174,14 +189,18 @@ export default {
 
       const decorated = applyEdgeCacheHeaders(
         response,
-        policy.cacheControl,
+        policy,
         "MISS"
       );
 
       if (edgeCache && versionedCacheKey) {
         const rawClone = decorated.clone();
-        // CacheKey URL 已通过 __afr_rep=rsc|md 显式隔离表示层；剥离存储副本上的多字段 Vary 头，确保 caches.default.delete(url) 100% 精准命中清理
+        // CacheKey URL 已通过 __afr_rep=rsc|md 显式隔离表示层；
+        // 内部 caches.default 副本统一写入公共 TTL（policy.cacheControl）并剥离 Vary / CDN-Cache-Control，
+        // 确保 RSC / Markdown 内容协商变体在 Worker 内部仍享 12h/30d Cache API 命中，同时对外下发 no-store 防外层 CDN 串包
         const storeHeaders = new Headers(rawClone.headers);
+        storeHeaders.set("Cache-Control", policy.cacheControl);
+        storeHeaders.delete("cdn-cache-control");
         storeHeaders.delete("vary");
         const normalizedForStore = new Response(rawClone.body, {
           status: rawClone.status,
@@ -224,6 +243,7 @@ export default {
       {
         assets: env.ASSETS,
         hyperdriveConnectionString: env.HYPERDRIVE?.connectionString,
+        nativeFetch: workerNativeFetch,
         onCleanup: (cleanupPromise) => ctx.waitUntil(cleanupPromise),
       },
       () => executeWatchdogCheck()

@@ -1,3 +1,4 @@
+import { getNativeFetch } from "@/db";
 import { isPlausibleArchiveDate, isValidLocale } from "@/i18n/config";
 import { prefersMarkdownOverHtml } from "@/middleware";
 import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
@@ -11,6 +12,9 @@ export const EDGE_TTL_SEARCH =
   "public, max-age=60, s-maxage=60, stale-while-revalidate=300";
 export const EDGE_TTL_FAST_404 =
   "public, max-age=300, s-maxage=3600";
+export const EDGE_VARIANT_CLIENT_CACHE_CONTROL = "private, no-cache";
+export const EDGE_VARIANT_CDN_CACHE_CONTROL = "no-store";
+export const EDGE_VARIANT_VARY = "RSC, Accept, Accept-Encoding";
 
 export interface EdgeCacheLike {
   match(request: Request | string): Promise<Response | undefined>;
@@ -35,6 +39,10 @@ export function getDefaultEdgeCache(): EdgeCacheLike | null {
 export interface EdgeCachePolicy {
   cacheable: boolean;
   cacheControl: string;
+  clientCacheControl?: string;
+  cdnCacheControl?: string;
+  vary?: string;
+  isHeaderNegotiatedVariant?: boolean;
   cacheKeyRequest?: Request;
 }
 
@@ -70,6 +78,9 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return {
       cacheable: true,
       cacheControl: EDGE_TTL_SEARCH,
+      clientCacheControl: EDGE_TTL_SEARCH,
+      cdnCacheControl: EDGE_TTL_SEARCH,
+      isHeaderNegotiatedVariant: false,
       cacheKeyRequest: new Request(keyUrl.toString(), { method: "GET" }),
     };
   }
@@ -97,6 +108,21 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     }
     return new Request(keyUrl.toString(), { method: "GET" });
   };
+  const makePublicPolicy = (
+    ttl: string,
+    rep: "html" | "rsc" | "md" = rsc ? "rsc" : "html",
+    isHeaderVariant = rsc
+  ): EdgeCachePolicy => ({
+    cacheable: true,
+    cacheControl: ttl,
+    clientCacheControl: isHeaderVariant
+      ? EDGE_VARIANT_CLIENT_CACHE_CONTROL
+      : ttl,
+    cdnCacheControl: isHeaderVariant ? EDGE_VARIANT_CDN_CACHE_CONTROL : ttl,
+    ...(isHeaderVariant ? { vary: EDGE_VARIANT_VARY } : {}),
+    isHeaderNegotiatedVariant: isHeaderVariant,
+    cacheKeyRequest: buildKey(rep),
+  });
 
   // 2. 12 小时常青索引层：Sitemap / Robots / Manifest / 根级 llms*.txt
   if (
@@ -107,11 +133,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     pathname === "/robots.txt" ||
     pathname === "/manifest.webmanifest"
   ) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_12_HOURS,
-      cacheKeyRequest: buildKey("html"),
-    };
+    return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
   }
 
   // 3. 30 天长效不可变/低频层：Markdown 孪生内部路由、OG 卡片回退路由
@@ -120,21 +142,13 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     pathname.startsWith("/og/") ||
     pathname === "/opengraph-image"
   ) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_30_DAYS,
-      cacheKeyRequest: buildKey("html"),
-    };
+    return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false);
   }
 
-  // 单条信号显式 .md 后缀 URL
+  // 单条信号显式 .md 后缀 URL（显式路径具备唯一 URL，可直接由外层 CDN 公共缓存）
   const mdTwinMatch = pathname.match(/^\/([^/]+)\/signal\/([^/]+)\.md$/i);
   if (mdTwinMatch && isValidLocale(mdTwinMatch[1])) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_30_DAYS,
-      cacheKeyRequest: buildKey("md"),
-    };
+    return makePublicPolicy(EDGE_TTL_30_DAYS, "md", false);
   }
 
   const segments = pathname.split("/").filter(Boolean);
@@ -148,11 +162,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     if (url.searchParams.has("date")) {
       return { cacheable: false, cacheControl: "no-store" };
     }
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_12_HOURS,
-      cacheKeyRequest: buildKey(),
-    };
+    return makePublicPolicy(EDGE_TTL_12_HOURS);
   }
 
   const second = segments[1];
@@ -163,40 +173,24 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     segments.length === 2 &&
     (second === "feed.xml" || second === "llms.txt" || second === "llms-full.txt")
   ) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_12_HOURS,
-      cacheKeyRequest: buildKey("html"),
-    };
+    return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
   }
 
   // /[locale]/about, /[locale]/privacy -> 30d
   if (segments.length === 2 && (second === "about" || second === "privacy")) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_30_DAYS,
-      cacheKeyRequest: buildKey(),
-    };
+    return makePublicPolicy(EDGE_TTL_30_DAYS);
   }
 
   // /[locale]/topic/[tag], /[locale]/source/[platform] -> 12h
   if (segments.length === 3 && second === "topic" && isValidTopicSlug(third)) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_12_HOURS,
-      cacheKeyRequest: buildKey(),
-    };
+    return makePublicPolicy(EDGE_TTL_12_HOURS);
   }
   if (
     segments.length === 3 &&
     second === "source" &&
     isValidSourcePlatform(third)
   ) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_12_HOURS,
-      cacheKeyRequest: buildKey(),
-    };
+    return makePublicPolicy(EDGE_TTL_12_HOURS);
   }
 
   // /[locale]/daily/[date] -> 30d（当日与前日归档由 radar:sync 按需精准清理）
@@ -205,11 +199,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     second === "daily" &&
     isPlausibleArchiveDate(third)
   ) {
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_30_DAYS,
-      cacheKeyRequest: buildKey(),
-    };
+    return makePublicPolicy(EDGE_TTL_30_DAYS);
   }
 
   // /[locale]/signal/[id] -> 30d（同时覆盖规范语义化长链接 200 与旧短链 sig-<hash> 308 永久重定向）
@@ -220,17 +210,14 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   ) {
     const isMdNegotiated =
       !rsc && prefersMarkdownOverHtml(request.headers.get("accept"));
-    return {
-      cacheable: true,
-      cacheControl: EDGE_TTL_30_DAYS,
-      cacheKeyRequest: buildKey(isMdNegotiated ? "md" : rsc ? "rsc" : "html"),
-    };
+    const rep = isMdNegotiated ? "md" : rsc ? "rsc" : "html";
+    return makePublicPolicy(EDGE_TTL_30_DAYS, rep, rsc || isMdNegotiated);
   }
 
   return { cacheable: false, cacheControl: "no-store" };
 }
 
-export const EDGE_CACHE_SCHEMA_VERSION = "2";
+export const EDGE_CACHE_SCHEMA_VERSION = "3";
 
 /**
  * 为 `caches.default` 读写附加内部缓存 Schema 版本号，隔离不同表示层升级且彻底消除旧缓存污染。
@@ -241,12 +228,37 @@ export function toVersionedEdgeCacheRequest(cacheKeyRequest: Request): Request {
   return new Request(url.toString(), { method: "GET" });
 }
 
+function getPurgeVariantsForPath(
+  rawPath: string
+): ReadonlyArray<"html" | "rsc" | "md"> {
+  if (
+    rawPath === "/sitemap.xml" ||
+    rawPath.startsWith("/sitemaps/") ||
+    rawPath === "/llms.txt" ||
+    rawPath === "/llms-full.txt" ||
+    rawPath === "/robots.txt" ||
+    rawPath === "/manifest.webmanifest" ||
+    rawPath.startsWith("/md/") ||
+    rawPath.startsWith("/og/") ||
+    rawPath.toLowerCase().endsWith(".md") ||
+    /^\/[^/]+\/(?:feed\.xml|llms\.txt|llms-full\.txt)$/i.test(rawPath)
+  ) {
+    return ["html"];
+  }
+  if (/^\/[^/]+\/signal\/[^/]+$/i.test(rawPath)) {
+    return ["html", "rsc", "md"];
+  }
+  return ["html", "rsc"];
+}
+
 /**
  * 清理当前节点 `caches.default` 中指定路径的 HTML / RSC / Markdown 缓存条目
  */
 export async function purgeEdgeCachePaths(params: {
   origins: readonly string[];
   paths: readonly string[];
+  versionedOnly?: boolean;
+  maxSubrequests?: number;
 }): Promise<number> {
   const edgeCache = getDefaultEdgeCache();
   if (!edgeCache) return 0;
@@ -260,22 +272,37 @@ export async function purgeEdgeCachePaths(params: {
   );
   if (uniqueOrigins.length === 0) return 0;
 
+  const limit =
+    typeof params.maxSubrequests === "number" &&
+    Number.isFinite(params.maxSubrequests)
+      ? Math.max(0, Math.floor(params.maxSubrequests))
+      : Infinity;
+
   const deleteTasks: Array<Promise<boolean>> = [];
-  for (const origin of uniqueOrigins) {
+  outer: for (const origin of uniqueOrigins) {
     for (const rawPath of params.paths) {
+      if (deleteTasks.length >= limit) break outer;
       if (!rawPath.startsWith("/")) continue;
       const baseUrl = `${origin}${rawPath}`;
-      const htmlReq = new Request(baseUrl, { method: "GET" });
-      const rscReq = new Request(`${baseUrl}?__afr_rep=rsc`, { method: "GET" });
-      deleteTasks.push(
-        edgeCache.delete(htmlReq).catch(() => false),
-        edgeCache.delete(rscReq).catch(() => false),
-        edgeCache.delete(toVersionedEdgeCacheRequest(htmlReq)).catch(() => false),
-        edgeCache.delete(toVersionedEdgeCacheRequest(rscReq)).catch(() => false)
-      );
+      const variants = getPurgeVariantsForPath(rawPath);
+      for (const variant of variants) {
+        if (deleteTasks.length >= limit) break outer;
+        const req = new Request(
+          variant === "html" ? baseUrl : `${baseUrl}?__afr_rep=${variant}`,
+          { method: "GET" }
+        );
+        if (!params.versionedOnly) {
+          deleteTasks.push(edgeCache.delete(req).catch(() => false));
+          if (deleteTasks.length >= limit) break outer;
+        }
+        deleteTasks.push(
+          edgeCache.delete(toVersionedEdgeCacheRequest(req)).catch(() => false)
+        );
+      }
     }
   }
 
+  if (deleteTasks.length === 0) return 0;
   const results = await Promise.all(deleteTasks);
   return results.filter(Boolean).length;
 }
@@ -286,6 +313,7 @@ export interface CloudflareZonePurgeResult {
   purgedCount: number;
   batches: number;
   errorCode?: string;
+  errorDetail?: string;
 }
 
 const CF_ZONE_ID_RE = /^[a-fA-F0-9]{32}$/;
@@ -345,7 +373,8 @@ export async function purgeCloudflareZoneUrls(params: {
     const batch = cleanUrls.slice(offset, offset + CF_PURGE_FILES_BATCH_LIMIT);
     batches += 1;
     try {
-      const res = await fetch(endpoint, {
+      const nativeFetch = getNativeFetch();
+      const res = await nativeFetch(endpoint, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiToken}`,
@@ -378,13 +407,25 @@ export async function purgeCloudflareZoneUrls(params: {
         };
       }
       purgedCount += batch.length;
-    } catch {
+    } catch (error) {
+      const rawDetail =
+        error instanceof Error
+          ? `${error.name}: ${error.message}`
+          : String(error ?? "unknown");
+      const safeDetail = rawDetail
+        .replace(/Bearer\s+\S+/gi, "Bearer ***")
+        .replace(/https?:\/\/\S+/gi, "[url]")
+        .slice(0, 140);
+      console.warn(
+        JSON.stringify({ message: "cf_zone_purge_error", errorDetail: safeDetail })
+      );
       return {
         attempted: true,
         ok: false,
         purgedCount,
         batches,
         errorCode: "CF_PURGE_NETWORK_ERROR",
+        errorDetail: safeDetail,
       };
     }
   }

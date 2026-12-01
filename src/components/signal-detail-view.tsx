@@ -45,8 +45,10 @@ import {
   isValidTopicSlug,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
-import { buildSignalFaqEntries } from "@/lib/seo";
-import { buildSignalFactSheet } from "@/lib/signal-intel";
+import {
+  buildEnrichedSignalFaqEntries,
+  buildSignalFactSheet,
+} from "@/lib/signal-intel";
 import { resolveSignalLinks } from "@/lib/signal-meta";
 import type { SignalDetailPayload } from "@/lib/signals-repo";
 import {
@@ -110,7 +112,7 @@ export function SignalDetailView({
     [locale, item, benchmark]
   );
   const faqEntries = useMemo(
-    () => buildSignalFaqEntries(locale, item, benchmark),
+    () => buildEnrichedSignalFaqEntries(locale, item, benchmark),
     [locale, item, benchmark]
   );
 
@@ -933,9 +935,11 @@ export function SignalDetailView({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-700 tabular-nums dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300"
                   >
                     <span>{topicCopy.label}</span>
-                    <span className="rounded bg-white px-1.5 py-0.2 font-mono text-[10.5px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                      {count}
-                    </span>
+                    {count > 0 && (
+                      <span className="rounded bg-white px-1.5 py-0.2 font-mono text-[10.5px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        {count}
+                      </span>
+                    )}
                   </Link>
                 );
               })}

@@ -1,3 +1,5 @@
+import { getNativeFetch } from "@/db";
+
 const TURNSTILE_SITEVERIFY_URL =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const MAX_TURNSTILE_TOKEN_LENGTH = 2048;
@@ -64,7 +66,8 @@ export async function verifyOptionalTurnstileToken(params: {
   } | null = null;
 
   try {
-    const res = await fetch(TURNSTILE_SITEVERIFY_URL, {
+    const nativeFetch = getNativeFetch();
+    const res = await nativeFetch(TURNSTILE_SITEVERIFY_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",

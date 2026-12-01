@@ -2458,16 +2458,18 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                         )}
                       >
                         <span>{topicCopy.label}</span>
-                        <span
-                          className={cn(
-                            "rounded px-1.5 py-0.2 font-mono text-[10.5px]",
-                            isCurrent
-                              ? "bg-white/20 text-white"
-                              : "bg-white text-slate-500 dark:bg-slate-800 dark:text-slate-400"
-                          )}
-                        >
-                          {count}
-                        </span>
+                        {count > 0 && (
+                          <span
+                            className={cn(
+                              "rounded px-1.5 py-0.2 font-mono text-[10.5px]",
+                              isCurrent
+                                ? "bg-white/20 text-white"
+                                : "bg-white text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                            )}
+                          >
+                            {count}
+                          </span>
+                        )}
                       </Link>
                     );
                   })}
@@ -2512,14 +2514,16 @@ export function RadarBoard({ payload }: { payload: RadarPagePayload }) {
                           )}
                         />
                         <span>{meta.label}</span>
-                        <span
-                          className={cn(
-                            "font-mono text-[10.5px]",
-                            isCurrent ? "text-white/80" : "text-slate-400"
-                          )}
-                        >
-                          {count}
-                        </span>
+                        {count > 0 && (
+                          <span
+                            className={cn(
+                              "font-mono text-[10.5px]",
+                              isCurrent ? "text-white/80" : "text-slate-400"
+                            )}
+                          >
+                            {count}
+                          </span>
+                        )}
                       </Link>
                     );
                   })}

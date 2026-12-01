@@ -1,6 +1,6 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
-import { getRequestWorkerOrigin } from "@/db";
+import { getRequestWorkerOrigin, isWorkersRuntime } from "@/db";
 import { getSiteUrl, LOCALES } from "@/i18n/config";
 import {
   purgeCloudflareZoneUrls,
@@ -113,24 +113,36 @@ export async function POST(request: NextRequest) {
     .split(",")[0]!
     .trim();
   const hostOrigin = hostHeader ? `https://${hostHeader}` : "";
-  const purgePathList = Array.from(concretePurgePaths);
+  const purgePathList = prioritizePurgePaths(Array.from(concretePurgePaths));
 
-  const localPurgedCount = await purgeEdgeCachePaths({
-    origins: [
-      siteUrl,
-      getRequestWorkerOrigin() ?? "",
-      request.nextUrl.origin,
-      rawUrlOrigin,
-      hostOrigin,
-    ],
-    paths: purgePathList,
-  });
-
-  // 若未指定精准 hub 则仅向 Cloudflare Zone Purge 提交核心入口 URL（控制在 30 条批量预算内），指定精准 hub 时全量提交
+  // 1. 先执行全局 Cloudflare Zone Purge（每次仅消耗 1~2 次 fetch 子请求），避免被 caches.default.delete 耗尽 50 子请求额度
   const zoneTargetPaths =
     hasTargetedTopics && hasTargetedSources ? purgePathList : paths;
   const zonePurge = await purgeCloudflareZoneUrls({
     urls: zoneTargetPaths.map((p) => `${siteUrl}${p}`),
+  });
+
+  // 2. 在剩余子请求预算内清理当前边缘节点的 caches.default（Cloudflare Workers Free 单次调用上限 50 子请求）
+  const inWorkers = isWorkersRuntime();
+  const workerCanonicalOrigin =
+    getRequestWorkerOrigin() || rawUrlOrigin || hostOrigin || siteUrl;
+  const localPurgedCount = await purgeEdgeCachePaths({
+    origins: inWorkers
+      ? [workerCanonicalOrigin]
+      : [
+          siteUrl,
+          getRequestWorkerOrigin() ?? "",
+          request.nextUrl.origin,
+          rawUrlOrigin,
+          hostOrigin,
+        ],
+    paths: purgePathList,
+    ...(inWorkers
+      ? {
+          versionedOnly: true,
+          maxSubrequests: Math.max(0, 44 - Math.max(1, zonePurge.batches)),
+        }
+      : {}),
   });
 
   return NextResponse.json(
@@ -143,4 +155,21 @@ export async function POST(request: NextRequest) {
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
+}
+
+function prioritizePurgePaths(paths: readonly string[]): string[] {
+  const rank = (p: string): number => {
+    if (/^\/(?:en|zh|zh-TW|ja)$/.test(p)) return 0;
+    if (/^\/(?:en|zh|zh-TW|ja)\/daily\//.test(p)) return 1;
+    if (
+      p === "/sitemap.xml" ||
+      p.startsWith("/sitemaps/") ||
+      p.includes("feed.xml") ||
+      p.includes("llms")
+    ) {
+      return 2;
+    }
+    return 3;
+  };
+  return [...paths].sort((a, b) => rank(a) - rank(b));
 }

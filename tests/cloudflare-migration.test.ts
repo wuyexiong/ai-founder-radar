@@ -17,9 +17,13 @@ import {
 import type { signalItems } from "../src/db/schema";
 import { LOCALES } from "../src/i18n/config";
 import {
+  EDGE_CACHE_SCHEMA_VERSION,
   EDGE_TTL_12_HOURS,
   EDGE_TTL_30_DAYS,
   EDGE_TTL_SEARCH,
+  EDGE_VARIANT_CDN_CACHE_CONTROL,
+  EDGE_VARIANT_CLIENT_CACHE_CONTROL,
+  EDGE_VARIANT_VARY,
   purgeCloudflareZoneUrls,
   purgeEdgeCachePaths,
   resolveEdgeCachePolicy,
@@ -31,6 +35,7 @@ import { resetSubscribeRateLimitForTests } from "../src/lib/newsletter";
 import {
   clearSignalsRepoMemoryCache,
   getSignalDetailPayload,
+  resolveSignalRecordById,
 } from "../src/lib/signals-repo";
 import { executeWatchdogCheck } from "../src/lib/watchdog";
 import {
@@ -243,6 +248,16 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     assert.equal(existsSync(resolve(process.cwd(), "public/apple-icon.png")), true);
     assert.equal(existsSync(resolve(process.cwd(), "public/og-card-en.png")), true);
 
+    const detailViewCode = readFileSync(
+      resolve(process.cwd(), "src/components/signal-detail-view.tsx"),
+      "utf8"
+    );
+    assert.equal(
+      /from\s+["']@\/(?:lib\/seo|lib\/og-renderer|db)["']/.test(detailViewCode),
+      false,
+      "SignalDetailView must NOT import server-only @/lib/seo, @/lib/og-renderer, or @/db (prevents postgres/drizzle leak into client/SSR chunks)"
+    );
+
     const converted = deriveTraditionalFieldsLight({
       title: "独立开发的软件与浏览器插件通过程序化数据变现",
       whatItIs: "帮助用户在网络上搜索视频与音频信息",
@@ -261,6 +276,8 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
   });
 
   it("3. enforces Edge Cache TTL tiers, UTM cache-key normalization, caches.default purge, and <=30 batched Cloudflare Zone Purge", async () => {
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "3");
+
     // 30-day tier: signal detail, .md twin, daily archive
     const sigHtmlPolicy = resolveEdgeCachePolicy(
       new Request(
@@ -270,12 +287,16 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     );
     assert.equal(sigHtmlPolicy.cacheable, true);
     assert.equal(sigHtmlPolicy.cacheControl, EDGE_TTL_30_DAYS);
+    assert.equal(sigHtmlPolicy.clientCacheControl, EDGE_TTL_30_DAYS);
+    assert.equal(sigHtmlPolicy.cdnCacheControl, EDGE_TTL_30_DAYS);
+    assert.equal(sigHtmlPolicy.isHeaderNegotiatedVariant, false);
     assert.equal(
       sigHtmlPolicy.cacheKeyRequest?.url,
       "https://radar.aibuildon.com/en/signal/formflow-sig-2726cc13d178"
     );
 
     // Content-negotiated Markdown vs RSC vs HTML produce distinct cache keys
+    // AND isolate outer CDN cache headers (CDN-Cache-Control: no-store) while keeping internal Cache API TTLs
     const sigMdPolicy = resolveEdgeCachePolicy(
       new Request(
         "https://radar.aibuildon.com/en/signal/formflow-sig-2726cc13d178",
@@ -288,6 +309,11 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
         { headers: { rsc: "1" } }
       )
     );
+    const explicitMdPolicy = resolveEdgeCachePolicy(
+      new Request(
+        "https://radar.aibuildon.com/en/signal/formflow-sig-2726cc13d178.md"
+      )
+    );
     assert.notEqual(
       sigHtmlPolicy.cacheKeyRequest?.url,
       sigMdPolicy.cacheKeyRequest?.url
@@ -296,6 +322,21 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
       sigHtmlPolicy.cacheKeyRequest?.url,
       sigRscPolicy.cacheKeyRequest?.url
     );
+    for (const variantPolicy of [sigMdPolicy, sigRscPolicy]) {
+      assert.equal(variantPolicy.cacheControl, EDGE_TTL_30_DAYS);
+      assert.equal(
+        variantPolicy.clientCacheControl,
+        EDGE_VARIANT_CLIENT_CACHE_CONTROL
+      );
+      assert.equal(
+        variantPolicy.cdnCacheControl,
+        EDGE_VARIANT_CDN_CACHE_CONTROL
+      );
+      assert.equal(variantPolicy.vary, EDGE_VARIANT_VARY);
+      assert.equal(variantPolicy.isHeaderNegotiatedVariant, true);
+    }
+    assert.equal(explicitMdPolicy.cdnCacheControl, EDGE_TTL_30_DAYS);
+    assert.equal(explicitMdPolicy.isHeaderNegotiatedVariant, false);
 
     const dailyPolicy = resolveEdgeCachePolicy(
       new Request("https://radar.aibuildon.com/zh/daily/2026-11-23?utm_medium=email")
@@ -368,6 +409,37 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     });
     assert.equal(deleted, 2);
     assert.equal(store.size, 0);
+
+    // Subrequest budget & route-aware representation guard (prevents exhausting Cloudflare's 50 subrequests/invocation cap)
+    const deletedKeys: string[] = [];
+    setEdgeCacheForTests({
+      async match(req) {
+        const key = typeof req === "string" ? req : req.url;
+        return store.get(key);
+      },
+      async put(req, res) {
+        const key = typeof req === "string" ? req : req.url;
+        store.set(key, res);
+      },
+      async delete(req) {
+        const key = typeof req === "string" ? req : req.url;
+        deletedKeys.push(key);
+        return store.delete(key);
+      },
+    });
+    await purgeEdgeCachePaths({
+      origins: ["https://radar.aibuildon.com"],
+      paths: ["/sitemap.xml", "/en/feed.xml", "/en", "/zh", "/en/topic/ai-agents"],
+      versionedOnly: true,
+      maxSubrequests: 6,
+    });
+    assert.ok(deletedKeys.length <= 6, `Expected <= 6 cache deletes, got ${deletedKeys.length}`);
+    // Non-page routes (/sitemap.xml, /en/feed.xml) only issue 1 versioned html delete each
+    assert.deepEqual(deletedKeys.slice(0, 2), [
+      "https://radar.aibuildon.com/sitemap.xml?__cv=3",
+      "https://radar.aibuildon.com/en/feed.xml?__cv=3",
+    ]);
+    setEdgeCacheForTests(mockCache);
 
     // Batch test for Cloudflare Zone Purge API
     const validZoneId = "0123456789abcdef0123456789abcdef";
@@ -603,5 +675,120 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     assert.ok(agentsDoc.includes("caches.default"));
     assert.ok(agentsDoc.includes("Cannot perform I/O on behalf of a different request"));
     assert.ok(agentsDoc.includes("TURNSTILE_SECRET_KEY"));
+  });
+
+  it("6. deduplicates pre-stream PK lookup + metadata + detail SSR within AsyncLocalStorage request scope and routes Zone Purge via scoped nativeFetch", async () => {
+    const now = new Date("2026-11-24T01:00:00Z");
+    const targetRow: SignalDbRow = {
+      id: "sig-reqscope-001",
+      dateKey: "2026-11-24",
+      titleZh: "ScopeFlow：单行复用验证工具达到 $11k MRR",
+      titleOrig: "ScopeFlow — Request-scope cache hits $11k MRR",
+      category: "revenue",
+      whatItIs: "Cuts cold detail latency via single-row DB lookup.",
+      businessSignal: "$11k MRR on $29/mo pro tier.",
+      indieTakeaway: "Eliminate redundant queries across SSR boundaries.",
+      metricsBadge: "$11k MRR",
+      metricType: "revenue",
+      tags: ["#MicroSaaS"],
+      translations: {
+        en: {
+          title: "ScopeFlow request-scope cache hits $11k MRR",
+          whatItIs: "Cuts cold detail latency via single-row DB lookup.",
+          businessSignal: "$11k MRR on $29/mo pro tier.",
+          indieTakeaway: "Eliminate redundant queries across SSR boundaries.",
+          metricsBadge: "$11k MRR",
+          tags: ["#MicroSaaS"],
+        },
+      },
+      score: 9.0,
+      isTopPick: true,
+      sourcePlatform: "trustmrr",
+      sourceSublabel: "TrustMRR 实名榜",
+      sourceUrl: "https://trustmrr.com/startup/scopeflow",
+      publishedAt: now,
+      createdAt: now,
+    };
+    const relatedRow: SignalDbRow = {
+      ...targetRow,
+      id: "sig-reqscope-002",
+      titleZh: "PeerFlow：同行对标 SaaS 达到 $7k MRR",
+      titleOrig: "PeerFlow — Niche SaaS reaches $7k MRR",
+      sourceUrl: "https://trustmrr.com/startup/peerflow",
+      score: 8.5,
+    };
+
+    let orderByScanCount = 0;
+    let whereCallCount = 0;
+    setDbForTests({
+      select() {
+        return {
+          from() {
+            return {
+              orderBy() {
+                orderByScanCount += 1;
+                return {
+                  limit: async () => [],
+                };
+              },
+              where() {
+                whereCallCount += 1;
+                const callIdx = whereCallCount;
+                return {
+                  orderBy() {
+                    return {
+                      limit: async () =>
+                        callIdx === 1 ? [targetRow] : [relatedRow],
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+
+    const nativeCalls: string[] = [];
+    const customNativeFetch: typeof globalThis.fetch = async (input) => {
+      nativeCalls.push(typeof input === "string" ? input : input.toString());
+      return jsonResponse({ success: true });
+    };
+
+    await runWithRequestScope(
+      {
+        nativeFetch: customNativeFetch,
+      },
+      async () => {
+        const resolved = await resolveSignalRecordById("sig-reqscope-001");
+        assert.ok(resolved);
+        assert.ok(resolved.canonicalSlug.endsWith("-sig-reqscope-001"));
+
+        const metaPayload = await getSignalDetailPayload(
+          "en",
+          resolved.canonicalSlug
+        );
+        const pagePayload = await getSignalDetailPayload(
+          "en",
+          resolved.canonicalSlug
+        );
+        assert.ok(metaPayload);
+        assert.strictEqual(metaPayload, pagePayload);
+        assert.equal(metaPayload.relatedItems.length, 1);
+        assert.equal(metaPayload.relatedItems[0].id, "sig-reqscope-002");
+
+        const zoneRes = await purgeCloudflareZoneUrls({
+          urls: ["https://radar.aibuildon.com/en"],
+          zoneId: "0123456789abcdef0123456789abcdef",
+          apiToken: "cf_purge_token_test",
+        });
+        assert.equal(zoneRes.ok, true);
+      }
+    );
+
+    assert.equal(orderByScanCount, 0);
+    assert.equal(whereCallCount, 2);
+    assert.equal(nativeCalls.length, 1);
+    assert.ok(nativeCalls[0].includes("purge_cache"));
   });
 });

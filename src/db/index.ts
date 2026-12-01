@@ -13,9 +13,11 @@ interface RequestRuntimeStore {
   db: DbInstance | null;
   sqlClients: Sql[];
   inFlightMap: Map<string, Promise<unknown>>;
+  valueCache: Map<string, unknown>;
   assets?: StaticAssetsFetcher;
   hyperdriveConnectionString?: string;
   workerOrigin?: string;
+  nativeFetch?: typeof globalThis.fetch;
   degradedFallback?: boolean;
 }
 
@@ -55,6 +57,31 @@ export function getRequestInFlightMap(): Map<string, Promise<unknown>> | null {
   return requestScopeStorage.getStore()?.inFlightMap ?? null;
 }
 
+export function getRequestValueCache(): Map<string, unknown> | null {
+  return requestScopeStorage.getStore()?.valueCache ?? null;
+}
+
+const VINEXT_ORIG_FETCH_KEY = Symbol.for("vinext.fetchCache.originalFetch");
+
+/**
+ * Returns the unpatched native `fetch` in `workerd` (bound to `globalThis`)
+ * so outbound Worker API calls bypass `vinext`'s fetch-cache wrapper while
+ * keeping `globalThis.fetch` mockable in offline Node unit tests.
+ */
+export function getNativeFetch(): typeof globalThis.fetch {
+  const scoped = requestScopeStorage.getStore()?.nativeFetch;
+  if (scoped) return scoped;
+  if (isWorkersRuntime()) {
+    const orig = (
+      globalThis as unknown as Record<symbol, typeof globalThis.fetch | undefined>
+    )[VINEXT_ORIG_FETCH_KEY];
+    if (typeof orig === "function") {
+      return (input, init) => orig.call(globalThis, input, init);
+    }
+  }
+  return globalThis.fetch;
+}
+
 export function getRequestAssetsFetcher(): StaticAssetsFetcher | undefined {
   return requestScopeStorage.getStore()?.assets;
 }
@@ -84,6 +111,7 @@ export async function runWithRequestScope<T>(
     assets?: StaticAssetsFetcher;
     hyperdriveConnectionString?: string;
     workerOrigin?: string;
+    nativeFetch?: typeof globalThis.fetch;
     onCleanup?: (cleanupPromise: Promise<void>) => void;
   },
   fn: () => Promise<T>
@@ -92,9 +120,11 @@ export async function runWithRequestScope<T>(
     db: null,
     sqlClients: [],
     inFlightMap: new Map(),
+    valueCache: new Map(),
     assets: options.assets,
     hyperdriveConnectionString: options.hyperdriveConnectionString?.trim() || undefined,
     workerOrigin: options.workerOrigin?.trim() || undefined,
+    nativeFetch: options.nativeFetch,
   };
 
   let cleanedUp = false;
@@ -115,7 +145,11 @@ export async function runWithRequestScope<T>(
   let deferredToStream = false;
   try {
     const result = await requestScopeStorage.run(store, fn);
-    if (result instanceof Response && result.body !== null) {
+    if (
+      result instanceof Response &&
+      result.body !== null &&
+      store.sqlClients.length > 0
+    ) {
       deferredToStream = true;
       const reader = result.body.getReader();
       const wrappedBody = new ReadableStream<Uint8Array>({
