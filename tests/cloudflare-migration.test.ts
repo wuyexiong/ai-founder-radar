@@ -62,6 +62,12 @@ import {
   WATCHDOG_CRON_SCHEDULE,
 } from "../src/lib/watchdog";
 import {
+  buildAlertRequestInit,
+  detectAlertChannel,
+  isSafeAlertWebhookUrl,
+  sendOpsAlert,
+} from "../src/lib/ops-alert";
+import {
   CLOUDFLARE_PUBLISHER_CRON,
   hasCompletedUsNightSupplement,
 } from "../src/lib/sync-schedule";
@@ -946,6 +952,175 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
         skewMock.restore();
       }
     });
+  });
+
+  it("5c. enforces SSRF-safe universal ops alert formatting and triggers alerts strictly on failure paths (0 calls on healthy runs)", async () => {
+    // 1. SSRF & HTTPS guardrails
+    for (const badUrl of [
+      "",
+      "http://open.feishu.cn/open-apis/bot/v2/hook/abc",
+      "https://localhost/hook",
+      "https://127.0.0.1/hook",
+      "https://169.254.169.254/latest/meta-data",
+      "https://10.0.0.5/hook",
+      "https://user:pass@open.feishu.cn/hook",
+      "https://[::1]/hook",
+    ]) {
+      assert.equal(
+        isSafeAlertWebhookUrl(badUrl),
+        false,
+        `Expected unsafe webhook URL to be rejected: ${badUrl}`
+      );
+    }
+
+    // 2. Auto-detects channels & builds native payload shapes
+    const samplePayload = {
+      severity: "error" as const,
+      source: "cloudflare-watchdog" as const,
+      code: "GITHUB_DISPATCH_HTTP_ERROR",
+      title: "触发 GitHub Actions 失败 (HTTP 401)",
+      summary: "请检查 GITHUB_DISPATCH_TOKEN 是否过期。",
+      dateKey: "2026-12-02",
+      actionUrl: "https://github.com/wuyexiong/ai-founder-radar/actions",
+    };
+
+    const feishu = buildAlertRequestInit(
+      "https://open.feishu.cn/open-apis/bot/v2/hook/test-key",
+      samplePayload
+    );
+    assert.equal(feishu.channel, "feishu");
+    assert.equal(JSON.parse(feishu.body).msg_type, "text");
+    assert.ok(JSON.parse(feishu.body).content.text.includes("GITHUB_DISPATCH_HTTP_ERROR"));
+
+    const wecom = buildAlertRequestInit(
+      "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+      samplePayload
+    );
+    assert.equal(wecom.channel, "wecom");
+    assert.equal(JSON.parse(wecom.body).msgtype, "text");
+
+    const dingtalk = buildAlertRequestInit(
+      "https://oapi.dingtalk.com/robot/send?access_token=test",
+      samplePayload
+    );
+    assert.equal(dingtalk.channel, "dingtalk");
+    assert.equal(JSON.parse(dingtalk.body).msgtype, "text");
+
+    const bark = buildAlertRequestInit(
+      "https://api.day.app/test_device_key",
+      samplePayload
+    );
+    assert.equal(bark.channel, "bark");
+    assert.equal(JSON.parse(bark.body).group, "ai-founder-radar");
+    assert.equal(JSON.parse(bark.body).level, "timeSensitive");
+
+    const discord = buildAlertRequestInit(
+      "https://discord.com/api/webhooks/123/token",
+      samplePayload
+    );
+    assert.equal(discord.channel, "discord");
+    assert.ok(JSON.parse(discord.body).content.includes("AI Founder Radar"));
+
+    const slack = buildAlertRequestInit(
+      "https://hooks.slack.com/services/T0/B0/XYZ",
+      samplePayload
+    );
+    assert.equal(slack.channel, "slack");
+    assert.ok(JSON.parse(slack.body).text.includes("AI Founder Radar"));
+
+    const ntfy = buildAlertRequestInit("https://ntfy.sh/afr-ops-topic", samplePayload);
+    assert.equal(ntfy.channel, "ntfy");
+    assert.equal(ntfy.headers.Priority, "4");
+
+    const tg = buildAlertRequestInit(
+      "https://api.telegram.org/bot123:abc/sendMessage?chat_id=987654",
+      samplePayload
+    );
+    assert.equal(tg.channel, "telegram");
+    assert.equal(JSON.parse(tg.body).chat_id, "987654");
+
+    assert.equal(detectAlertChannel("https://hooks.example.com/ops"), "generic");
+
+    // 3. Unset OPS_ALERT_WEBHOOK_URL -> 0 outbound calls
+    await withEnv({ OPS_ALERT_WEBHOOK_URL: "" }, async () => {
+      let called = false;
+      const mock = installFetchMock(() => {
+        called = true;
+        return jsonResponse({ ok: true });
+      });
+      try {
+        const res = await sendOpsAlert(samplePayload);
+        assert.deepEqual(res, { attempted: false, ok: true });
+        assert.equal(called, false);
+      } finally {
+        mock.restore();
+      }
+    });
+
+    // 4. Watchdog sends 0 alerts on healthy runs, and sends 1 alert when GitHub dispatch fails (401)
+    setDbForTests({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ selectedCount: 25, updatedAt: new Date() }],
+          }),
+        }),
+      }),
+    });
+    await withEnv(
+      {
+        OPS_ALERT_WEBHOOK_URL: "https://open.feishu.cn/open-apis/bot/v2/hook/test-key",
+        GITHUB_DISPATCH_TOKEN: "gh_pat_expired",
+      },
+      async () => {
+        const calls: string[] = [];
+        const mock = installFetchMock((url) => {
+          calls.push(url);
+          if (url.includes("api.github.com")) {
+            return new Response("Unauthorized", { status: 401 });
+          }
+          return jsonResponse({ StatusCode: 0 });
+        });
+        try {
+          const healthy = await executeWatchdogCheck();
+          assert.equal(healthy.httpStatus, 200);
+          assert.equal(calls.length, 0, "Healthy check must issue 0 alert requests");
+
+          // Simulate missing daily rows -> GitHub dispatch 401 -> triggers 1 Feishu alert
+          setDbForTests({
+            select: () => ({
+              from: () => ({
+                where: () => ({
+                  limit: async () => [],
+                }),
+              }),
+            }),
+          });
+          const failed = await executeWatchdogCheck({ mode: "morning_primary" });
+          assert.equal(failed.httpStatus, 502);
+          assert.equal(calls.length, 2);
+          assert.ok(calls[0].includes("api.github.com"));
+          assert.ok(calls[1].includes("open.feishu.cn"));
+        } finally {
+          mock.restore();
+        }
+      }
+    );
+
+    // 5. Workflow & sync script wiring guardrails
+    const cronYml = readFileSync(
+      resolve(process.cwd(), ".github/workflows/radar-cron.yml"),
+      "utf8"
+    );
+    assert.ok(cronYml.includes("OPS_ALERT_WEBHOOK_URL:"));
+    const syncTs = readFileSync(
+      resolve(process.cwd(), "scripts/sync-radar.ts"),
+      "utf8"
+    );
+    assert.ok(syncTs.includes("EDGE_CACHE_VERIFY_FAILED"));
+    assert.ok(syncTs.includes("ALL_LLM_FAILED"));
+    assert.ok(syncTs.includes("ALL_SOURCES_EMPTY"));
+    assert.ok(syncTs.includes("SYNC_UNHANDLED_ERROR"));
   });
 
   it("6. deduplicates pre-stream PK lookup + metadata + detail SSR within AsyncLocalStorage request scope and routes Zone Purge via scoped nativeFetch", async () => {

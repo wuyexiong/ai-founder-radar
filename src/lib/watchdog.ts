@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb, getNativeFetch, hasDatabaseConfigured } from "@/db";
 import { dailyStats } from "@/db/schema";
+import { sendOpsAlert } from "@/lib/ops-alert";
 import {
   CLOUDFLARE_PUBLISHER_CRON,
   getShanghaiDateKey,
@@ -83,8 +84,21 @@ export async function executeWatchdogCheck(options?: {
     };
   }
 
+  const repo = resolveSafeGitHubRepo();
+  const actionsUrl = `https://github.com/${repo}/actions/workflows/${WORKFLOW_FILE}`;
+
   const db = getDb();
   if (!db || !hasDatabaseConfigured()) {
+    await sendOpsAlert({
+      severity: "error",
+      source: "cloudflare-watchdog",
+      code: "DB_NOT_CONFIGURED",
+      title: "巡检未配置数据库连接",
+      summary: "Cloudflare Worker 缺少 Hyperdrive / DATABASE_URL 配置，无法核验今日信源。",
+      dateKey: today,
+      details: { mode: effectiveMode },
+      actionUrl: actionsUrl,
+    });
     return {
       httpStatus: 503,
       body: { ok: false, code: "DB_NOT_CONFIGURED" },
@@ -106,6 +120,16 @@ export async function executeWatchdogCheck(options?: {
     selectedCount = rows[0]?.selectedCount ?? 0;
     updatedAt = rows[0]?.updatedAt ?? null;
   } catch {
+    await sendOpsAlert({
+      severity: "error",
+      source: "cloudflare-watchdog",
+      code: "DB_QUERY_FAILED",
+      title: "巡检查询 Supabase 失败",
+      summary: "Cloudflare Worker 查询 daily_stats 异常，请检查 Supabase 与 Hyperdrive 状态。",
+      dateKey: today,
+      details: { mode: effectiveMode },
+      actionUrl: actionsUrl,
+    });
     return {
       httpStatus: 503,
       body: { ok: false, code: "DB_QUERY_FAILED", dateKey: today },
@@ -138,6 +162,16 @@ export async function executeWatchdogCheck(options?: {
 
   const dispatchToken = process.env.GITHUB_DISPATCH_TOKEN?.trim();
   if (!dispatchToken) {
+    await sendOpsAlert({
+      severity: "error",
+      source: "cloudflare-watchdog",
+      code: "DISPATCH_TOKEN_NOT_CONFIGURED",
+      title: "缺少 GITHUB_DISPATCH_TOKEN 无法自动补跑",
+      summary: `检测到 ${today} 信源未就绪（当前 ${selectedCount} 条），但 Worker 未配置 GITHUB_DISPATCH_TOKEN。`,
+      dateKey: today,
+      details: { mode: effectiveMode, selectedCount },
+      actionUrl: actionsUrl,
+    });
     return {
       httpStatus: 503,
       body: {
@@ -152,7 +186,6 @@ export async function executeWatchdogCheck(options?: {
     };
   }
 
-  const repo = resolveSafeGitHubRepo();
   const dispatchUrl = `https://api.github.com/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`;
   const dispatchPayload = isDryRunDispatch
     ? { ref: "main", inputs: { reconcile_only: "true" } }
@@ -198,6 +231,27 @@ export async function executeWatchdogCheck(options?: {
     }
 
     if (!res.ok) {
+      const hint =
+        res.status === 401 || res.status === 403
+          ? "请检查 GITHUB_DISPATCH_TOKEN 是否过期或权限不足"
+          : res.status === 422
+            ? "请检查 workflow 是否因 60 天无提交被 GitHub 自动禁用"
+            : "请查看 GitHub Actions 与 Worker 日志";
+      await sendOpsAlert({
+        severity: "error",
+        source: "cloudflare-watchdog",
+        code: "GITHUB_DISPATCH_HTTP_ERROR",
+        title: `触发 GitHub Actions 失败 (HTTP ${res.status})`,
+        summary: `Cloudflare Cron (${effectiveMode}) 派发 ${WORKFLOW_FILE} 返回 HTTP ${res.status}。${hint}。`,
+        dateKey: today,
+        details: {
+          mode: effectiveMode,
+          upstreamStatus: res.status,
+          selectedCount,
+          repository: repo,
+        },
+        actionUrl: actionsUrl,
+      });
       return {
         httpStatus: 502,
         body: {
@@ -227,6 +281,16 @@ export async function executeWatchdogCheck(options?: {
       },
     };
   } catch {
+    await sendOpsAlert({
+      severity: "error",
+      source: "cloudflare-watchdog",
+      code: "GITHUB_DISPATCH_NETWORK_ERROR",
+      title: "触发 GitHub Actions 网络超时/异常",
+      summary: `Cloudflare Cron (${effectiveMode}) 调用 GitHub workflow_dispatch 网络异常。`,
+      dateKey: today,
+      details: { mode: effectiveMode, selectedCount, repository: repo },
+      actionUrl: actionsUrl,
+    });
     return {
       httpStatus: 502,
       body: {

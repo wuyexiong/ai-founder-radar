@@ -158,6 +158,7 @@ jobs:
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
           CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
           CF_CACHE_PURGE_TOKEN: ${{ secrets.CF_CACHE_PURGE_TOKEN }}
+          OPS_ALERT_WEBHOOK_URL: ${{ secrets.OPS_ALERT_WEBHOOK_URL }}
           NEXT_PUBLIC_SITE_URL: "https://radar.aibuildon.com"
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_SCHEDULE_CRON: ${{ github.event.schedule }}

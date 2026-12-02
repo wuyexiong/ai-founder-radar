@@ -16,6 +16,7 @@ import {
   translateExistingSignalRow,
 } from "../src/lib/ai-distiller";
 import { sendDailyNewsletterDigests } from "../src/lib/newsletter";
+import { sendOpsAlert } from "../src/lib/ops-alert";
 import {
   expandEdgePurgeUrls,
   purgeCloudflareZoneUrls,
@@ -795,6 +796,14 @@ async function main() {
 
   if (rawScannedTotal === 0) {
     console.error("❌ 所有 8 个上游信源扫描结果均为 0，疑似网络中断或全线上游异常！");
+    await sendOpsAlert({
+      severity: "error",
+      source: "github-sync",
+      code: "ALL_SOURCES_EMPTY",
+      title: "全部 8 个上游信源扫描结果为 0",
+      summary: `${today} 同步任务未采集到任何上游候选条目，已中止入库。`,
+      dateKey: today,
+    });
     process.exit(1);
   }
 
@@ -841,6 +850,15 @@ async function main() {
     console.error(
       `❌ 本次共尝试提炼 ${llmAttempted} 条候选信号，全部遭遇 LLM 失败（密钥失效、配额耗尽或接口超时），终止入库以防脏数据！`
     );
+    await sendOpsAlert({
+      severity: "error",
+      source: "github-sync",
+      code: "ALL_LLM_FAILED",
+      title: "LLM 提炼全部失败",
+      summary: `${today} 共尝试提炼 ${llmAttempted} 条信号但全部失败，请检查 GEMINI_API_KEY / LLM_API_KEY 密钥与配额。`,
+      dateKey: today,
+      details: { llmAttempted, llmFailed },
+    });
     process.exit(1);
   }
 
@@ -1182,6 +1200,17 @@ async function triggerOnDemandRevalidate(
       ? `✅ 边缘缓存实测核验通过：${siteUrl}/llms.txt 已实时生效 daily/${dateKey}！`
       : `⚠️ 边缘缓存实测核验仍未在当前节点看到 daily/${dateKey}（可能处于全球传播尾声或需检查 CF_CACHE_PURGE_TOKEN 权限）。`
   );
+  if (!edgeLive) {
+    await sendOpsAlert({
+      severity: "warning",
+      source: "github-sync",
+      code: "EDGE_CACHE_VERIFY_FAILED",
+      title: "边缘缓存刷新核验未通过",
+      summary: `数据库已完成 ${dateKey} 同步，但自愈重刷后 ${siteUrl}/llms.txt 仍未展示 daily/${dateKey}，请检查 CF_CACHE_PURGE_TOKEN 与 REVALIDATE_SECRET。`,
+      dateKey,
+      actionUrl: `${siteUrl}/llms.txt`,
+    });
+  }
 
   if (secret) {
     // 清除传播完成后预热四语种首页，确保首位访问用户即命中最新 Edge 缓存
@@ -1262,7 +1291,16 @@ function acquireOrEmpty<T>(arr: T[]): T[] {
   return Array.isArray(arr) ? arr : [];
 }
 
-main().catch((err) => {
-  console.error("❌ 同步任务异常:", formatSafeError(err));
+main().catch(async (err) => {
+  const safeErr = formatSafeError(err);
+  console.error("❌ 同步任务异常:", safeErr);
+  await sendOpsAlert({
+    severity: "error",
+    source: "github-sync",
+    code: "SYNC_UNHANDLED_ERROR",
+    title: "每日信源同步异常中断",
+    summary: safeErr.slice(0, 300),
+    dateKey: getShanghaiDateKey(),
+  });
   process.exit(1);
 });
