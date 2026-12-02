@@ -41,6 +41,7 @@ import {
   computeMergedScannedCount,
   evaluateScheduleGate,
   getShanghaiDateKey,
+  hasCompletedUsNightSupplement,
   interleaveCandidateStreams,
   MIN_HEALTHY_DAILY_SIGNALS,
 } from "../src/lib/sync-schedule";
@@ -524,6 +525,9 @@ async function main() {
   const skipIfTodaySynced =
     process.argv.includes("--skip-if-synced") ||
     process.env.SKIP_IF_TODAY_SYNCED?.trim().toLowerCase() === "true";
+  const skipIfUsNightSynced =
+    process.argv.includes("--skip-if-us-night-synced") ||
+    process.env.SKIP_IF_US_NIGHT_SYNCED?.trim().toLowerCase() === "true";
   const today = getShanghaiDateKey();
 
   const db = hasDatabaseConfigured() ? getDb() : null;
@@ -555,25 +559,55 @@ async function main() {
     process.exit(0);
   }
 
-  if (skipIfTodaySynced && db) {
+  if ((skipIfTodaySynced || skipIfUsNightSynced) && db) {
     try {
       const existingDaily = await db
-        .select({ selectedCount: dailyStats.selectedCount })
+        .select({
+          selectedCount: dailyStats.selectedCount,
+          updatedAt: dailyStats.updatedAt,
+        })
         .from(dailyStats)
         .where(eq(dailyStats.dateKey, today))
         .limit(1);
 
       const count = existingDaily[0]?.selectedCount ?? 0;
-      if (count >= MIN_HEALTHY_DAILY_SIGNALS) {
+      const updatedAt = existingDaily[0]?.updatedAt ?? null;
+
+      if (skipIfTodaySynced && count >= MIN_HEALTHY_DAILY_SIGNALS) {
         console.log(
-          `⏭️ [AI Founder Radar] 兜底调度检测到今日 (${today}) 已成功同步 ${count} 条商业信号，补刷线上缓存后直接跳过（0 抓取 / 0 LLM 消耗）。`
+          `⏭️ [AI Founder Radar] 幂等锁检测到今日 (${today}) 已成功同步 ${count} 条商业信号，核验并按需补刷线上缓存后直接跳过（0 抓取 / 0 LLM 消耗）。`
         );
-        await triggerOnDemandRevalidate(today);
+        const recentDateRows = await db
+          .select({ dateKey: dailyStats.dateKey })
+          .from(dailyStats)
+          .orderBy(desc(dailyStats.dateKey))
+          .limit(2);
+        const previousDateKey = recentDateRows.find(
+          (r) => r.dateKey !== today
+        )?.dateKey;
+        await triggerOnDemandRevalidate(today, previousDateKey);
         process.exit(0);
       }
-      console.log(
-        `🔄 [AI Founder Radar] 兜底调度检测到今日 (${today}) 尚未完成同步（当前 ${count} 条），自动触发补跑...`
-      );
+
+      if (
+        skipIfUsNightSynced &&
+        hasCompletedUsNightSupplement({
+          dateKey: today,
+          selectedCount: count,
+          updatedAt,
+        })
+      ) {
+        console.log(
+          `⏭️ [AI Founder Radar] 美西深夜补采幂等锁检测到今日 (${today}) 已于美西晚间完成补采（共 ${count} 条），0 抓取 / 0 LLM 消耗直接跳过。`
+        );
+        process.exit(0);
+      }
+
+      if (skipIfTodaySynced) {
+        console.log(
+          `🔄 [AI Founder Radar] 兜底调度检测到今日 (${today}) 尚未完成同步（当前 ${count} 条），自动触发补跑...`
+        );
+      }
     } catch (err) {
       console.warn(
         "⚠️ 检查今日同步状态失败，继续执行完整同步:",
@@ -1017,6 +1051,23 @@ async function main() {
 
 const INDEXNOW_KEY = "8f4c2e91b7d34a60c5e81239fa047b6d";
 
+async function verifyLiveEdgeDate(
+  siteUrl: string,
+  dateKey: string
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${siteUrl}/llms.txt`, {
+      method: "GET",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return false;
+    const text = await res.text();
+    return text.includes(`daily/${dateKey}`);
+  } catch {
+    return false;
+  }
+}
+
 async function triggerOnDemandRevalidate(
   dateKey: string,
   previousDateKey?: string,
@@ -1031,7 +1082,7 @@ async function triggerOnDemandRevalidate(
     hubTargets
   );
   const affectedUrls = expandEdgePurgeUrls(siteUrl, affectedPaths);
-  let workerHandledZonePurge = false;
+  let workerZonePurgeSucceeded = false;
 
   const secret = process.env.REVALIDATE_SECRET?.trim();
   if (!secret) {
@@ -1052,48 +1103,88 @@ async function triggerOnDemandRevalidate(
           ...(hubTargets?.topics ? { topics: hubTargets.topics } : {}),
           ...(hubTargets?.sources ? { sources: hubTargets.sources } : {}),
         }),
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(25_000),
       });
 
       if (res.ok) {
         const json = (await res.json().catch(() => null)) as {
-          zonePurge?: { attempted?: boolean; ok?: boolean };
+          edgeCachePurged?: number;
+          zonePurge?: {
+            attempted?: boolean;
+            ok?: boolean;
+            purgedCount?: number;
+            batches?: number;
+            failedBatches?: number;
+            errorCode?: string;
+            errorDetail?: string;
+          };
         } | null;
-        workerHandledZonePurge = Boolean(json?.zonePurge?.attempted);
-        console.log(
-          `⚡ 已触发线上边缘缓存刷新 (${siteUrl}/api/revalidate)，首页与归档日期切换已即时生效！`
-        );
+        const zp = json?.zonePurge;
+        workerZonePurgeSucceeded = Boolean(zp?.attempted && zp?.ok);
+        if (zp?.attempted && !zp?.ok) {
+          console.warn(
+            `⚠️ Worker /api/revalidate 的 Zone Purge 未完全成功 (error=${zp.errorCode ?? "UNKNOWN"}, purged=${zp.purgedCount ?? 0}, failedBatches=${zp.failedBatches ?? "?"})，将触发 Actions 侧兜底清理！`
+          );
+        } else {
+          console.log(
+            `⚡ 已触发线上边缘缓存刷新 (${siteUrl}/api/revalidate；Zone Purge=${zp?.attempted ? `ok(${zp.purgedCount ?? 0} URLs / ${zp.batches ?? 0} 批)` : "skipped"}，localPurged=${json?.edgeCachePurged ?? 0})！`
+          );
+        }
       } else {
         console.warn(
-          `⚠️ 主动缓存刷新返回 HTTP ${res.status}，将回退至边缘缓存周期自动刷新。`
+          `⚠️ 主动缓存刷新返回 HTTP ${res.status}，将尝试 Actions 侧 Zone Purge 兜底。`
         );
       }
     } catch (err) {
       console.warn(
-        "⚠️ 主动缓存刷新请求失败（不影响主流程）:",
+        "⚠️ 主动缓存刷新请求失败（将尝试 Actions 侧 Zone Purge 兜底）:",
         formatSafeError(err)
       );
     }
   }
 
-  // 若在 GitHub Actions 侧配置了可选的 CF_ZONE_ID + CF_CACHE_PURGE_TOKEN 且 Worker 未执行 Zone Purge，则直接调用 Cloudflare Zone Purge API
-  if (!workerHandledZonePurge) {
+  // 若 Worker 未执行 Zone Purge 或执行失败，则由 GitHub Actions 侧直接调用 Cloudflare Zone Purge API 兜底
+  if (!workerZonePurgeSucceeded) {
     const purgeOut = await purgeCloudflareZoneUrls({ urls: affectedUrls });
     if (purgeOut.attempted) {
       if (purgeOut.ok) {
         console.log(
-          `🌍 已通过 Cloudflare Zone Purge API 刷新全球边缘节点缓存（${purgeOut.purgedCount} 条 URL / ${purgeOut.batches} 批）！`
+          `🌍 已通过 Actions 侧 Cloudflare Zone Purge API 刷新全球边缘节点缓存（${purgeOut.purgedCount} 条 URL / ${purgeOut.batches} 批）！`
         );
       } else {
         console.warn(
-          `⚠️ Cloudflare Zone Purge API 未完全成功 (${purgeOut.errorCode ?? "UNKNOWN"})`
+          `⚠️ Actions 侧 Cloudflare Zone Purge API 未完全成功 (${purgeOut.errorCode ?? "UNKNOWN"}, purged=${purgeOut.purgedCount}, failedBatches=${purgeOut.failedBatches ?? "?"})`
         );
       }
     }
   }
 
+  // 等待 Cloudflare 全球边缘清除生效（典型 1~2s），再核验 /llms.txt 是否已展示今日归档，异常时自动对核心路径重试 1 次
+  await new Promise((r) => setTimeout(r, 2500));
+  let edgeLive = await verifyLiveEdgeDate(siteUrl, dateKey);
+  if (!edgeLive) {
+    console.warn(
+      `⚠️ 边缘缓存核验发现 ${siteUrl}/llms.txt 尚未呈现 daily/${dateKey}，正在对核心首页与索引路径执行 1 次自愈重刷...`
+    );
+    const corePaths = collectRevalidatePaths(dateKey, previousDateKey);
+    const coreUrls = expandEdgePurgeUrls(siteUrl, corePaths);
+    const retryOut = await purgeCloudflareZoneUrls({ urls: coreUrls });
+    if (retryOut.attempted) {
+      console.log(
+        `🔄 核心路径 Zone Purge 重试结果: ok=${retryOut.ok}, purged=${retryOut.purgedCount}, batches=${retryOut.batches}${retryOut.errorCode ? `, error=${retryOut.errorCode}` : ""}`
+      );
+    }
+    await new Promise((r) => setTimeout(r, 2500));
+    edgeLive = await verifyLiveEdgeDate(siteUrl, dateKey);
+  }
+  console.log(
+    edgeLive
+      ? `✅ 边缘缓存实测核验通过：${siteUrl}/llms.txt 已实时生效 daily/${dateKey}！`
+      : `⚠️ 边缘缓存实测核验仍未在当前节点看到 daily/${dateKey}（可能处于全球传播尾声或需检查 CF_CACHE_PURGE_TOKEN 权限）。`
+  );
+
   if (secret) {
-    // 顺手预热四语种首页，确保首位访问用户即命中最新 Edge 缓存
+    // 清除传播完成后预热四语种首页，确保首位访问用户即命中最新 Edge 缓存
     const locales = ["en", "zh", "zh-TW", "ja"];
     await Promise.allSettled(
       locales.map((loc) =>

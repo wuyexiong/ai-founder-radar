@@ -359,22 +359,26 @@ export interface CloudflareZonePurgeResult {
   ok: boolean;
   purgedCount: number;
   batches: number;
+  failedBatches?: number;
   errorCode?: string;
   errorDetail?: string;
 }
 
 const CF_ZONE_ID_RE = /^[a-fA-F0-9]{32}$/;
 const CF_PURGE_FILES_BATCH_LIMIT = 30;
+const CF_PURGE_DEFAULT_CONCURRENCY = 3;
 
 /**
  * 可选的 Cloudflare Zone Purge API 全球边缘缓存精准刷新：
  * - 未配置 `CF_ZONE_ID` 或 `CF_CACHE_PURGE_TOKEN` 时自动跳过（返回 `{ attempted: false, ok: true }`）；
- * - 配置后严格按 Cloudflare 免费版单次上限（30 条 URL / 批）分批精准清理受影响 URL，绝不执行 `purge_everything`。
+ * - 配置后严格按 Cloudflare 免费版单次上限（30 条 URL / 批）以有界并发（默认 3）分批精准清理受影响 URL，绝不执行 `purge_everything`；
+ * - 单批失败不会中断其余批次，避免部分瞬时故障阻断核心首页与索引页的全球刷新。
  */
 export async function purgeCloudflareZoneUrls(params: {
   urls: readonly string[];
   zoneId?: string | null;
   apiToken?: string | null;
+  concurrency?: number;
 }): Promise<CloudflareZonePurgeResult> {
   const zoneId = (params.zoneId ?? process.env.CF_ZONE_ID ?? "").trim();
   const apiToken = (
@@ -409,78 +413,99 @@ export async function purgeCloudflareZoneUrls(params: {
   }
 
   const endpoint = `https://api.cloudflare.com/client/v4/zones/${zoneId}/purge_cache`;
-  let purgedCount = 0;
-  let batches = 0;
-
+  const chunks: string[][] = [];
   for (
     let offset = 0;
     offset < cleanUrls.length;
     offset += CF_PURGE_FILES_BATCH_LIMIT
   ) {
-    const batch = cleanUrls.slice(offset, offset + CF_PURGE_FILES_BATCH_LIMIT);
-    batches += 1;
-    try {
-      const nativeFetch = getNativeFetch();
-      const res = await nativeFetch(endpoint, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ files: batch }),
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!res.ok) {
-        return {
-          attempted: true,
-          ok: false,
-          purgedCount,
-          batches,
-          errorCode: `CF_PURGE_HTTP_${res.status}`,
-        };
-      }
-
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-      } | null;
-      if (!json?.success) {
-        return {
-          attempted: true,
-          ok: false,
-          purgedCount,
-          batches,
-          errorCode: "CF_PURGE_API_REJECTED",
-        };
-      }
-      purgedCount += batch.length;
-    } catch (error) {
-      const rawDetail =
-        error instanceof Error
-          ? `${error.name}: ${error.message}`
-          : String(error ?? "unknown");
-      const safeDetail = rawDetail
-        .replace(/Bearer\s+\S+/gi, "Bearer ***")
-        .replace(/https?:\/\/\S+/gi, "[url]")
-        .slice(0, 140);
-      console.warn(
-        JSON.stringify({ message: "cf_zone_purge_error", errorDetail: safeDetail })
-      );
-      return {
-        attempted: true,
-        ok: false,
-        purgedCount,
-        batches,
-        errorCode: "CF_PURGE_NETWORK_ERROR",
-        errorDetail: safeDetail,
-      };
-    }
+    chunks.push(cleanUrls.slice(offset, offset + CF_PURGE_FILES_BATCH_LIMIT));
   }
+
+  const concurrency = Math.max(
+    1,
+    Math.min(
+      6,
+      Math.floor(params.concurrency ?? CF_PURGE_DEFAULT_CONCURRENCY),
+      chunks.length
+    )
+  );
+
+  let purgedCount = 0;
+  let failedBatches = 0;
+  let firstErrorCode: string | undefined;
+  let firstErrorDetail: string | undefined;
+  let nextChunkIndex = 0;
+
+  const recordFailure = (code: string, detail?: string) => {
+    failedBatches += 1;
+    if (!firstErrorCode) {
+      firstErrorCode = code;
+      firstErrorDetail = detail;
+    }
+  };
+
+  const runWorker = async () => {
+    while (true) {
+      const idx = nextChunkIndex;
+      if (idx >= chunks.length) return;
+      nextChunkIndex += 1;
+      const batch = chunks[idx]!;
+      try {
+        const nativeFetch = getNativeFetch();
+        const res = await nativeFetch(endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ files: batch }),
+          signal: AbortSignal.timeout(10_000),
+        });
+
+        if (!res.ok) {
+          recordFailure(`CF_PURGE_HTTP_${res.status}`);
+          continue;
+        }
+
+        const json = (await res.json().catch(() => null)) as {
+          success?: boolean;
+        } | null;
+        if (!json?.success) {
+          recordFailure("CF_PURGE_API_REJECTED");
+          continue;
+        }
+        purgedCount += batch.length;
+      } catch (error) {
+        const rawDetail =
+          error instanceof Error
+            ? `${error.name}: ${error.message}`
+            : String(error ?? "unknown");
+        const safeDetail = rawDetail
+          .replace(/Bearer\s+\S+/gi, "Bearer ***")
+          .replace(/https?:\/\/\S+/gi, "[url]")
+          .slice(0, 140);
+        console.warn(
+          JSON.stringify({
+            message: "cf_zone_purge_error",
+            batchIndex: idx,
+            errorDetail: safeDetail,
+          })
+        );
+        recordFailure("CF_PURGE_NETWORK_ERROR", safeDetail);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
 
   return {
     attempted: true,
-    ok: true,
+    ok: failedBatches === 0,
     purgedCount,
-    batches,
+    batches: chunks.length,
+    ...(failedBatches > 0 ? { failedBatches } : {}),
+    ...(firstErrorCode ? { errorCode: firstErrorCode } : {}),
+    ...(firstErrorDetail ? { errorDetail: firstErrorDetail } : {}),
   };
 }

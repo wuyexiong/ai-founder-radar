@@ -17,6 +17,7 @@ import {
 } from "../src/lib/revalidate";
 import {
   buildIncrementalSyncPlan,
+  CLOUDFLARE_PUBLISHER_CRON,
   computeMergedScannedCount,
   evaluateScheduleGate,
   getShanghaiDateKey,
@@ -575,6 +576,11 @@ test("radar-cron GitHub Actions workflow uses windowed quota-safe reconciliation
     "idempotent DB skip wired from pre-checkout schedule gate"
   );
   assert.ok(
+    yml.includes("SKIP_IF_US_NIGHT_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_us_night_synced }}"),
+    "US night supplement DB idempotency lock wired"
+  );
+  assert.ok(yml.includes("sync_mode:"), "Cloudflare Cron dispatch sync_mode input defined");
+  assert.ok(
     yml.includes("REVALIDATE_SECRET:"),
     "on-demand revalidation secret passed in workflow"
   );
@@ -944,11 +950,11 @@ test("on-demand revalidate API enforces secret auth and collects localized paths
 });
 
 test("Cloudflare Cron Trigger watchdog detects missed daily sync and auto-dispatches GitHub workflow", async () => {
-  // Verify wrangler.jsonc defines the daily watchdog Cron Trigger (25 1 * * *)
+  // Verify wrangler.jsonc defines the single multi-window Cron Trigger (23 1,6,7,23 * * *)
   const wranglerConfig = JSON.parse(readFileSync("wrangler.jsonc", "utf8")) as {
     triggers?: { crons?: string[] };
   };
-  assert.deepEqual(wranglerConfig.triggers?.crons, ["25 1 * * *"]);
+  assert.deepEqual(wranglerConfig.triggers?.crons, [CLOUDFLARE_PUBLISHER_CRON]);
 
   const prevEnv = {
     CRON_SECRET: process.env.CRON_SECRET,

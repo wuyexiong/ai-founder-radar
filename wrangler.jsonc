@@ -18,7 +18,7 @@
     "not_found_handling": "none"
   },
   "triggers": {
-    "crons": ["25 1 * * *"]
+    "crons": ["23 1,6,7,23 * * *"]
   },
   "placement": {
     "mode": "smart"

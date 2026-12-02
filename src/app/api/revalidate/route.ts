@@ -116,9 +116,8 @@ export async function POST(request: NextRequest) {
   const hostOrigin = hostHeader ? `https://${hostHeader}` : "";
   const purgePathList = prioritizePurgePaths(Array.from(concretePurgePaths));
 
-  // 1. 先执行全局 Cloudflare Zone Purge（同步展开裸 URL 与 ?__cv=3 / ?__afr_rep=rsc&__cv=3 版本化 Key，每次仅消耗少量 fetch 子请求）
-  const zoneTargetPaths =
-    hasTargetedTopics && hasTargetedSources ? purgePathList : paths;
+  // 1. 先执行全局 Cloudflare Zone Purge（按首页 -> 归档 -> 索引 -> Hub 优先级排序并展开裸 URL 与 ?__cv=3 / ?__afr_rep=rsc&__cv=3 版本化 Key）
+  const zoneTargetPaths = prioritizePurgePaths(paths);
   const zonePurge = await purgeCloudflareZoneUrls({
     urls: expandEdgePurgeUrls(siteUrl, zoneTargetPaths),
   });

@@ -56,7 +56,15 @@ import {
   buildSitemapShardEntries,
   listSitemapShards,
 } from "../src/lib/sitemaps";
-import { executeWatchdogCheck } from "../src/lib/watchdog";
+import {
+  executeWatchdogCheck,
+  resolveScheduledWatchdogMode,
+  WATCHDOG_CRON_SCHEDULE,
+} from "../src/lib/watchdog";
+import {
+  CLOUDFLARE_PUBLISHER_CRON,
+  hasCompletedUsNightSupplement,
+} from "../src/lib/sync-schedule";
 import {
   deriveTraditionalFieldsLight,
   toTraditionalTwLight,
@@ -705,13 +713,239 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
       undefined,
       "Must NOT use Workers KV for page caching (1,000 writes/day free cap)"
     );
-    assert.deepEqual(wranglerCfg.triggers.crons, ["25 1 * * *"]);
+    assert.deepEqual(wranglerCfg.triggers.crons, [CLOUDFLARE_PUBLISHER_CRON]);
+    assert.equal(WATCHDOG_CRON_SCHEDULE, CLOUDFLARE_PUBLISHER_CRON);
+    assert.equal(
+      wranglerCfg.triggers.crons.length,
+      1,
+      "Keep single Cron Trigger expression (1 of 5 Free-tier account slots)"
+    );
 
     const agentsDoc = readFileSync(resolve(process.cwd(), "AGENTS.md"), "utf8");
     assert.ok(agentsDoc.includes("10ms CPU"));
     assert.ok(agentsDoc.includes("caches.default"));
     assert.ok(agentsDoc.includes("Cannot perform I/O on behalf of a different request"));
     assert.ok(agentsDoc.includes("TURNSTILE_SECRET_KEY"));
+  });
+
+  it("5b. verifies resilient parallel Zone Purge batching, priority Batch #1 ordering, Worker multi-window DST scheduler, and US-night idempotency", async () => {
+    // 1. Resilient parallel batching: batch 1 fails (HTTP 502) while batch 2 still executes and succeeds
+    const validZoneId = "0123456789abcdef0123456789abcdef";
+    let batchAttempt = 0;
+    const partialMock = installFetchMock(() => {
+      batchAttempt += 1;
+      if (batchAttempt === 1) {
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      return jsonResponse({ success: true });
+    });
+    try {
+      const urls35 = Array.from(
+        { length: 35 },
+        (_, i) => `https://radar.aibuildon.com/en/topic/partial-${i}`
+      );
+      const res = await purgeCloudflareZoneUrls({
+        urls: urls35,
+        zoneId: validZoneId,
+        apiToken: "cf_purge_token_test",
+        concurrency: 2,
+      });
+      assert.equal(res.attempted, true);
+      assert.equal(res.ok, false);
+      assert.equal(res.batches, 2);
+      assert.equal(res.failedBatches, 1);
+      assert.equal(res.purgedCount, 5);
+      assert.equal(res.errorCode, "CF_PURGE_HTTP_502");
+      assert.equal(partialMock.calls.length, 2);
+    } finally {
+      partialMock.restore();
+    }
+
+    // 2. /api/revalidate puts localized homepages in Batch #1 even without targeted hubs
+    const batchFiles: string[][] = [];
+    const orderMock = installFetchMock(async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+        files?: string[];
+      };
+      batchFiles.push(parsed.files ?? []);
+      return jsonResponse({ success: true });
+    });
+    try {
+      await withEnv(
+        {
+          REVALIDATE_SECRET: "reval-secret-order",
+          CF_ZONE_ID: validZoneId,
+          CF_CACHE_PURGE_TOKEN: "cf_purge_token_test",
+        },
+        async () => {
+          const res = await revalidatePost(
+            new NextRequest("https://radar.aibuildon.com/api/revalidate", {
+              method: "POST",
+              headers: {
+                Authorization: "Bearer reval-secret-order",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                dateKey: "2026-12-02",
+                previousDateKey: "2026-12-01",
+              }),
+            })
+          );
+          assert.equal(res.status, 200);
+        }
+      );
+      assert.ok(batchFiles.length >= 1);
+      for (const loc of LOCALES) {
+        assert.ok(
+          batchFiles[0].includes(
+            `https://radar.aibuildon.com/${loc}?__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+          ),
+          `Expected /${loc}?__cv=${EDGE_CACHE_SCHEMA_VERSION} in Batch #1`
+        );
+      }
+    } finally {
+      orderMock.restore();
+    }
+
+    // 3. sync-radar.ts verifies zonePurge.ok (never swallows ok:false) and verifies /llms.txt after purge
+    const syncScript = readFileSync(
+      resolve(process.cwd(), "scripts/sync-radar.ts"),
+      "utf8"
+    );
+    assert.ok(
+      syncScript.includes("Boolean(zp?.attempted && zp?.ok)"),
+      "sync-radar.ts must check both attempted and ok on Worker zonePurge"
+    );
+    assert.ok(
+      syncScript.includes("verifyLiveEdgeDate"),
+      "sync-radar.ts must verify live edge freshness after purge"
+    );
+
+    // 4. Multi-window DST resolution for single cron expression `23 1,6,7,23 * * *`
+    // Winter (PST = UTC-8): 23:23->morning_primary, 01:23->morning_watchdog, 06:23->skip, 07:23->us_night_supplement
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-12-02T23:23:00Z")),
+      "morning_primary"
+    );
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-12-02T01:23:00Z")),
+      "morning_watchdog"
+    );
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-12-02T06:23:00Z")),
+      "skip_inactive_slot"
+    );
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-12-02T07:23:00Z")),
+      "us_night_supplement"
+    );
+    // Summer (PDT = UTC-7): 06:23->us_night_supplement, 07:23->skip
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-07-15T06:23:00Z")),
+      "us_night_supplement"
+    );
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-07-15T07:23:00Z")),
+      "skip_inactive_slot"
+    );
+
+    // 5. US-night supplement idempotency across PST & PDT
+    assert.equal(
+      hasCompletedUsNightSupplement({
+        dateKey: "2026-12-02",
+        selectedCount: 52,
+        updatedAt: new Date("2026-12-02T01:33:26Z"), // 09:33 BJT (morning run only)
+        now: new Date("2026-12-02T07:23:00Z"), // 15:23 BJT / 23:23 PST
+      }),
+      false
+    );
+    assert.equal(
+      hasCompletedUsNightSupplement({
+        dateKey: "2026-12-02",
+        selectedCount: 58,
+        updatedAt: new Date("2026-12-02T07:28:00Z"), // 15:28 BJT (US night done in PST)
+        now: new Date("2026-12-02T07:40:00Z"),
+      }),
+      true
+    );
+    assert.equal(
+      hasCompletedUsNightSupplement({
+        dateKey: "2026-07-15",
+        selectedCount: 45,
+        updatedAt: new Date("2026-07-15T06:29:00Z"), // 14:29 BJT (US night done in PDT)
+        now: new Date("2026-07-15T06:45:00Z"),
+      }),
+      true
+    );
+
+    // 6. executeWatchdogCheck skips inactive DST slots with 0 DB queries & dispatches morning_primary / us_night_supplement cleanly
+    let dbSelectCalls = 0;
+    setDbForTests({
+      select: () => {
+        dbSelectCalls += 1;
+        return {
+          from: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  selectedCount: 52,
+                  updatedAt: new Date("2026-12-02T01:33:26Z"),
+                },
+              ],
+            }),
+          }),
+        };
+      },
+    });
+    const skippedRes = await executeWatchdogCheck({
+      mode: "skip_inactive_slot",
+      now: new Date("2026-12-02T06:23:00Z"),
+    });
+    assert.equal(skippedRes.httpStatus, 200);
+    assert.equal(skippedRes.body.status, "skipped_inactive_slot");
+    assert.equal(dbSelectCalls, 0);
+
+    await withEnv({ GITHUB_DISPATCH_TOKEN: "gh_pat_test_cron" }, async () => {
+      const dispatchMock = installFetchMock(
+        () => new Response(null, { status: 204 })
+      );
+      try {
+        const suppRes = await executeWatchdogCheck({
+          mode: "us_night_supplement",
+          now: new Date("2026-12-02T07:23:00Z"),
+        });
+        assert.equal(suppRes.httpStatus, 200);
+        assert.equal(suppRes.body.status, "dispatched_supplement");
+        assert.equal(suppRes.body.dispatched, true);
+        assert.equal(
+          dispatchMock.calls[0].bodyText,
+          '{"ref":"main","inputs":{"sync_mode":"us_night_supplement"}}'
+        );
+      } finally {
+        dispatchMock.restore();
+      }
+
+      // 422 workflow-input skew fallback retries smoothly with {"ref":"main"}
+      let skewCalls = 0;
+      const skewMock = installFetchMock(() => {
+        skewCalls += 1;
+        return skewCalls === 1
+          ? new Response("Unprocessable Entity", { status: 422 })
+          : new Response(null, { status: 204 });
+      });
+      try {
+        const skewRes = await executeWatchdogCheck({
+          mode: "us_night_supplement",
+          now: new Date("2026-12-02T07:23:00Z"),
+        });
+        assert.equal(skewRes.httpStatus, 200);
+        assert.equal(skewRes.body.dispatched, true);
+        assert.equal(skewMock.calls.length, 2);
+        assert.equal(skewMock.calls[1].bodyText, '{"ref":"main"}');
+      } finally {
+        skewMock.restore();
+      }
+    });
   });
 
   it("6. deduplicates pre-stream PK lookup + metadata + detail SSR within AsyncLocalStorage request scope and routes Zone Purge via scoped nativeFetch", async () => {

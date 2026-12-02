@@ -1,4 +1,5 @@
 export const WINDOWED_RECONCILE_CRON = "23 0,1,2,6,7,23 * * *";
+export const CLOUDFLARE_PUBLISHER_CRON = "23 1,6,7,23 * * *";
 export const HOURLY_RECONCILE_CRON = "23 * * * *";
 export const MORNING_PRIMARY_CRON = "23 23 * * *";
 export const MORNING_BACKUP_CRON = "17 0 * * *";
@@ -52,6 +53,37 @@ export function getUsPacificUtcOffsetHours(date: Date = new Date()): -7 | -8 {
   } catch {
     return -8;
   }
+}
+
+/**
+ * Checks whether today's US late-night (23:xx America/Los_Angeles) incremental supplement
+ * has already completed in `daily_stats`:
+ * - In PDT (UTC-7), 23:00 PDT starts at 14:00 Asia/Shanghai;
+ * - In PST (UTC-8), 23:00 PST starts at 15:00 Asia/Shanghai.
+ * Used by both Cloudflare Worker Cron and GitHub Actions to guarantee 0 duplicate LLM runs.
+ */
+export function hasCompletedUsNightSupplement(params: {
+  dateKey: string;
+  selectedCount: number;
+  updatedAt?: Date | string | null;
+  now?: Date;
+}): boolean {
+  if (params.selectedCount < MIN_HEALTHY_DAILY_SIGNALS || !params.updatedAt) {
+    return false;
+  }
+  const updatedDate =
+    params.updatedAt instanceof Date
+      ? params.updatedAt
+      : new Date(params.updatedAt);
+  if (Number.isNaN(updatedDate.getTime())) {
+    return false;
+  }
+  if (getShanghaiDateKey(updatedDate) !== params.dateKey) {
+    return false;
+  }
+  const usOffset = getUsPacificUtcOffsetHours(params.now ?? new Date());
+  const windowStartBjtHour = usOffset === -7 ? 14 : 15;
+  return getZonedHour("Asia/Shanghai", updatedDate) >= windowStartBjtHour;
 }
 
 /**

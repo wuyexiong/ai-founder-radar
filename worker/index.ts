@@ -16,7 +16,10 @@ import {
   resolveSignalRecordById,
 } from "../src/lib/signals-repo";
 import { extractCanonicalSignalId } from "../src/lib/utils";
-import { executeWatchdogCheck } from "../src/lib/watchdog";
+import {
+  executeWatchdogCheck,
+  resolveScheduledWatchdogMode,
+} from "../src/lib/watchdog";
 import { prefersMarkdownOverHtml } from "../src/middleware";
 
 const VINEXT_ORIG_FETCH_KEY = Symbol.for("vinext.fetchCache.originalFetch");
@@ -359,6 +362,26 @@ export default {
   ): Promise<void> {
     syncWorkerEnvToProcessEnv(env);
 
+    const scheduledAt = controller.scheduledTime
+      ? new Date(controller.scheduledTime)
+      : new Date();
+    const mode = resolveScheduledWatchdogMode(scheduledAt);
+    if (mode === "skip_inactive_slot") {
+      console.log(
+        JSON.stringify({
+          message: "watchdog_cron_completed",
+          cron: controller.cron,
+          scheduledTime: controller.scheduledTime,
+          httpStatus: 200,
+          ok: true,
+          status: "skipped_inactive_slot",
+          mode,
+          dispatched: false,
+        })
+      );
+      return;
+    }
+
     const outcome = await runWithRequestScope(
       {
         assets: env.ASSETS,
@@ -366,7 +389,7 @@ export default {
         nativeFetch: workerNativeFetch,
         onCleanup: (cleanupPromise) => ctx.waitUntil(cleanupPromise),
       },
-      () => executeWatchdogCheck()
+      () => executeWatchdogCheck({ mode, now: scheduledAt })
     );
 
     const logPayload = {
