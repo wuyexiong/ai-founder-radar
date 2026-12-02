@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { DEFAULT_LOCALE, isValidLocale, type Locale } from "@/i18n/config";
+import { extractTrustedClientIp, hashClientIp } from "@/lib/newsletter";
 import { isValidSourcePlatform } from "@/lib/seo-taxonomy";
 import {
+  checkSearchMemoryRateLimit,
   isValidSignalCategory,
   SEARCH_DEFAULT_LIMIT,
   SEARCH_MAX_LIMIT,
@@ -14,6 +16,15 @@ const SEARCH_CACHE_HEADERS = {
 };
 
 export async function GET(request: NextRequest) {
+  const ip = extractTrustedClientIp(request.headers);
+  const ipKey = hashClientIp(ip) ?? ip;
+  if (!checkSearchMemoryRateLimit(ipKey)) {
+    return NextResponse.json(
+      { ok: false, code: "RATE_LIMITED" },
+      { status: 429, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   const { searchParams } = request.nextUrl;
   const rawQuery = (searchParams.get("q") ?? "").trim();
 

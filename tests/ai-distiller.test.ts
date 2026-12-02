@@ -86,12 +86,13 @@ describe("AI Distiller Engine (ai-distiller.ts)", () => {
         assert.equal(url.includes(fakeKey), false, "API key must not appear in URL");
         assert.equal(url.includes("key="), false, "Query key param must not be used");
         assert.equal(call.headers["x-goog-api-key"], fakeKey);
-        const promptText = (
-          JSON.parse(call.bodyText ?? "{}") as {
-            contents?: Array<{ parts?: Array<{ text?: string }> }>;
-          }
-        ).contents?.[0]?.parts?.[0]?.text ?? "";
-        assert.ok(promptText.includes("NAMING RULE:"));
+        const parsedBody = JSON.parse(call.bodyText ?? "{}") as {
+          system_instruction?: { parts?: Array<{ text?: string }> };
+          contents?: Array<{ parts?: Array<{ text?: string }> }>;
+        };
+        const systemText = parsedBody.system_instruction?.parts?.[0]?.text ?? "";
+        const promptText = parsedBody.contents?.[0]?.parts?.[0]?.text ?? "";
+        assert.ok(systemText.includes("NAMING RULE:"));
         assert.ok(
           promptText.includes("Source URL: https://trustmrr.com/startup/invoicepilot")
         );
@@ -288,14 +289,17 @@ describe("AI Distiller Engine (ai-distiller.ts)", () => {
     };
 
     await withEnv({ GEMINI_API_KEY: "test_sec_key" }, async () => {
+      let capturedSystem = "";
       let capturedPrompt = "";
       let callCount = 0;
 
       const mock = installFetchMock((_url, _init, call) => {
         callCount += 1;
         const parsedBody = JSON.parse(call.bodyText ?? "{}") as {
+          system_instruction?: { parts: Array<{ text: string }> };
           contents: Array<{ parts: Array<{ text: string }> }>;
         };
+        capturedSystem = parsedBody.system_instruction?.parts[0]?.text ?? "";
         capturedPrompt = parsedBody.contents[0].parts[0].text;
 
         return jsonResponse({
@@ -342,10 +346,13 @@ describe("AI Distiller Engine (ai-distiller.ts)", () => {
       try {
         const highRes = await distillRawItem(adversarialRaw, "2026-11-24", 0);
         // Verify untrusted_post breakout tags inside raw fields were replaced with [post-tag]
+        const systemCloseMatches =
+          capturedSystem.match(/<\/untrusted_post>/gi) ?? [];
         const untrustedCloseMatches =
           capturedPrompt.match(/<\/untrusted_post>/gi) ?? [];
-        // Exactly 2 occurrences in total prompt: 1 in SECURITY RULE instruction + 1 legitimate closing wrapper
-        assert.equal(untrustedCloseMatches.length, 2);
+        // 1 in system_instruction SECURITY RULE + 1 legitimate closing wrapper in user content
+        assert.equal(systemCloseMatches.length, 1);
+        assert.equal(untrustedCloseMatches.length, 1);
         assert.ok(capturedPrompt.includes("[post-tag]"));
         assert.equal(capturedPrompt.includes("\u0000"), false);
 

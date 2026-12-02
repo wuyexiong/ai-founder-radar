@@ -68,12 +68,19 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   const url = new URL(request.url);
   const { pathname } = url;
 
-  // 1. 公开搜索 API：保留语义查询参数，短周期边缘缓存防抖
+  // 1. 公开搜索 API：归一化查询参数（小写/裁剪），防止大小写碎片化缓存并短周期边缘防抖
   if (pathname === "/api/signals/search") {
     const keyUrl = new URL(url.origin + pathname);
-    for (const param of ["q", "locale", "category", "platform", "limit"]) {
-      const val = url.searchParams.get(param);
-      if (val !== null) keyUrl.searchParams.set(param, val);
+    const rawQ = url.searchParams.get("q");
+    if (rawQ !== null) {
+      const normQ = rawQ.trim().toLowerCase().slice(0, 64);
+      if (normQ) keyUrl.searchParams.set("q", normQ);
+    }
+    const rawLocale = url.searchParams.get("locale")?.trim();
+    if (rawLocale) keyUrl.searchParams.set("locale", rawLocale);
+    for (const param of ["category", "platform", "limit"] as const) {
+      const val = url.searchParams.get(param)?.trim().toLowerCase();
+      if (val) keyUrl.searchParams.set(param, val);
     }
     return {
       cacheable: true,
@@ -249,6 +256,46 @@ function getPurgeVariantsForPath(
     return ["html", "rsc", "md"];
   }
   return ["html", "rsc"];
+}
+
+/**
+ * 将逻辑路径展开为 Cloudflare Zone Purge 所需的完整 URL 列表：
+ * - 同时包含裸路径（供外层 CDN / 显式扩展名命中）与 Worker 内部 `caches.default` 使用的版本化表示层 Key（`?__cv=3`、`?__afr_rep=rsc&__cv=3` 等），
+ *   确保全球 300+ 机房在 `radar:sync` 后同步失效，杜绝仅清裸 URL 导致的 12h~30d 旧缓存残留。
+ */
+export function expandEdgePurgeUrls(
+  siteUrl: string,
+  paths: readonly string[]
+): string[] {
+  const base = siteUrl.trim().replace(/\/$/, "");
+  if (!base.startsWith("http://") && !base.startsWith("https://")) {
+    return [];
+  }
+
+  const expanded: string[] = [];
+  const seen = new Set<string>();
+  const addUrl = (url: string) => {
+    if (!seen.has(url)) {
+      seen.add(url);
+      expanded.push(url);
+    }
+  };
+
+  for (const rawPath of paths) {
+    if (!rawPath.startsWith("/")) continue;
+    const baseUrl = `${base}${rawPath}`;
+    addUrl(baseUrl);
+    for (const variant of getPurgeVariantsForPath(rawPath)) {
+      const variantUrl =
+        variant === "html" ? baseUrl : `${baseUrl}?__afr_rep=${variant}`;
+      addUrl(
+        toVersionedEdgeCacheRequest(new Request(variantUrl, { method: "GET" }))
+          .url
+      );
+    }
+  }
+
+  return expanded;
 }
 
 /**

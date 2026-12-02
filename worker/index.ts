@@ -11,7 +11,10 @@ import {
   resolveEdgeCachePolicy,
   toVersionedEdgeCacheRequest,
 } from "../src/lib/edge-cache";
-import { resolveSignalRecordById } from "../src/lib/signals-repo";
+import {
+  resolveSignalCanonicalSlugById,
+  resolveSignalRecordById,
+} from "../src/lib/signals-repo";
 import { extractCanonicalSignalId } from "../src/lib/utils";
 import { executeWatchdogCheck } from "../src/lib/watchdog";
 import { prefersMarkdownOverHtml } from "../src/middleware";
@@ -24,13 +27,82 @@ const rawWorkerFetch =
 const workerNativeFetch: typeof globalThis.fetch = (input, init) =>
   rawWorkerFetch.call(globalThis, input, init);
 
+let workerEnvSynced = false;
+
 function syncWorkerEnvToProcessEnv(env: Env): void {
+  if (workerEnvSynced) return;
   const record = env as unknown as Record<string, unknown>;
   for (const [key, value] of Object.entries(record)) {
     if (typeof value === "string" && value.length > 0 && !process.env[key]) {
       process.env[key] = value;
     }
   }
+  workerEnvSynced = true;
+}
+
+const ALLOWED_OUTER_FIRST_SEGMENTS = new Set([
+  "_next",
+  "_vinext",
+  "assets",
+  "api",
+  "robots.txt",
+  "sitemap.xml",
+  "sitemaps",
+  "manifest.webmanifest",
+  "llms.txt",
+  "llms-full.txt",
+  "feed.xml",
+  "rss.xml",
+  "favicon.ico",
+  "8f4c2e91b7d34a60c5e81239fa047b6d.txt",
+  "og",
+  "md",
+  "opengraph-image",
+  "icon",
+  "icon.svg",
+  "apple-icon",
+  "apple-icon.png",
+  "og-card-default.png",
+  "og-card-en.png",
+  "og-card-zh.png",
+  "og-card-zh-tw.png",
+  "og-card-ja.png",
+  "daily",
+  "topic",
+  "source",
+  "signal",
+  "about",
+  "privacy",
+]);
+
+function resolveOuterFastNotFound(request: Request): Response | null {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const { pathname } = new URL(request.url);
+  if (pathname === "/") return null;
+  const firstSlash = pathname.indexOf("/", 1);
+  const firstSegment =
+    firstSlash === -1 ? pathname.slice(1) : pathname.slice(1, firstSlash);
+  if (!firstSegment) return null;
+
+  if (
+    isValidLocale(firstSegment) ||
+    ALLOWED_OUTER_FIRST_SEGMENTS.has(firstSegment) ||
+    firstSegment.startsWith("og-card") ||
+    firstSegment.startsWith("icon") ||
+    firstSegment.startsWith("apple-icon") ||
+    firstSegment.startsWith("opengraph-image")
+  ) {
+    return null;
+  }
+
+  return new Response("Not Found", {
+    status: 404,
+    headers: {
+      "Cache-Control": EDGE_TTL_FAST_404,
+      "CDN-Cache-Control": EDGE_TTL_FAST_404,
+      "X-Robots-Tag": "noindex",
+    },
+  });
 }
 
 function applyEdgeCacheHeaders(
@@ -39,10 +111,22 @@ function applyEdgeCacheHeaders(
   cacheStatus: "HIT" | "MISS"
 ): Response {
   const headers = new Headers(response.headers);
-  const clientCacheControl = policy.clientCacheControl ?? policy.cacheControl;
-  const cdnCacheControl = policy.cdnCacheControl ?? policy.cacheControl;
+  const isNotFound = response.status === 404;
+  const clientCacheControl = isNotFound
+    ? policy.isHeaderNegotiatedVariant
+      ? policy.clientCacheControl ?? EDGE_TTL_FAST_404
+      : EDGE_TTL_FAST_404
+    : (policy.clientCacheControl ?? policy.cacheControl);
+  const cdnCacheControl = isNotFound
+    ? policy.isHeaderNegotiatedVariant
+      ? policy.cdnCacheControl ?? EDGE_TTL_FAST_404
+      : EDGE_TTL_FAST_404
+    : (policy.cdnCacheControl ?? policy.cacheControl);
   headers.set("Cache-Control", clientCacheControl);
   headers.set("CDN-Cache-Control", cdnCacheControl);
+  if (isNotFound) {
+    headers.set("X-Robots-Tag", "noindex");
+  }
   if (policy.vary) {
     headers.set("Vary", policy.vary);
   }
@@ -90,7 +174,8 @@ async function resolvePreStreamSignalResponse(
     });
   }
 
-  if (!extractCanonicalSignalId(decodedSegment)) {
+  const targetId = extractCanonicalSignalId(decodedSegment);
+  if (!targetId) {
     return new Response("Not Found", {
       status: 404,
       headers: {
@@ -101,7 +186,32 @@ async function resolvePreStreamSignalResponse(
     });
   }
 
-  const resolved = await resolveSignalRecordById(decodedSegment);
+  // 访问旧短链 `/[locale]/signal/sig-<hash>` 时仅执行极窄标量点查（0 大 JSONB 传输）
+  if (decodedSegment === targetId) {
+    const slugHit = await resolveSignalCanonicalSlugById(decodedSegment);
+    if (!slugHit) {
+      return new Response("Not Found", {
+        status: 404,
+        headers: {
+          "Cache-Control": EDGE_TTL_FAST_404,
+          "CDN-Cache-Control": EDGE_TTL_FAST_404,
+          "X-Robots-Tag": "noindex",
+        },
+      });
+    }
+    if (decodedSegment !== slugHit.canonicalSlug) {
+      const targetPath = `/${locale}/signal/${encodeURIComponent(slugHit.canonicalSlug)}${url.search}`;
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: targetPath,
+        },
+      });
+    }
+    return null;
+  }
+
+  const resolved = await resolveSignalRecordById(decodedSegment, locale);
   if (!resolved) {
     return new Response("Not Found", {
       status: 404,
@@ -133,6 +243,11 @@ export default {
     ctx: ExecutionContext
   ): Promise<Response> {
     syncWorkerEnvToProcessEnv(env);
+
+    const outerFast404 = resolveOuterFastNotFound(request);
+    if (outerFast404) {
+      return outerFast404;
+    }
 
     const policy = resolveEdgeCachePolicy(request);
     const edgeCache = policy.cacheable ? getDefaultEdgeCache() : null;
@@ -180,7 +295,9 @@ export default {
       const isCacheableResponse =
         policy.cacheable &&
         !usedDegradedFallback &&
-        (response.status === 200 || response.status === 308) &&
+        (response.status === 200 ||
+          response.status === 308 ||
+          response.status === 404) &&
         !response.headers.has("set-cookie");
 
       if (!isCacheableResponse) {
@@ -196,10 +313,13 @@ export default {
       if (edgeCache && versionedCacheKey) {
         const rawClone = decorated.clone();
         // CacheKey URL 已通过 __afr_rep=rsc|md 显式隔离表示层；
-        // 内部 caches.default 副本统一写入公共 TTL（policy.cacheControl）并剥离 Vary / CDN-Cache-Control，
+        // 内部 caches.default 副本统一写入公共 TTL（404 固定 1h，200/308 遵循 policy.cacheControl）并剥离 Vary / CDN-Cache-Control，
         // 确保 RSC / Markdown 内容协商变体在 Worker 内部仍享 12h/30d Cache API 命中，同时对外下发 no-store 防外层 CDN 串包
         const storeHeaders = new Headers(rawClone.headers);
-        storeHeaders.set("Cache-Control", policy.cacheControl);
+        storeHeaders.set(
+          "Cache-Control",
+          decorated.status === 404 ? EDGE_TTL_FAST_404 : policy.cacheControl
+        );
         storeHeaders.delete("cdn-cache-control");
         storeHeaders.delete("vary");
         const normalizedForStore = new Response(rawClone.body, {

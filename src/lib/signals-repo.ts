@@ -10,7 +10,7 @@ import {
   isWorkersRuntime,
   markRequestDegradedFallback,
 } from "@/db";
-import { dailyStats, signalItems } from "@/db/schema";
+import { dailyStats, hubStats, signalItems } from "@/db/schema";
 import { DEFAULT_LOCALE, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
@@ -27,10 +27,12 @@ import {
   getSourceCopy,
   getTopicCopy,
   isValidSourcePlatform,
+  isValidTopicSlug,
   matchCanonicalTopics,
   SOURCE_PLATFORMS,
   TOPIC_DEFINITIONS,
   TOPIC_SLUGS,
+  type TopicMatchCandidate,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
 import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
@@ -113,6 +115,7 @@ interface RawSignalRecord {
   metricType: MetricType;
   tags: string[];
   topics: TopicSlug[];
+  seoSlug?: string;
   score: number;
   isTopPick: boolean;
   sourcePlatform: SourcePlatform;
@@ -204,7 +207,7 @@ function resolveLocalizedSignal(
     meta: translations._meta,
   });
 
-  const seoSlug = buildSignalSeoSlug({
+  const seoSlug = resolvePersistedSlug(base.seoSlug, {
     id: base.id,
     enTitle: translations.en?.title,
     titleOrig: base.titleOrig,
@@ -374,11 +377,38 @@ async function runWithCorpusCache<T>(
   }
 }
 
+function resolvePersistedTopics(
+  persisted: readonly string[] | null | undefined,
+  fallbackCandidate: TopicMatchCandidate
+): TopicSlug[] {
+  if (Array.isArray(persisted) && persisted.length > 0) {
+    const valid = persisted.filter((t): t is TopicSlug => isValidTopicSlug(t));
+    if (valid.length > 0) return valid;
+  }
+  return matchCanonicalTopics(fallbackCandidate);
+}
+
+function resolvePersistedSlug(
+  persisted: string | null | undefined,
+  fallbackInput: {
+    id: string;
+    enTitle?: string | null;
+    titleOrig?: string | null;
+    metricsBadge?: string | null;
+  }
+): string {
+  const trimmed = persisted?.trim();
+  if (trimmed && trimmed.includes(fallbackInput.id)) {
+    return trimmed;
+  }
+  return buildSignalSeoSlug(fallbackInput);
+}
+
 function mapDbRowToRawRecord(
   row: typeof signalItems.$inferSelect
 ): RawSignalRecord {
   const tags = row.tags ?? [];
-  const candidate = {
+  const candidate: TopicMatchCandidate = {
     titleZh: row.titleZh,
     titleOrig: row.titleOrig,
     whatItIs: row.whatItIs,
@@ -402,7 +432,13 @@ function mapDbRowToRawRecord(
     metricsBadge: row.metricsBadge,
     metricType: row.metricType as MetricType,
     tags,
-    topics: matchCanonicalTopics(candidate),
+    topics: resolvePersistedTopics(row.topics, candidate),
+    seoSlug: resolvePersistedSlug(row.seoSlug, {
+      id: row.id,
+      enTitle: row.translations?.en?.title,
+      titleOrig: row.titleOrig,
+      metricsBadge: row.translations?.en?.metricsBadge || row.metricsBadge,
+    }),
     score: row.score,
     isTopPick: row.isTopPick,
     sourcePlatform: row.sourcePlatform as SourcePlatform,
@@ -455,7 +491,7 @@ function getWarmOrLightweightHubDirectory(latestDateKey: string): HubDirectory {
 }
 
 function resolveRecordCanonicalSlug(record: RawSignalRecord): string {
-  return buildSignalSeoSlug({
+  return resolvePersistedSlug(record.seoSlug, {
     id: record.id,
     enTitle: record.translations?.en?.title,
     titleOrig: record.titleOrig,
@@ -526,6 +562,8 @@ interface NarrowDbRow {
   metricsBadge: string;
   metricType: string;
   tags: string[] | null;
+  topics?: string[] | null;
+  seoSlug?: string | null;
   score: number;
   isTopPick: boolean;
   sourcePlatform: string;
@@ -552,6 +590,8 @@ function buildNarrowLocaleSelect(locale: Locale) {
     metricsBadge: signalItems.metricsBadge,
     metricType: signalItems.metricType,
     tags: signalItems.tags,
+    topics: signalItems.topics,
+    seoSlug: signalItems.seoSlug,
     score: signalItems.score,
     isTopPick: signalItems.isTopPick,
     sourcePlatform: signalItems.sourcePlatform,
@@ -629,7 +669,7 @@ function mapNarrowDbRowToRawRecord(
   const translations = reconstructTranslationsFromNarrowRow(row, locale);
   const topics = options?.skipTopics
     ? []
-    : matchCanonicalTopics({
+    : resolvePersistedTopics(row.topics, {
         titleZh: row.titleZh,
         titleOrig: row.titleOrig,
         whatItIs: row.whatItIs,
@@ -654,6 +694,13 @@ function mapNarrowDbRowToRawRecord(
     metricType: row.metricType as MetricType,
     tags,
     topics,
+    seoSlug: resolvePersistedSlug(row.seoSlug, {
+      id: row.id,
+      enTitle: translations?.en?.title ?? row.enTitle,
+      titleOrig: row.titleOrig,
+      metricsBadge:
+        translations?.en?.metricsBadge ?? row.enBadge ?? row.metricsBadge,
+    }),
     score: row.score,
     isTopPick: row.isTopPick,
     sourcePlatform: row.sourcePlatform as SourcePlatform,
@@ -772,6 +819,7 @@ async function loadWiderHubScanRowsUncached(
       indieTakeaway: signalItems.indieTakeaway,
       metricType: signalItems.metricType,
       tags: signalItems.tags,
+      topics: signalItems.topics,
       sourcePlatform: signalItems.sourcePlatform,
       sourceSublabel: signalItems.sourceSublabel,
     })
@@ -792,7 +840,7 @@ async function loadWiderHubScanRowsUncached(
       category: row.category as SignalCategory,
       metricType: row.metricType as MetricType,
       sourcePlatform: row.sourcePlatform as SourcePlatform,
-      topics: matchCanonicalTopics({
+      topics: resolvePersistedTopics(row.topics, {
         titleZh: row.titleZh,
         titleOrig: row.titleOrig,
         whatItIs: row.whatItIs,
@@ -875,7 +923,75 @@ function aggregateHubDirectoryFromRows(
   return { topics, sources };
 }
 
+function parsePersistedHubStatsRows(
+  rows: readonly unknown[]
+): HubDirectory | null {
+  const topics: ActiveTopicStat[] = [];
+  const sources: ActiveSourceStat[] = [];
+
+  for (const raw of rows) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    if (
+      typeof r.hubKey !== "string" ||
+      (r.kind !== "topic" && r.kind !== "source") ||
+      typeof r.slug !== "string" ||
+      typeof r.signalCount !== "number"
+    ) {
+      continue;
+    }
+    if (r.signalCount <= 0) continue;
+    const revenueCount =
+      typeof r.revenueCount === "number" ? r.revenueCount : 0;
+    const lastModifiedDate =
+      typeof r.lastModifiedDate === "string" ? r.lastModifiedDate : "";
+
+    if (r.kind === "topic" && isValidTopicSlug(r.slug)) {
+      topics.push({
+        slug: r.slug,
+        count: r.signalCount,
+        revenueCount,
+        lastModifiedDate,
+      });
+    } else if (r.kind === "source" && isValidSourcePlatform(r.slug)) {
+      sources.push({
+        platform: r.slug,
+        count: r.signalCount,
+        revenueCount,
+        lastModifiedDate,
+      });
+    }
+  }
+
+  if (topics.length === 0 && sources.length === 0) {
+    return null;
+  }
+
+  topics.sort((a, b) => b.count - a.count);
+  sources.sort((a, b) => b.count - a.count);
+  return { topics, sources };
+}
+
 async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise<HubDirectory> {
+  if (hasDatabaseConfigured()) {
+    const db = getDb();
+    if (db) {
+      try {
+        const hubRows = await db
+          .select()
+          .from(hubStats)
+          .orderBy(desc(hubStats.signalCount))
+          .limit(32);
+        const parsedHub = parsePersistedHubStatsRows(hubRows);
+        if (parsedHub) {
+          return parsedHub;
+        }
+      } catch {
+        // Fall through to legacy scan when hub_stats is not yet populated/migrated
+      }
+    }
+  }
+
   if (isWorkerProdRuntime() && hasDatabaseConfigured()) {
     const warmCorpus = getWarmMemoryCacheValue<{
       storageMode: "supabase" | "local-fallback";
@@ -899,6 +1015,7 @@ async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise
             indieTakeaway: signalItems.indieTakeaway,
             metricType: signalItems.metricType,
             tags: signalItems.tags,
+            topics: signalItems.topics,
             sourcePlatform: signalItems.sourcePlatform,
             sourceSublabel: signalItems.sourceSublabel,
           })
@@ -913,7 +1030,7 @@ async function computeSeoHubIndexUncached(options?: CorpusCacheOptions): Promise
               category: row.category as SignalCategory,
               metricType: row.metricType as MetricType,
               sourcePlatform: row.sourcePlatform as SourcePlatform,
-              topics: matchCanonicalTopics({
+              topics: resolvePersistedTopics(row.topics, {
                 titleZh: row.titleZh,
                 titleOrig: row.titleOrig,
                 whatItIs: row.whatItIs,
@@ -1039,6 +1156,37 @@ const getAllAvailableDatesMemoryOnly = cache(
   async (): Promise<string[]> => {
     const { overviews } = await getAllDailyOverviewsMemoryOnly();
     return overviews.map((o) => o.dateKey);
+  }
+);
+
+/**
+ * 极轻量读取最新一期的每日总览（供 `/llms-full.txt` 与 `/[locale]/llms-full.txt` 专用）：
+ * - 仅查 `daily_stats`（1 次缓存读取），避免误调 `getRadarPayload` 额外触发 2 次 `signal_items` 查询。
+ */
+export const getLatestDailyOverview = cache(
+  async (locale: Locale = DEFAULT_LOCALE): Promise<DailyOverview> => {
+    const { overviews } = await getAllDailyOverviews();
+    const latest = overviews[0] ?? {
+      dateKey: localDataset.overviews[0]?.dateKey ?? "2026-11-23",
+      scannedCount: localDataset.overviews[0]?.scannedCount ?? 0,
+      selectedCount: localDataset.overviews[0]?.selectedCount ?? 0,
+      estimatedReadMinutes: localDataset.overviews[0]?.estimatedReadMinutes ?? 5,
+      summaryNote: localDataset.overviews[0]?.summaryNote ?? "",
+      summaryTranslations: localDataset.overviews[0]?.summaryTranslations,
+    };
+
+    return {
+      dateKey: latest.dateKey,
+      scannedCount: latest.scannedCount,
+      selectedCount: latest.selectedCount,
+      estimatedReadMinutes: latest.estimatedReadMinutes,
+      summaryNote: resolveLocalizedSummary(
+        latest.summaryNote,
+        latest.summaryTranslations,
+        locale,
+        latest.selectedCount
+      ),
+    };
   }
 );
 
@@ -1588,6 +1736,61 @@ export const getTopicHubPayload = cache(
     const copy = getTopicCopy(slug, locale);
 
     if (
+      hasDatabaseConfigured() &&
+      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
+    ) {
+      const db = getDb();
+      if (db) {
+        try {
+          const [availableDates, hubDirectory, ginRows] = await Promise.all([
+            getAllAvailableDatesMemoryOnly(),
+            isWorkerProdRuntime()
+              ? Promise.resolve<HubDirectory | null>(null)
+              : getSeoHubIndexMemoryOnly(),
+            runWithCorpusCache(
+              `afr-topic-gin-loc-v1:${slug}:${locale}`,
+              () =>
+                db
+                  .select(buildNarrowLocaleSelect(locale))
+                  .from(signalItems)
+                  .where(sql`${signalItems.topics} @> ARRAY[${slug}]::text[]`)
+                  .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+                  .limit(HUB_DISPLAY_ITEMS_LIMIT),
+              { skipPersistentCache: true }
+            ),
+          ]);
+
+          const matchedGinRecords = (ginRows as NarrowDbRow[])
+            .map((row) => mapNarrowDbRowToRawRecord(row, locale))
+            .filter((rec) => rec.topics.includes(slug));
+
+          if (matchedGinRecords.length > 0) {
+            const latestDateKey =
+              availableDates[0] ?? matchedGinRecords[0]?.dateKey ?? "2026-11-23";
+            const ginPayload = buildHubPayloadFromMatchedRecords({
+              locale,
+              storageMode: "supabase",
+              availableDates,
+              hubDirectory:
+                hubDirectory ?? getWarmOrLightweightHubDirectory(latestDateKey),
+              kind: "topic",
+              slug,
+              label: copy.label,
+              seoTitle: copy.seoTitle,
+              h1: copy.h1,
+              description: copy.description,
+              matchedRecords: matchedGinRecords.slice(0, HUB_DISPLAY_ITEMS_LIMIT),
+            });
+            valueCache?.set(requestCacheKey, ginPayload);
+            return ginPayload;
+          }
+        } catch {
+          // Fall through to legacy scan path when topics column is not yet populated/migrated
+        }
+      }
+    }
+
+    if (
       isWorkerProdRuntime() &&
       hasDatabaseConfigured() &&
       !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
@@ -1902,6 +2105,36 @@ export function isValidSignalCategory(
 export const SEARCH_QUERY_MAX_LENGTH = 64;
 export const SEARCH_DEFAULT_LIMIT = 24;
 export const SEARCH_MAX_LIMIT = 30;
+export const SEARCH_RATE_WINDOW_MS = 60_000;
+export const SEARCH_MAX_REQUESTS_PER_WINDOW = 30;
+
+const searchIpBuckets = new Map<string, { count: number; resetAt: number }>();
+
+export function resetSearchRateLimitForTests(): void {
+  searchIpBuckets.clear();
+}
+
+export function checkSearchMemoryRateLimit(bucketKey: string): boolean {
+  const now = Date.now();
+  if (searchIpBuckets.size > 2000) {
+    for (const [k, v] of searchIpBuckets) {
+      if (v.resetAt <= now) searchIpBuckets.delete(k);
+    }
+  }
+  const existing = searchIpBuckets.get(bucketKey);
+  if (!existing || existing.resetAt <= now) {
+    searchIpBuckets.set(bucketKey, {
+      count: 1,
+      resetAt: now + SEARCH_RATE_WINDOW_MS,
+    });
+    return true;
+  }
+  if (existing.count >= SEARCH_MAX_REQUESTS_PER_WINDOW) {
+    return false;
+  }
+  existing.count += 1;
+  return true;
+}
 
 /**
  * 转义 PostgreSQL LIKE / ILIKE 通配符（`\`、`%`、`_`），防止全表慢查询或通配符注入
@@ -2000,6 +2233,98 @@ export async function searchSignalsCorpus(
   }
 
   const qLower = normalizedQuery.toLowerCase();
+
+  // Cloudflare Worker 冷启动路径：直走单语种窄列 SQL 检索（不拉 120 行全量 4 语种 JSONB，且直接覆盖全部历史归档）
+  if (
+    isWorkerProdRuntime() &&
+    hasDatabaseConfigured() &&
+    !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
+  ) {
+    const db = getDb();
+    if (db) {
+      try {
+        const escaped = escapeIlikePattern(normalizedQuery);
+        const likePattern = `%${escaped}%`;
+        const localeCondition =
+          params.locale === "en"
+            ? sql`(${signalItems.translations}->'en')::text ilike ${likePattern} escape '\\'`
+            : params.locale === "ja"
+              ? sql`(${signalItems.translations}->'ja')::text ilike ${likePattern} escape '\\'`
+              : params.locale === "zh-TW"
+                ? sql`(${signalItems.translations}->'zh-TW')::text ilike ${likePattern} escape '\\'`
+                : null;
+
+        const textClause = or(
+          ilike(signalItems.titleZh, likePattern),
+          ilike(signalItems.titleOrig, likePattern),
+          ilike(signalItems.whatItIs, likePattern),
+          ilike(signalItems.businessSignal, likePattern),
+          ilike(signalItems.indieTakeaway, likePattern),
+          ilike(signalItems.metricsBadge, likePattern),
+          sql`${signalItems.tags}::text ilike ${likePattern} escape '\\'`,
+          ...(localeCondition ? [localeCondition] : [])
+        );
+
+        const filters = [textClause];
+        if (category) {
+          filters.push(eq(signalItems.category, category));
+        }
+        if (platform) {
+          filters.push(eq(signalItems.sourcePlatform, platform));
+        }
+
+        const sqlRows = await db
+          .select(buildNarrowLocaleSelect(params.locale))
+          .from(signalItems)
+          .where(and(...filters))
+          .orderBy(desc(signalItems.score), desc(signalItems.dateKey))
+          .limit(limit);
+
+        const items = sqlRows.map((row) =>
+          resolveLocalizedSignal(
+            mapNarrowDbRowToRawRecord(row as NarrowDbRow, params.locale),
+            params.locale
+          )
+        );
+
+        return {
+          storageMode: "supabase",
+          items,
+        };
+      } catch (error) {
+        const safeMsg =
+          error instanceof Error
+            ? error.message.replace(
+                /(postgres(?:ql)?:\/\/)([^@\s]+)@/gi,
+                "$1***@"
+              )
+            : "Database search error";
+        console.warn(
+          "[AI Founder Radar] Worker narrow SQL search failed, falling back to local dataset:",
+          safeMsg
+        );
+        markRequestDegradedFallback();
+        const localFallbackMatches = sortRawRecordsForSearch(
+          getLocalRawRecords().filter((rec) =>
+            matchesRawRecordSearch(
+              rec,
+              qLower,
+              params.locale,
+              category,
+              platform
+            )
+          )
+        ).slice(0, limit);
+        return {
+          storageMode: "local-fallback",
+          items: localFallbackMatches.map((rec) =>
+            resolveLocalizedSignal(rec, params.locale)
+          ),
+        };
+      }
+    }
+  }
+
   const corpus = await getRecentRawSignals();
 
   if (corpus.storageMode === "supabase") {
@@ -2145,6 +2470,7 @@ function toIndexableSignalEntry(rec: {
   id: string;
   dateKey: string;
   score: number;
+  seoSlug?: string | null;
   titleOrig?: string | null;
   metricsBadge?: string | null;
   enTitle?: string | null;
@@ -2156,7 +2482,7 @@ function toIndexableSignalEntry(rec: {
     rec.enBadge ?? rec.translations?.en?.metricsBadge ?? rec.metricsBadge ?? null;
   return {
     id: rec.id,
-    slug: buildSignalSeoSlug({
+    slug: resolvePersistedSlug(rec.seoSlug, {
       id: rec.id,
       enTitle,
       titleOrig: rec.titleOrig,
@@ -2173,12 +2499,13 @@ async function loadSitemapSignalEntriesUncached(): Promise<
   const db = getDb();
   if (db && hasDatabaseConfigured()) {
     try {
-      // 仅投影英文标题与指标纯文本字段，跳过整列 4 语种 translations JSONB，单次节省 ~95% Supabase Egress
+      // 仅投影持久化 seoSlug 与英文标题/指标纯文本字段，跳过整列 4 语种 translations JSONB，单次节省 ~95% Supabase Egress
       const rows = await db
         .select({
           id: signalItems.id,
           dateKey: signalItems.dateKey,
           score: signalItems.score,
+          seoSlug: signalItems.seoSlug,
           titleOrig: signalItems.titleOrig,
           metricsBadge: signalItems.metricsBadge,
           enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
@@ -2221,6 +2548,144 @@ export const getIndexableSignalEntries = cache(
   }
 );
 
+export interface SitemapSignalShardSummary {
+  totalCount: number;
+  shardDates: string[];
+}
+
+export async function getIndexableSignalShardSummary(
+  shardSize = 1000
+): Promise<SitemapSignalShardSummary | null> {
+  const safeShardSize = Math.max(1, Math.floor(shardSize));
+
+  const warmEntries = getWarmMemoryCacheValue<IndexableSignalEntry[]>(
+    "afr-sitemap-signal-entries-v2"
+  );
+  if (warmEntries) {
+    const shardDates: string[] = [];
+    for (let i = 0; i < warmEntries.length; i += safeShardSize) {
+      shardDates.push(warmEntries[i]?.dateKey ?? "");
+    }
+    return { totalCount: warmEntries.length, shardDates };
+  }
+
+  const db = getDb();
+  if (!db || !hasDatabaseConfigured()) {
+    return null;
+  }
+
+  const executableDb = db as unknown as {
+    execute?: (query: unknown) => Promise<unknown>;
+  };
+  const executeSql = executableDb.execute;
+  if (typeof executeSql !== "function") {
+    return null;
+  }
+
+  try {
+    return await runWithCorpusCache(
+      `afr-sitemap-shard-summary-v1:${safeShardSize}`,
+      async () => {
+        const res = await executeSql.call(db, sql`
+          WITH ranked AS (
+            SELECT date_key, row_number() OVER (ORDER BY date_key DESC, score DESC) AS rn
+            FROM signal_items
+            WHERE score >= 6.3
+            LIMIT ${SITEMAP_SIGNALS_LIMIT}
+          )
+          SELECT
+            count(*)::int AS total_count,
+            coalesce(
+              array_agg(date_key ORDER BY rn) FILTER (WHERE (rn - 1) % ${safeShardSize} = 0),
+              '{}'::text[]
+            ) AS shard_dates
+          FROM ranked
+        `);
+        const rawRows = Array.isArray(res)
+          ? res
+          : ((res as { rows?: unknown[] } | null)?.rows ?? []);
+        const row = rawRows[0] as
+          | { total_count?: unknown; shard_dates?: unknown }
+          | undefined;
+        if (!row || typeof row.total_count !== "number") {
+          throw new Error("Invalid shard summary row");
+        }
+        const shardDates = Array.isArray(row.shard_dates)
+          ? row.shard_dates.filter((d): d is string => typeof d === "string")
+          : [];
+        return {
+          totalCount: row.total_count,
+          shardDates,
+        };
+      }
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function getIndexableSignalEntriesSlice(
+  offset: number,
+  limit: number
+): Promise<IndexableSignalEntry[]> {
+  const safeOffset = Math.max(0, Math.floor(offset));
+  if (safeOffset >= SITEMAP_SIGNALS_LIMIT) return [];
+  const safeLimit = Math.max(
+    1,
+    Math.min(SITEMAP_SIGNALS_LIMIT - safeOffset, Math.floor(limit))
+  );
+
+  const warmEntries = getWarmMemoryCacheValue<IndexableSignalEntry[]>(
+    "afr-sitemap-signal-entries-v2"
+  );
+  if (warmEntries) {
+    return warmEntries.slice(safeOffset, safeOffset + safeLimit);
+  }
+
+  const db = getDb();
+  if (db && hasDatabaseConfigured()) {
+    try {
+      const sliced = await runWithCorpusCache(
+        `afr-sitemap-slice-v1:${safeOffset}:${safeLimit}`,
+        async () => {
+          const rows = await db
+            .select({
+              id: signalItems.id,
+              dateKey: signalItems.dateKey,
+              score: signalItems.score,
+              seoSlug: signalItems.seoSlug,
+              titleOrig: signalItems.titleOrig,
+              metricsBadge: signalItems.metricsBadge,
+              enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
+              enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
+            })
+            .from(signalItems)
+            .where(sql`${signalItems.score} >= 6.3`)
+            .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
+            .limit(safeLimit)
+            .offset(safeOffset);
+
+          return rows
+            .filter((row) => isValidSignalId(row.id) && row.score >= 6.3)
+            .map((row) =>
+              toIndexableSignalEntry(
+                row as typeof row & { translations?: SignalTranslations | null }
+              )
+            );
+        }
+      );
+      if (sliced.length > 0 || safeOffset > 0) {
+        return sliced;
+      }
+    } catch {
+      // Fall back to full indexable entries cache on mock DBs without .where()/.offset()
+    }
+  }
+
+  const allEntries = await getIndexableSignalEntries();
+  return allEntries.slice(safeOffset, safeOffset + safeLimit);
+}
+
 export interface ResolvedSignalRecord {
   storageMode: "supabase" | "local-fallback";
   record: RawSignalRecord;
@@ -2237,25 +2702,138 @@ function findLocalRawSignalById(targetId: string): RawSignalRecord | null {
   };
 }
 
+export interface ResolvedSignalSlug {
+  id: string;
+  canonicalSlug: string;
+}
+
+/**
+ * 极窄标量主键点查（供 `worker/index.ts` 旧短链 308 跳转与 404 拦截专用）：
+ * - 仅投影 `id / seoSlug / titleOrig / metricsBadge / en.title / en.metricsBadge`，
+ *   完全不拉取 4 语种正文或 `translations` JSONB，单次耗时与 Egress 趋近于零。
+ */
+export async function resolveSignalCanonicalSlugById(
+  rawIdOrSlug: string
+): Promise<ResolvedSignalSlug | null> {
+  const targetId = extractCanonicalSignalId(rawIdOrSlug);
+  if (!targetId) return null;
+
+  const valueCache = getRequestValueCache();
+  const slugCacheKey = `signal-slug:${targetId}`;
+  if (valueCache?.has(slugCacheKey)) {
+    return (valueCache.get(slugCacheKey) as ResolvedSignalSlug | null) ?? null;
+  }
+
+  const rowCacheKey = `signal-row:${targetId}`;
+  if (valueCache?.has(rowCacheKey)) {
+    const existingRow = valueCache.get(rowCacheKey) as ResolvedSignalRecord | null;
+    const hit = existingRow
+      ? { id: existingRow.record.id, canonicalSlug: existingRow.canonicalSlug }
+      : null;
+    valueCache.set(slugCacheKey, hit);
+    return hit;
+  }
+
+  const warmCorpus = getWarmMemoryCacheValue<{
+    storageMode: "supabase" | "local-fallback";
+    records: RawSignalRecord[];
+  }>("afr-recent-raw-signals-v1");
+  const warmMatch = warmCorpus?.records.find((rec) => rec.id === targetId);
+  if (warmMatch) {
+    const hit: ResolvedSignalSlug = {
+      id: warmMatch.id,
+      canonicalSlug: resolveRecordCanonicalSlug(warmMatch),
+    };
+    valueCache?.set(slugCacheKey, hit);
+    return hit;
+  }
+
+  const db = getDb();
+  if (db && hasDatabaseConfigured()) {
+    try {
+      const rows = await runWithCorpusCache(
+        `afr-signal-slug-v1:${targetId}`,
+        () =>
+          db
+            .select({
+              id: signalItems.id,
+              seoSlug: signalItems.seoSlug,
+              titleOrig: signalItems.titleOrig,
+              metricsBadge: signalItems.metricsBadge,
+              enTitle: sql<string | null>`${signalItems.translations}->'en'->>'title'`,
+              enBadge: sql<string | null>`${signalItems.translations}->'en'->>'metricsBadge'`,
+            })
+            .from(signalItems)
+            .where(eq(signalItems.id, targetId))
+            .orderBy(desc(signalItems.score))
+            .limit(1),
+        { skipPersistentCache: true }
+      );
+      if (rows[0]) {
+        const row = rows[0] as {
+          id: string;
+          seoSlug?: string | null;
+          titleOrig?: string | null;
+          metricsBadge?: string | null;
+          enTitle?: string | null;
+          enBadge?: string | null;
+        };
+        const hit: ResolvedSignalSlug = {
+          id: row.id,
+          canonicalSlug: resolvePersistedSlug(row.seoSlug, {
+            id: row.id,
+            enTitle: row.enTitle,
+            titleOrig: row.titleOrig,
+            metricsBadge: row.enBadge || row.metricsBadge,
+          }),
+        };
+        valueCache?.set(slugCacheKey, hit);
+        return hit;
+      }
+      valueCache?.set(slugCacheKey, null);
+      return null;
+    } catch {
+      markRequestDegradedFallback();
+    }
+  }
+
+  const localMatch = findLocalRawSignalById(targetId);
+  const hit = localMatch
+    ? {
+        id: localMatch.id,
+        canonicalSlug: resolveRecordCanonicalSlug(localMatch),
+      }
+    : null;
+  valueCache?.set(slugCacheKey, hit);
+  return hit;
+}
+
 /**
  * 轻量主键点查（供 `worker/index.ts` 前置 308/404 拦截器与 `getSignalDetailPayload` 复用）：
  * - 命中请求级 `AsyncLocalStorage.valueCache` 后零重复查询；
+ * - 传入 `locale` 时仅投影当前语种所需 JSONB 子树，节省 3/4 Egress；
  * - 未热启动时仅执行 1 次主键点查，绝不拉取 360 行大 JSONB 或触发宽表正则扫描。
  */
 export async function resolveSignalRecordById(
-  rawIdOrSlug: string
+  rawIdOrSlug: string,
+  locale?: Locale
 ): Promise<ResolvedSignalRecord | null> {
   const targetId = extractCanonicalSignalId(rawIdOrSlug);
   if (!targetId) return null;
 
   const valueCache = getRequestValueCache();
-  const valueKey = `signal-row:${targetId}`;
-  if (valueCache?.has(valueKey)) {
-    return (valueCache.get(valueKey) as ResolvedSignalRecord | null) ?? null;
+  const localeValueKey = locale ? `signal-row:${locale}:${targetId}` : null;
+  const baseValueKey = `signal-row:${targetId}`;
+  if (localeValueKey && valueCache?.has(localeValueKey)) {
+    return (valueCache.get(localeValueKey) as ResolvedSignalRecord | null) ?? null;
   }
+  if (valueCache?.has(baseValueKey)) {
+    return (valueCache.get(baseValueKey) as ResolvedSignalRecord | null) ?? null;
+  }
+  const valueKey = localeValueKey ?? baseValueKey;
 
   const requestInFlight = getRequestInFlightMap();
-  const inFlightKey = `resolve-signal-row:${targetId}`;
+  const inFlightKey = `resolve-signal-row:${locale ?? "full"}:${targetId}`;
   const pending = requestInFlight?.get(inFlightKey);
   if (pending) {
     return pending as Promise<ResolvedSignalRecord | null>;
@@ -2274,12 +2852,50 @@ export async function resolveSignalRecordById(
         canonicalSlug: resolveRecordCanonicalSlug(warmMatch),
       };
       valueCache?.set(valueKey, resolved);
+      valueCache?.set(`signal-slug:${targetId}`, {
+        id: resolved.record.id,
+        canonicalSlug: resolved.canonicalSlug,
+      });
       return resolved;
     }
 
     const db = getDb();
     if (db && hasDatabaseConfigured()) {
       try {
+        if (locale) {
+          const rows = await runWithCorpusCache(
+            `afr-signal-detail-loc-v1:${targetId}:${locale}`,
+            () =>
+              db
+                .select(buildNarrowLocaleSelect(locale))
+                .from(signalItems)
+                .where(eq(signalItems.id, targetId))
+                .orderBy(desc(signalItems.score))
+                .limit(1),
+            { skipPersistentCache: true }
+          );
+          if (rows[0]) {
+            const record = mapNarrowDbRowToRawRecord(
+              rows[0] as NarrowDbRow,
+              locale
+            );
+            const resolved: ResolvedSignalRecord = {
+              storageMode: "supabase",
+              record,
+              canonicalSlug: resolveRecordCanonicalSlug(record),
+            };
+            valueCache?.set(valueKey, resolved);
+            valueCache?.set(`signal-slug:${targetId}`, {
+              id: resolved.record.id,
+              canonicalSlug: resolved.canonicalSlug,
+            });
+            return resolved;
+          }
+          valueCache?.set(valueKey, null);
+          valueCache?.set(`signal-slug:${targetId}`, null);
+          return null;
+        }
+
         const rows = await runWithCorpusCache(
           `afr-signal-detail-v1:${targetId}`,
           () =>
@@ -2299,9 +2915,14 @@ export async function resolveSignalRecordById(
             canonicalSlug: resolveRecordCanonicalSlug(record),
           };
           valueCache?.set(valueKey, resolved);
+          valueCache?.set(`signal-slug:${targetId}`, {
+            id: resolved.record.id,
+            canonicalSlug: resolved.canonicalSlug,
+          });
           return resolved;
         }
         valueCache?.set(valueKey, null);
+        valueCache?.set(`signal-slug:${targetId}`, null);
         return null;
       } catch (error) {
         const safeMsg =
@@ -2443,7 +3064,7 @@ export const getSignalDetailPayload = cache(
       // 2. 冷启动数据库直查路径：1 次主键点查（或复用前置拦截器请求级缓存）+ 至多 6 条同 category 窄列关联查询
       const db = getDb();
       if (db && hasDatabaseConfigured()) {
-        const resolved = await resolveSignalRecordById(targetId);
+        const resolved = await resolveSignalRecordById(targetId, locale);
         if (!resolved) {
           valueCache?.set(detailCacheKey, null);
           return null;

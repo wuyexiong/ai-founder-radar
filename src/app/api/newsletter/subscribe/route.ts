@@ -10,12 +10,28 @@ import {
   extractTrustedClientIp,
   hashClientIp,
   hasResendConfigured,
+  MAX_DAILY_CONFIRM_EMAILS,
   normalizeAndValidateEmail,
   sendConfirmationEmail,
   SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
   SUBSCRIBE_RATE_WINDOW_MS,
 } from "@/lib/newsletter";
 import { verifyOptionalTurnstileToken } from "@/lib/turnstile";
+
+async function isDailyConfirmQuotaAvailable(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  now: Date
+): Promise<boolean> {
+  const todayUtcStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+  const sentTodayRows = await db
+    .select({ id: newsletterSubscribers.id })
+    .from(newsletterSubscribers)
+    .where(gte(newsletterSubscribers.confirmSentAt, todayUtcStart))
+    .limit(MAX_DAILY_CONFIRM_EMAILS);
+  return sentTodayRows.length < MAX_DAILY_CONFIRM_EMAILS;
+}
 
 export async function POST(request: NextRequest) {
   const ip = extractTrustedClientIp(request.headers);
@@ -94,7 +110,7 @@ export async function POST(request: NextRequest) {
     if (ipHash) {
       const windowStart = new Date(now.getTime() - SUBSCRIBE_RATE_WINDOW_MS);
       const recentFromIp = await db
-        .select()
+        .select({ id: newsletterSubscribers.id })
         .from(newsletterSubscribers)
         .where(
           and(
@@ -156,8 +172,10 @@ export async function POST(request: NextRequest) {
           ? randomBytes(24).toString("hex")
           : existing.unsubscribeToken;
       const nextConfirmToken = randomBytes(24).toString("hex");
+      const canSendConfirmNow =
+        resendReady && (await isDailyConfirmQuotaAvailable(db, now));
 
-      if (!resendReady) {
+      if (!canSendConfirmNow) {
         await db
           .update(newsletterSubscribers)
           .set({
@@ -215,8 +233,10 @@ export async function POST(request: NextRequest) {
     // 4. 全新订阅者：生成独立退订与确认令牌，确认前绝不进入 active 群发池
     const unsubscribeToken = randomBytes(24).toString("hex");
     const confirmToken = randomBytes(24).toString("hex");
+    const canSendConfirmNow =
+      resendReady && (await isDailyConfirmQuotaAvailable(db, now));
 
-    if (!resendReady) {
+    if (!canSendConfirmNow) {
       await db.insert(newsletterSubscribers).values({
         id: `sub_${randomUUID()}`,
         email,

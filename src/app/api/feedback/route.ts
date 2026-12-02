@@ -113,7 +113,7 @@ export async function POST(request: NextRequest) {
     if (ipHash) {
       const windowStart = new Date(now.getTime() - FEEDBACK_RATE_WINDOW_MS);
       const recentFromIp = await db
-        .select()
+        .select({ id: userFeedback.id })
         .from(userFeedback)
         .where(
           and(

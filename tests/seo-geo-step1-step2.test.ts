@@ -295,6 +295,8 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
           metricsBadge: "$8k MRR",
           metricType: "revenue",
           tags: ["#MicroSaaS"],
+          topics: [],
+          seoSlug: "",
           translations: {},
           score: 8.2,
           isTopPick: false,

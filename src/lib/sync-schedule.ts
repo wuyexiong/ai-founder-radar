@@ -1,3 +1,4 @@
+export const WINDOWED_RECONCILE_CRON = "23 0,1,2,6,7,23 * * *";
 export const HOURLY_RECONCILE_CRON = "23 * * * *";
 export const MORNING_PRIMARY_CRON = "23 23 * * *";
 export const MORNING_BACKUP_CRON = "17 0 * * *";
@@ -85,7 +86,10 @@ export function evaluateScheduleGate(params: {
       };
     }
 
-    if (scheduleCron === HOURLY_RECONCILE_CRON) {
+    if (
+      scheduleCron === WINDOWED_RECONCILE_CRON ||
+      scheduleCron === HOURLY_RECONCILE_CRON
+    ) {
       const bjtHour = getZonedHour("Asia/Shanghai", now);
       const ptHour = getZonedHour("America/Los_Angeles", now);
 

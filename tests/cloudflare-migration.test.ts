@@ -8,7 +8,10 @@ import SignalDetailPage from "../src/app/(localized)/[locale]/signal/[id]/page";
 import { POST as feedbackPost } from "../src/app/api/feedback/route";
 import { POST as newsletterSubscribePost } from "../src/app/api/newsletter/subscribe/route";
 import { POST as revalidatePost } from "../src/app/api/revalidate/route";
+import { GET as searchSignalsGet } from "../src/app/api/signals/search/route";
+import manifest from "../src/app/manifest";
 import { GET as getSignalMarkdownTwin } from "../src/app/md/[...slug]/route";
+import robots from "../src/app/robots";
 import {
   isWorkersRuntime,
   runWithRequestScope,
@@ -24,6 +27,7 @@ import {
   EDGE_VARIANT_CDN_CACHE_CONTROL,
   EDGE_VARIANT_CLIENT_CACHE_CONTROL,
   EDGE_VARIANT_VARY,
+  expandEdgePurgeUrls,
   purgeCloudflareZoneUrls,
   purgeEdgeCachePaths,
   resolveEdgeCachePolicy,
@@ -31,12 +35,27 @@ import {
   type EdgeCacheLike,
 } from "../src/lib/edge-cache";
 import { resetFeedbackRateLimitForTests } from "../src/lib/feedback";
-import { resetSubscribeRateLimitForTests } from "../src/lib/newsletter";
+import {
+  MAX_DAILY_CONFIRM_EMAILS,
+  resetSubscribeRateLimitForTests,
+  sendDailyNewsletterDigests,
+} from "../src/lib/newsletter";
 import {
   clearSignalsRepoMemoryCache,
+  getLatestDailyOverview,
+  getSeoHubIndex,
   getSignalDetailPayload,
+  resetSearchRateLimitForTests,
+  resolveSignalCanonicalSlugById,
   resolveSignalRecordById,
+  SEARCH_MAX_REQUESTS_PER_WINDOW,
 } from "../src/lib/signals-repo";
+import type { SignalItem } from "../src/types/signal";
+import { createMockNewsletterDb } from "./helpers/mock-db";
+import {
+  buildSitemapShardEntries,
+  listSitemapShards,
+} from "../src/lib/sitemaps";
 import { executeWatchdogCheck } from "../src/lib/watchdog";
 import {
   deriveTraditionalFieldsLight,
@@ -62,12 +81,14 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     clearSignalsRepoMemoryCache();
     resetSubscribeRateLimitForTests();
     resetFeedbackRateLimitForTests();
+    resetSearchRateLimitForTests();
   });
 
   afterEach(() => {
     setDbForTests(null);
     setEdgeCacheForTests(null);
     clearSignalsRepoMemoryCache();
+    resetSearchRateLimitForTests();
     resetOfflineTestGuard();
   });
 
@@ -117,6 +138,8 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
       metricsBadge: "$9.5k MRR",
       metricType: "revenue",
       tags: ["#MicroSaaS", "#Notion"],
+      topics: [],
+      seoSlug: "",
       translations: {
         en: {
           title: "FormFlow form-to-Notion sync hits $9.5k MRR",
@@ -359,13 +382,17 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
       assert.equal(pol.cacheControl, EDGE_TTL_12_HOURS);
     }
 
-    // Search API preserves query params in key
+    // Search API normalizes query params (trim + lowercase q) in cache key
     const searchPol = resolveEdgeCachePolicy(
       new Request("https://radar.aibuildon.com/api/signals/search?q=Stripe&locale=en")
     );
+    const searchPolLower = resolveEdgeCachePolicy(
+      new Request("https://radar.aibuildon.com/api/signals/search?q=%20stripe%20&locale=en")
+    );
     assert.equal(searchPol.cacheable, true);
     assert.equal(searchPol.cacheControl, EDGE_TTL_SEARCH);
-    assert.ok(searchPol.cacheKeyRequest?.url.includes("q=Stripe"));
+    assert.ok(searchPol.cacheKeyRequest?.url.includes("q=stripe"));
+    assert.equal(searchPol.cacheKeyRequest?.url, searchPolLower.cacheKeyRequest?.url);
 
     // Write APIs are never cached
     assert.equal(
@@ -640,11 +667,12 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     assert.equal(watchdogRes.body.status, "healthy");
     assert.equal(watchdogRes.body.dispatched, false);
 
-    // Verify wrangler.jsonc guardrails: nodejs_compat, Static Assets without global run_worker_first, zero KV, daily Cron Trigger
+    // Verify wrangler.jsonc guardrails: nodejs_compat, Static Assets without global run_worker_first, zero KV, workers_dev=false, sampled logs, daily Cron Trigger
     const wranglerCfg = JSON.parse(
       readFileSync(resolve(process.cwd(), "wrangler.jsonc"), "utf8")
     ) as {
       main: string;
+      workers_dev?: boolean;
       compatibility_flags: string[];
       assets: {
         directory: string;
@@ -652,9 +680,18 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
         run_worker_first?: unknown;
       };
       kv_namespaces?: unknown[];
+      observability?: {
+        logs?: { head_sampling_rate?: number };
+        traces?: { head_sampling_rate?: number };
+      };
+      vars?: Record<string, string>;
       triggers: { crons: string[] };
     };
     assert.equal(wranglerCfg.main, "./worker/index.ts");
+    assert.equal(wranglerCfg.workers_dev, false);
+    assert.equal(wranglerCfg.vars?.TURNSTILE_EXPECTED_HOSTNAMES, "radar.aibuildon.com");
+    assert.ok((wranglerCfg.observability?.logs?.head_sampling_rate ?? 1) <= 0.2);
+    assert.ok((wranglerCfg.observability?.traces?.head_sampling_rate ?? 1) <= 0.05);
     assert.ok(wranglerCfg.compatibility_flags.includes("nodejs_compat"));
     assert.equal(wranglerCfg.assets.directory, "dist/client");
     assert.equal(wranglerCfg.assets.binding, "ASSETS");
@@ -691,6 +728,8 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
       metricsBadge: "$11k MRR",
       metricType: "revenue",
       tags: ["#MicroSaaS"],
+      topics: [],
+      seoSlug: "",
       translations: {
         en: {
           title: "ScopeFlow request-scope cache hits $11k MRR",
@@ -790,5 +829,488 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     assert.equal(whereCallCount, 2);
     assert.equal(nativeCalls.length, 1);
     assert.ok(nativeCalls[0].includes("purge_cache"));
+  });
+
+  it("7. validates P0 DB schema & composite/partial/GIN indexes, versioned Zone Purge URL expansion, hub_stats fast path, and SQL-sliced sitemaps", async () => {
+    // 1. Schema & index guardrails
+    const schemaCode = readFileSync(
+      resolve(process.cwd(), "src/db/schema.ts"),
+      "utf8"
+    );
+    for (const expectedToken of [
+      'topics: text("topics")',
+      'seoSlug: text("seo_slug")',
+      "export const hubStats = pgTable",
+      "signal_items_topics_gin_idx",
+      "signal_items_revenue_score_date_idx",
+      "signal_items_category_date_score_idx",
+      "signal_items_platform_date_score_idx",
+      "signal_items_indexable_date_score_idx",
+      "signal_items_date_score_idx",
+    ]) {
+      assert.ok(
+        schemaCode.includes(expectedToken),
+        `schema.ts must include ${expectedToken}`
+      );
+    }
+    assert.equal(
+      schemaCode.includes("signal_items_date_key_idx"),
+      false,
+      "Redundant signal_items_date_key_idx should be removed (covered by date_score_idx prefix)"
+    );
+
+    // 2. Versioned Zone Purge URL expansion + /api/revalidate payload check
+    const expanded = expandEdgePurgeUrls("https://radar.aibuildon.com", [
+      "/en",
+      "/sitemap.xml",
+    ]);
+    assert.ok(expanded.includes("https://radar.aibuildon.com/en"));
+    assert.ok(
+      expanded.includes(
+        `https://radar.aibuildon.com/en?__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+      )
+    );
+    assert.ok(
+      expanded.includes(
+        `https://radar.aibuildon.com/en?__afr_rep=rsc&__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+      )
+    );
+    assert.ok(expanded.includes("https://radar.aibuildon.com/sitemap.xml"));
+    assert.ok(
+      expanded.includes(
+        `https://radar.aibuildon.com/sitemap.xml?__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+      )
+    );
+
+    const purgedUrls: string[] = [];
+    const purgeMock = installFetchMock(async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+        files?: string[];
+      };
+      purgedUrls.push(...(parsed.files ?? []));
+      return jsonResponse({ success: true });
+    });
+    try {
+      await withEnv(
+        {
+          REVALIDATE_SECRET: "reval-secret-p0",
+          CF_ZONE_ID: "0123456789abcdef0123456789abcdef",
+          CF_CACHE_PURGE_TOKEN: "cf_purge_token_test",
+        },
+        async () => {
+          const res = await revalidatePost(
+            new NextRequest("https://radar.aibuildon.com/api/revalidate", {
+              method: "POST",
+              headers: {
+                Authorization: "Bearer reval-secret-p0",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                dateKey: "2026-12-01",
+                topics: ["ai-agents"],
+                sources: ["trustmrr"],
+              }),
+            })
+          );
+          assert.equal(res.status, 200);
+        }
+      );
+      assert.ok(purgedUrls.includes("https://radar.aibuildon.com/en"));
+      assert.ok(
+        purgedUrls.includes(
+          `https://radar.aibuildon.com/en?__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+        )
+      );
+      assert.ok(
+        purgedUrls.includes(
+          `https://radar.aibuildon.com/en?__afr_rep=rsc&__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+        )
+      );
+    } finally {
+      purgeMock.restore();
+    }
+
+    // 3. hub_stats fast path (0 signal_items scan)
+    clearSignalsRepoMemoryCache();
+    setDbForTests({
+      select() {
+        return {
+          from() {
+            return {
+              orderBy() {
+                return {
+                  limit: async () => [
+                    {
+                      hubKey: "topic:ai-agents",
+                      kind: "topic",
+                      slug: "ai-agents",
+                      signalCount: 42,
+                      revenueCount: 15,
+                      lastModifiedDate: "2026-12-01",
+                      updatedAt: new Date("2026-12-01T00:00:00Z"),
+                    },
+                    {
+                      hubKey: "source:trustmrr",
+                      kind: "source",
+                      slug: "trustmrr",
+                      signalCount: 18,
+                      revenueCount: 18,
+                      lastModifiedDate: "2026-12-01",
+                      updatedAt: new Date("2026-12-01T00:00:00Z"),
+                    },
+                  ],
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+    const hubIndex = await getSeoHubIndex();
+    assert.equal(hubIndex.topics.length, 1);
+    assert.equal(hubIndex.topics[0].slug, "ai-agents");
+    assert.equal(hubIndex.topics[0].count, 42);
+    assert.equal(hubIndex.sources.length, 1);
+    assert.equal(hubIndex.sources[0].platform, "trustmrr");
+    assert.equal(hubIndex.sources[0].count, 18);
+
+    // 4. resolveSignalCanonicalSlugById uses persisted seoSlug directly on short ID lookup
+    clearSignalsRepoMemoryCache();
+    let slugLookupCalls = 0;
+    setDbForTests({
+      select() {
+        return {
+          from() {
+            return {
+              where() {
+                slugLookupCalls += 1;
+                return {
+                  orderBy() {
+                    return {
+                      limit: async () => [
+                        {
+                          id: "sig-persisted123",
+                          seoSlug: "custom-persisted-slug-sig-persisted123",
+                          titleOrig: "Ignored Title",
+                          metricsBadge: "$1k",
+                          enTitle: "Ignored EN Title",
+                          enBadge: "$1k",
+                        },
+                      ],
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+    const slugHit = await resolveSignalCanonicalSlugById("sig-persisted123");
+    assert.deepEqual(slugHit, {
+      id: "sig-persisted123",
+      canonicalSlug: "custom-persisted-slug-sig-persisted123",
+    });
+    assert.equal(slugLookupCalls, 1);
+
+    // 5. listSitemapShards uses db.execute summary & buildSitemapShardEntries uses SQL offset/limit
+    clearSignalsRepoMemoryCache();
+    let shardOffsetSeen = -1;
+    let shardLimitSeen = -1;
+    setDbForTests({
+      async execute() {
+        return {
+          rows: [
+            {
+              total_count: 1500,
+              shard_dates: ["2026-12-01", "2026-11-28"],
+            },
+          ],
+        };
+      },
+      select() {
+        return {
+          from() {
+            return {
+              where() {
+                return {
+                  orderBy() {
+                    return {
+                      limit(lim: number) {
+                        shardLimitSeen = lim;
+                        return {
+                          offset: async (off: number) => {
+                            shardOffsetSeen = off;
+                            return [
+                              {
+                                id: "sig-slice-1001",
+                                dateKey: "2026-11-28",
+                                score: 8.4,
+                                seoSlug: "slice-signal-1001-sig-slice-1001",
+                                titleOrig: "Slice Signal",
+                                metricsBadge: "$5k MRR",
+                                enTitle: "Slice Signal",
+                                enBadge: "$5k MRR",
+                              },
+                            ];
+                          },
+                        };
+                      },
+                    };
+                  },
+                };
+              },
+              orderBy() {
+                return {
+                  limit: async () => [
+                    {
+                      dateKey: "2026-12-01",
+                      scannedCount: 100,
+                      selectedCount: 12,
+                      estimatedReadMinutes: 4,
+                      summaryNote: "Summary",
+                      summaryTranslations: {},
+                      hubKey: "topic:ai-agents",
+                      kind: "topic",
+                      slug: "ai-agents",
+                      signalCount: 10,
+                      revenueCount: 4,
+                      lastModifiedDate: "2026-12-01",
+                    },
+                  ],
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+    const shards = await listSitemapShards();
+    const signalShardNames = shards
+      .filter((s) => s.id.startsWith("signals-"))
+      .map((s) => s.filename);
+    assert.deepEqual(signalShardNames, ["signals-0.xml", "signals-1.xml"]);
+
+    const shard1Entries = await buildSitemapShardEntries("signals-1.xml");
+    assert.ok(shard1Entries && shard1Entries.length === LOCALES.length);
+    assert.equal(shardOffsetSeen, 1000);
+    assert.equal(shardLimitSeen, 1000);
+    assert.ok(
+      shard1Entries[0].url.endsWith("/signal/slice-signal-1001-sig-slice-1001")
+    );
+  });
+
+  it("8. enforces Batch 2+3 $0 ops guardrails: static robots/manifest parity, search rate limit, single-table llms overview, and Resend daily caps", async () => {
+    // 1. Static robots.txt & manifest.webmanifest parity
+    const staticRobots = readFileSync(
+      resolve(process.cwd(), "public/robots.txt"),
+      "utf8"
+    );
+    const dynamicRobots = robots();
+    const dynamicRules = Array.isArray(dynamicRobots.rules)
+      ? dynamicRobots.rules
+      : [dynamicRobots.rules];
+    for (const rule of dynamicRules) {
+      const agents = Array.isArray(rule.userAgent)
+        ? rule.userAgent
+        : [rule.userAgent];
+      for (const agent of agents) {
+        assert.ok(
+          staticRobots.includes(`User-agent: ${agent}`),
+          `public/robots.txt missing User-agent: ${agent}`
+        );
+      }
+    }
+    assert.ok(staticRobots.includes(`Sitemap: ${dynamicRobots.sitemap}`));
+
+    const staticManifest = JSON.parse(
+      readFileSync(resolve(process.cwd(), "public/manifest.webmanifest"), "utf8")
+    );
+    assert.deepEqual(staticManifest, manifest());
+
+    // 2. /api/signals/search IP rate limit (30/min pass, 31st -> 429 RATE_LIMITED)
+    resetSearchRateLimitForTests();
+    for (let i = 0; i < SEARCH_MAX_REQUESTS_PER_WINDOW; i += 1) {
+      const res = await searchSignalsGet(
+        new NextRequest("https://radar.aibuildon.com/api/signals/search?q=ai", {
+          headers: { "cf-connecting-ip": "198.51.100.88" },
+        })
+      );
+      assert.equal(res.status, 200);
+    }
+    const blockedSearch = await searchSignalsGet(
+      new NextRequest("https://radar.aibuildon.com/api/signals/search?q=ai", {
+        headers: { "cf-connecting-ip": "198.51.100.88" },
+      })
+    );
+    assert.equal(blockedSearch.status, 429);
+    assert.equal(
+      ((await blockedSearch.json()) as { code: string }).code,
+      "RATE_LIMITED"
+    );
+
+    // 3. getLatestDailyOverview queries daily_stats only (0 signal_items scans)
+    clearSignalsRepoMemoryCache();
+    let overviewSelects = 0;
+    setDbForTests({
+      select() {
+        overviewSelects += 1;
+        return {
+          from() {
+            return {
+              orderBy() {
+                return {
+                  limit: async () => [
+                    {
+                      dateKey: "2026-12-02",
+                      scannedCount: 420,
+                      selectedCount: 18,
+                      estimatedReadMinutes: 5,
+                      summaryNote: "今日精选 18 条。",
+                      summaryTranslations: {
+                        en: "Curated 18 verified signals today.",
+                      },
+                    },
+                  ],
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+    const latestOverview = await getLatestDailyOverview("en");
+    assert.equal(overviewSelects, 1);
+    assert.equal(latestOverview.dateKey, "2026-12-02");
+    assert.equal(latestOverview.summaryNote, "Curated 18 verified signals today.");
+
+    // 4. sendDailyNewsletterDigests dailyCap & fair rotation (oldest lastSentDate first)
+    const now = new Date("2026-12-02T00:00:00.000Z");
+    const capMockDb = createMockNewsletterDb([
+      {
+        id: "sub_recent",
+        email: "recent@example.com",
+        locale: "en",
+        status: "active",
+        unsubscribeToken: "aaaa1111bbbb2222cccc3333dddd4444",
+        lastSentDate: "2026-12-01",
+        createdAt: new Date("2026-11-01T00:00:00.000Z"),
+        updatedAt: now,
+      },
+      {
+        id: "sub_never_1",
+        email: "never1@example.com",
+        locale: "en",
+        status: "active",
+        unsubscribeToken: "bbbb1111cccc2222dddd3333eeee4444",
+        lastSentDate: null,
+        createdAt: new Date("2026-11-10T00:00:00.000Z"),
+        updatedAt: now,
+      },
+      {
+        id: "sub_older",
+        email: "older@example.com",
+        locale: "en",
+        status: "active",
+        unsubscribeToken: "cccc1111dddd2222eeee3333ffff4444",
+        lastSentDate: "2026-11-28",
+        createdAt: new Date("2026-11-02T00:00:00.000Z"),
+        updatedAt: now,
+      },
+    ]);
+    const sentEmails: string[] = [];
+    await withEnv({ RESEND_API_KEY: "re_test_cap_key" }, async () => {
+      const resendMock = installFetchMock((_url, _init, call) => {
+        const batch = JSON.parse(call.bodyText ?? "[]") as Array<{
+          to: string[];
+        }>;
+        for (const msg of batch) sentEmails.push(msg.to[0]);
+        return jsonResponse({ data: batch.map((_, idx) => ({ id: `m_${idx}` })) });
+      });
+      try {
+        const sampleItem: SignalItem = {
+          id: "sig-cap-1",
+          dateKey: "2026-12-02",
+          title: "CapFlow $10k MRR",
+          titleZh: "CapFlow $10k MRR",
+          titleOrig: "CapFlow $10k MRR",
+          category: "revenue",
+          whatItIs: "Automated billing.",
+          businessSignal: "$10k MRR.",
+          indieTakeaway: "Focus on B2B.",
+          metricsBadge: "$10k MRR",
+          metricType: "revenue",
+          tags: ["#MicroSaaS"],
+          score: 9.0,
+          isTopPick: true,
+          sourcePlatform: "trustmrr",
+          sourceSublabel: "TrustMRR",
+          sourceUrl: "https://trustmrr.com/startup/capflow",
+          publishedAt: "2026-12-02T00:00:00.000Z",
+        };
+        await sendDailyNewsletterDigests({
+          db: capMockDb as unknown as Parameters<
+            typeof sendDailyNewsletterDigests
+          >[0]["db"],
+          dateKey: "2026-12-02",
+          allItems: [sampleItem],
+          summaryNote: "Summary",
+          rateLimitDelayMs: 0,
+          dailyCap: 2,
+        });
+      } finally {
+        resendMock.restore();
+      }
+    });
+    assert.deepEqual(sentEmails, ["never1@example.com", "older@example.com"]);
+
+    // 5. Subscribe endpoint falls back to pending_mailer when daily confirm quota is hit
+    const confirmSeed = Array.from({ length: MAX_DAILY_CONFIRM_EMAILS }, (_, i) => ({
+      id: `sub_quota_${i}`,
+      email: `q${i}@example.com`,
+      locale: "en" as const,
+      status: "pending" as const,
+      unsubscribeToken: `${String(i).padStart(4, "0")}aaaa1111bbbb2222cccc3333dddd`,
+      confirmSentAt: new Date(),
+      lastSentDate: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+    setDbForTests(createMockNewsletterDb(confirmSeed));
+    let resendCalledOnExhausted = false;
+    await withEnv(
+      { RESEND_API_KEY: "re_test_cap_key", TURNSTILE_SECRET_KEY: "" },
+      async () => {
+        const mock = installFetchMock(() => {
+          resendCalledOnExhausted = true;
+          return jsonResponse({ id: "unexpected" });
+        });
+        try {
+          const subRes = await newsletterSubscribePost(
+            new NextRequest("https://radar.aibuildon.com/api/newsletter/subscribe", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "cf-connecting-ip": "198.51.100.99",
+              },
+              body: JSON.stringify({
+                email: "overflow@example.com",
+                locale: "en",
+              }),
+            })
+          );
+          assert.equal(subRes.status, 200);
+          const subJson = (await subRes.json()) as {
+            ok: boolean;
+            status: string;
+          };
+          assert.equal(subJson.ok, true);
+          assert.equal(subJson.status, "pending_mailer");
+          assert.equal(resendCalledOnExhausted, false);
+        } finally {
+          mock.restore();
+        }
+      }
+    );
   });
 });

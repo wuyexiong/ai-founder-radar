@@ -4,7 +4,7 @@
   "main": "./worker/index.ts",
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": true,
+  "workers_dev": false,
   "routes": [
     {
       "pattern": "radar.aibuildon.com",
@@ -34,17 +34,17 @@
     "enabled": true,
     "logs": {
       "enabled": true,
-      "head_sampling_rate": 1
+      "head_sampling_rate": 0.1
     },
     "traces": {
       "enabled": true,
-      "head_sampling_rate": 0.05
+      "head_sampling_rate": 0.02
     }
   },
   "vars": {
     "NEXT_PUBLIC_SITE_URL": "https://radar.aibuildon.com",
     "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGbYBCXwwwyyjXoo",
-    "TURNSTILE_EXPECTED_HOSTNAMES": "radar.aibuildon.com,ai-founder-radar.vps-site.workers.dev",
+    "TURNSTILE_EXPECTED_HOSTNAMES": "radar.aibuildon.com",
     "CF_ZONE_ID": "9362832a87915c51051ce6d7ac8bc992",
     "GITHUB_REPOSITORY": "wuyexiong/ai-founder-radar"
   }

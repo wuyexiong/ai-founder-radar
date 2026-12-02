@@ -2,22 +2,40 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { config } from "dotenv";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { getDb, hasDatabaseConfigured } from "../src/db";
-import { dailyStats, signalItems } from "../src/db/schema";
+import {
+  dailyStats,
+  hubStats,
+  newsletterSubscribers,
+  signalItems,
+} from "../src/db/schema";
 import {
   distillRawItem,
   generateDailyEditorialSummary,
   translateExistingSignalRow,
 } from "../src/lib/ai-distiller";
 import { sendDailyNewsletterDigests } from "../src/lib/newsletter";
-import { purgeCloudflareZoneUrls } from "../src/lib/edge-cache";
+import {
+  expandEdgePurgeUrls,
+  purgeCloudflareZoneUrls,
+} from "../src/lib/edge-cache";
 import {
   buildIndexNowUrlList,
   collectRevalidatePaths,
   collectTouchedHubSlugs,
   type TargetedHubSlugs,
 } from "../src/lib/revalidate";
+import {
+  isValidSourcePlatform,
+  isValidTopicSlug,
+  matchCanonicalTopics,
+  SOURCE_PLATFORMS,
+  TOPIC_SLUGS,
+  type TopicMatchCandidate,
+  type TopicSlug,
+} from "../src/lib/seo-taxonomy";
+import { buildSignalSeoSlug } from "../src/lib/utils";
 import {
   buildIncrementalSyncPlan,
   computeMergedScannedCount,
@@ -164,19 +182,211 @@ async function enrichLocalDatasetFile() {
   writeFileSync(jsonPath, `${JSON.stringify(dataset, null, 2)}\n`, "utf8");
 }
 
+function computePersistedMetadata(
+  candidate: TopicMatchCandidate & {
+    id: string;
+    metricsBadge?: string | null;
+  }
+): { topics: TopicSlug[]; seoSlug: string } {
+  return {
+    topics: matchCanonicalTopics(candidate),
+    seoSlug: buildSignalSeoSlug({
+      id: candidate.id,
+      enTitle: candidate.translations?.en?.title,
+      titleOrig: candidate.titleOrig,
+      metricsBadge:
+        candidate.translations?.en?.metricsBadge ?? candidate.metricsBadge,
+    }),
+  };
+}
+
+async function backfillSignalMetadataAndHubStats(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  options?: { fullScan?: boolean }
+) {
+  const fullScan = Boolean(options?.fullScan);
+  let updatedMetaCount = 0;
+  let scannedMetaCount = 0;
+
+  // 1. 离线回填 signal_items.topics 与 signal_items.seo_slug（零 LLM 消耗）
+  if (fullScan) {
+    const batchSize = 200;
+    for (let offset = 0; ; offset += batchSize) {
+      const batch = await db
+        .select()
+        .from(signalItems)
+        .orderBy(desc(signalItems.dateKey), asc(signalItems.id))
+        .limit(batchSize)
+        .offset(offset);
+      if (batch.length === 0) break;
+
+      for (const row of batch) {
+        scannedMetaCount += 1;
+        const meta = computePersistedMetadata({
+          id: row.id,
+          titleZh: row.titleZh,
+          titleOrig: row.titleOrig,
+          whatItIs: row.whatItIs,
+          businessSignal: row.businessSignal,
+          indieTakeaway: row.indieTakeaway,
+          metricsBadge: row.metricsBadge,
+          tags: row.tags ?? [],
+          sourcePlatform: row.sourcePlatform as SourcePlatform,
+          sourceSublabel: row.sourceSublabel,
+          translations: row.translations,
+        });
+        const prevTopicsSorted = [...(row.topics ?? [])].sort().join(",");
+        const nextTopicsSorted = [...meta.topics].sort().join(",");
+        if (row.seoSlug !== meta.seoSlug || prevTopicsSorted !== nextTopicsSorted) {
+          await db
+            .update(signalItems)
+            .set({ topics: meta.topics, seoSlug: meta.seoSlug })
+            .where(eq(signalItems.id, row.id));
+          updatedMetaCount += 1;
+        }
+      }
+
+      if (batch.length < batchSize) break;
+    }
+  } else {
+    const missingRows = await db
+      .select()
+      .from(signalItems)
+      .where(sql`${signalItems.seoSlug} = ''`)
+      .limit(200);
+    for (const row of missingRows) {
+      scannedMetaCount += 1;
+      const meta = computePersistedMetadata({
+        id: row.id,
+        titleZh: row.titleZh,
+        titleOrig: row.titleOrig,
+        whatItIs: row.whatItIs,
+        businessSignal: row.businessSignal,
+        indieTakeaway: row.indieTakeaway,
+        metricsBadge: row.metricsBadge,
+        tags: row.tags ?? [],
+        sourcePlatform: row.sourcePlatform as SourcePlatform,
+        sourceSublabel: row.sourceSublabel,
+        translations: row.translations,
+      });
+      await db
+        .update(signalItems)
+        .set({ topics: meta.topics, seoSlug: meta.seoSlug })
+        .where(eq(signalItems.id, row.id));
+      updatedMetaCount += 1;
+    }
+  }
+
+  // 2. 窄列扫描并离线预聚合 hub_stats（至多 20 行专题与信源汇总）
+  const narrowRows = await db
+    .select({
+      dateKey: signalItems.dateKey,
+      category: signalItems.category,
+      metricType: signalItems.metricType,
+      sourcePlatform: signalItems.sourcePlatform,
+      topics: signalItems.topics,
+    })
+    .from(signalItems);
+
+  const topicStats = new Map<
+    TopicSlug,
+    { count: number; revenueCount: number; lastModifiedDate: string }
+  >();
+  for (const slug of TOPIC_SLUGS) {
+    topicStats.set(slug, { count: 0, revenueCount: 0, lastModifiedDate: "" });
+  }
+
+  const sourceStats = new Map<
+    SourcePlatform,
+    { count: number; revenueCount: number; lastModifiedDate: string }
+  >();
+  for (const platform of SOURCE_PLATFORMS) {
+    sourceStats.set(platform, { count: 0, revenueCount: 0, lastModifiedDate: "" });
+  }
+
+  for (const row of narrowRows) {
+    const isRevenue =
+      row.category === "revenue" || row.metricType === "revenue";
+
+    if (isValidSourcePlatform(row.sourcePlatform)) {
+      const s = sourceStats.get(row.sourcePlatform)!;
+      s.count += 1;
+      if (isRevenue) s.revenueCount += 1;
+      if (row.dateKey > s.lastModifiedDate) {
+        s.lastModifiedDate = row.dateKey;
+      }
+    }
+
+    for (const rawTopic of row.topics ?? []) {
+      if (!isValidTopicSlug(rawTopic)) continue;
+      const t = topicStats.get(rawTopic)!;
+      t.count += 1;
+      if (isRevenue) t.revenueCount += 1;
+      if (row.dateKey > t.lastModifiedDate) {
+        t.lastModifiedDate = row.dateKey;
+      }
+    }
+  }
+
+  const now = new Date();
+  const hubUpsertRows = [
+    ...TOPIC_SLUGS.map((slug) => {
+      const stat = topicStats.get(slug)!;
+      return {
+        hubKey: `topic:${slug}`,
+        kind: "topic",
+        slug,
+        signalCount: stat.count,
+        revenueCount: stat.revenueCount,
+        lastModifiedDate: stat.lastModifiedDate,
+        updatedAt: now,
+      };
+    }),
+    ...SOURCE_PLATFORMS.map((platform) => {
+      const stat = sourceStats.get(platform)!;
+      return {
+        hubKey: `source:${platform}`,
+        kind: "source",
+        slug: platform,
+        signalCount: stat.count,
+        revenueCount: stat.revenueCount,
+        lastModifiedDate: stat.lastModifiedDate,
+        updatedAt: now,
+      };
+    }),
+  ];
+
+  await db
+    .insert(hubStats)
+    .values(hubUpsertRows)
+    .onConflictDoUpdate({
+      target: hubStats.hubKey,
+      set: {
+        kind: sql`excluded.kind`,
+        slug: sql`excluded.slug`,
+        signalCount: sql`excluded.signal_count`,
+        revenueCount: sql`excluded.revenue_count`,
+        lastModifiedDate: sql`excluded.last_modified_date`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    });
+
+  console.log(
+    `🧭 已完成离线元数据与 Hub 预聚合（检查 ${scannedMetaCount} 行 / 更新 ${updatedMetaCount} 行 topics+seo_slug，刷新 ${hubUpsertRows.length} 条 hub_stats）`
+  );
+}
+
 async function backfillMissingTranslations(
   db: NonNullable<ReturnType<typeof getDb>>
 ) {
-  const allRows = await db
+  const missingRows = await db
     .select()
     .from(signalItems)
-    .orderBy(desc(signalItems.createdAt))
+    .where(
+      sql`NOT (${signalItems.translations} ? 'en' AND ${signalItems.translations} ? 'ja' AND ${signalItems.translations} ? 'zh-TW')`
+    )
+    .orderBy(desc(signalItems.dateKey))
     .limit(200);
-
-  const missingRows = allRows.filter((row) => {
-    const t = row.translations ?? {};
-    return !t.en?.title || !t.ja?.title || !t["zh-TW"]?.title;
-  });
 
   if (missingRows.length > 0) {
     console.log(
@@ -200,9 +410,26 @@ async function backfillMissingTranslations(
       );
 
       if (result.changed) {
+        const meta = computePersistedMetadata({
+          id: row.id,
+          titleZh: row.titleZh,
+          titleOrig: row.titleOrig,
+          whatItIs: row.whatItIs,
+          businessSignal: row.businessSignal,
+          indieTakeaway: row.indieTakeaway,
+          metricsBadge: row.metricsBadge,
+          tags: row.tags ?? [],
+          sourcePlatform: row.sourcePlatform as SourcePlatform,
+          sourceSublabel: row.sourceSublabel,
+          translations: result.translations,
+        });
         await db
           .update(signalItems)
-          .set({ translations: result.translations })
+          .set({
+            translations: result.translations,
+            topics: meta.topics,
+            seoSlug: meta.seoSlug,
+          })
           .where(eq(signalItems.id, row.id));
       }
 
@@ -275,6 +502,7 @@ async function backfillMissingTranslations(
 
 async function main() {
   const backfillOnly = process.argv.includes("--backfill-only");
+  const backfillMetadataOnly = process.argv.includes("--backfill-metadata");
   const enrichLocal = process.argv.includes("--enrich-local");
   const scheduleGate = evaluateScheduleGate({
     eventName: process.env.GITHUB_EVENT_NAME,
@@ -283,7 +511,12 @@ async function main() {
       process.env.GITHUB_GATE_APPROVED?.trim().toLowerCase() === "true",
   });
 
-  if (!backfillOnly && !enrichLocal && !scheduleGate.shouldRun) {
+  if (
+    !backfillOnly &&
+    !backfillMetadataOnly &&
+    !enrichLocal &&
+    !scheduleGate.shouldRun
+  ) {
     console.log(`⏭️ [AI Founder Radar] ${scheduleGate.reason}`);
     process.exit(0);
   }
@@ -299,6 +532,17 @@ async function main() {
     await enrichLocalDatasetFile();
   }
 
+  if (backfillMetadataOnly) {
+    if (!db) {
+      console.log("ℹ️ 未配置 DATABASE_URL，跳过离线元数据回填。");
+      process.exit(0);
+    }
+    console.log("🧭 [AI Founder Radar] 启动离线 topics / seo_slug / hub_stats 全量回填（0 LLM / 0 抓取）...");
+    await backfillSignalMetadataAndHubStats(db, { fullScan: true });
+    console.log("✅ 离线元数据与 Hub 聚合回填全部完成！");
+    process.exit(0);
+  }
+
   if (backfillOnly) {
     if (!db) {
       console.log("ℹ️ 未配置 DATABASE_URL，跳过云端回填。");
@@ -306,7 +550,8 @@ async function main() {
     }
     console.log("🌐 [AI Founder Radar] 启动云端历史记录四语种（简/繁/英/日）补全...");
     await backfillMissingTranslations(db);
-    console.log("✅ 云端多语言数据回填全部完成！");
+    await backfillSignalMetadataAndHubStats(db, { fullScan: true });
+    console.log("✅ 云端多语言数据与 Hub 聚合回填全部完成！");
     process.exit(0);
   }
 
@@ -351,14 +596,18 @@ async function main() {
 
   if (db) {
     try {
-      // 全量轻量读取所有历史 URL 用于跨日防重（避免 500 条截断后重复消耗 LLM 额度）
-      const [allUrlRows, todayRows, todayStatRows] = await Promise.all([
+      // 抓取前仅拉取近 90 天轻量 URL 池（节省 Supabase Egress），>90 天历史 URL 在入库前通过 IN 精确索引查重拦截
+      const ninetyDaysAgoDateKey = getShanghaiDateKey(
+        new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
+      );
+      const [recentUrlRows, todayRows, todayStatRows] = await Promise.all([
         db
           .select({
             sourceUrl: signalItems.sourceUrl,
             dateKey: signalItems.dateKey,
           })
-          .from(signalItems),
+          .from(signalItems)
+          .where(gte(signalItems.dateKey, ninetyDaysAgoDateKey)),
         db
           .select()
           .from(signalItems)
@@ -372,7 +621,7 @@ async function main() {
 
       existingTodayStat = todayStatRows[0];
 
-      for (const row of allUrlRows) {
+      for (const row of recentUrlRows) {
         if (row.dateKey !== today) {
           historicalUrls.add(row.sourceUrl);
         }
@@ -482,6 +731,29 @@ async function main() {
 
   // 按各信源内部排序执行轮询交错合并（Round-Robin Interleave），杜绝尾部痛点源被切片误伤
   const deduped = interleaveCandidateStreams(rawStreams, 72);
+  if (db && deduped.length > 0) {
+    const uncheckedUrls = Array.from(
+      new Set(
+        deduped
+          .map((d) => d.url)
+          .filter((u) => !todayExistingByUrl.has(u) && !historicalUrls.has(u))
+      )
+    );
+    if (uncheckedUrls.length > 0) {
+      try {
+        const olderMatches = await db
+          .select({ sourceUrl: signalItems.sourceUrl })
+          .from(signalItems)
+          .where(inArray(signalItems.sourceUrl, uncheckedUrls));
+        for (const row of olderMatches) {
+          historicalUrls.add(row.sourceUrl);
+        }
+      } catch (err) {
+        console.warn("⚠️ 历史 URL 精确查重跳过:", formatSafeError(err));
+      }
+    }
+  }
+
   const newlyDistilled: SignalItem[] = [];
   let llmCallIndex = 0;
   let llmAttempted = 0;
@@ -498,6 +770,12 @@ async function main() {
     if (cachedToday) {
       console.log(
         `  ↺ [${i + 1}/${deduped.length}] 复用今日已入库记录 (${raw.sourcePlatform}): ${cachedToday.titleZh.slice(0, 38)}`
+      );
+      continue;
+    }
+    if (historicalUrls.has(raw.url)) {
+      console.log(
+        `  ↺ [${i + 1}/${deduped.length}] 命中 >90 天历史去重池，跳过 LLM (${raw.sourcePlatform}): ${raw.title.slice(0, 38)}`
       );
       continue;
     }
@@ -533,10 +811,24 @@ async function main() {
   }
 
   if (db) {
-    for (const item of newlyDistilled) {
-      await db
-        .insert(signalItems)
-        .values({
+    const upsertBatchSize = 50;
+    for (let offset = 0; offset < newlyDistilled.length; offset += upsertBatchSize) {
+      const chunk = newlyDistilled.slice(offset, offset + upsertBatchSize);
+      const values = chunk.map((item) => {
+        const meta = computePersistedMetadata({
+          id: item.id,
+          titleZh: item.titleZh,
+          titleOrig: item.titleOrig,
+          whatItIs: item.whatItIs,
+          businessSignal: item.businessSignal,
+          indieTakeaway: item.indieTakeaway,
+          metricsBadge: item.metricsBadge,
+          tags: item.tags,
+          sourcePlatform: item.sourcePlatform,
+          sourceSublabel: item.sourceSublabel,
+          translations: item.translations,
+        });
+        return {
           id: item.id,
           dateKey: item.dateKey,
           titleZh: item.titleZh,
@@ -548,6 +840,8 @@ async function main() {
           metricsBadge: item.metricsBadge,
           metricType: item.metricType,
           tags: item.tags,
+          topics: meta.topics,
+          seoSlug: meta.seoSlug,
           translations: item.translations ?? {},
           score: item.score,
           isTopPick: item.isTopPick,
@@ -555,7 +849,12 @@ async function main() {
           sourceSublabel: item.sourceSublabel,
           sourceUrl: item.sourceUrl,
           publishedAt: new Date(item.publishedAt),
-        })
+        };
+      });
+
+      await db
+        .insert(signalItems)
+        .values(values)
         .onConflictDoUpdate({
           target: signalItems.sourceUrl,
           set: {
@@ -567,6 +866,8 @@ async function main() {
             metricsBadge: sql`excluded.metrics_badge`,
             metricType: sql`excluded.metric_type`,
             tags: sql`excluded.tags`,
+            topics: sql`excluded.topics`,
+            seoSlug: sql`excluded.seo_slug`,
             translations: sql`excluded.translations`,
             score: sql`excluded.score`,
             isTopPick: sql`excluded.is_top_pick`,
@@ -666,6 +967,7 @@ async function main() {
       newlyDistilled.length > 0 || !existingTodayStat;
 
     if (shouldRefreshWebAndSearch) {
+      await backfillSignalMetadataAndHubStats(db, { fullScan: false });
       const recentDateRows = await db
         .select({ dateKey: dailyStats.dateKey })
         .from(dailyStats)
@@ -702,6 +1004,8 @@ async function main() {
         newlyDistilled.length > 0 ? newlyDistilled : todayAllItems
       );
     }
+
+    await cleanupExpiredPendingSubscribers(db);
   } else {
     console.log(
       `ℹ️ 当前未配置 DATABASE_URL，本次抓取已完成验证（新增四语种提炼 ${newlyDistilled.length} 条）。`
@@ -726,7 +1030,7 @@ async function triggerOnDemandRevalidate(
     previousDateKey,
     hubTargets
   );
-  const affectedUrls = affectedPaths.map((p) => `${siteUrl}${p}`);
+  const affectedUrls = expandEdgePurgeUrls(siteUrl, affectedPaths);
   let workerHandledZonePurge = false;
 
   const secret = process.env.REVALIDATE_SECRET?.trim();
@@ -842,6 +1146,24 @@ async function pingIndexNow(dateKey: string, syncedItems: SignalItem[] = []) {
     }
   } catch {
     // IndexNow 推送失败不影响主流程
+  }
+}
+
+async function cleanupExpiredPendingSubscribers(
+  db: NonNullable<ReturnType<typeof getDb>>
+) {
+  try {
+    const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
+    await db
+      .delete(newsletterSubscribers)
+      .where(
+        and(
+          eq(newsletterSubscribers.status, "pending"),
+          lt(newsletterSubscribers.updatedAt, cutoff)
+        )
+      );
+  } catch (err) {
+    console.warn("⚠️ 清理超时未确认订阅行跳过:", formatSafeError(err));
   }
 }
 

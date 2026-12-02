@@ -28,6 +28,7 @@ import {
   MORNING_PRIMARY_CRON,
   US_NIGHT_PDT_CRON,
   US_NIGHT_PST_CRON,
+  WINDOWED_RECONCILE_CRON,
 } from "../src/lib/sync-schedule";
 import { middleware } from "../src/middleware";
 import {
@@ -552,11 +553,11 @@ test("security CSP header allows *.clarity.ms scripts", async () => {
   );
 });
 
-test("radar-cron GitHub Actions workflow uses hourly quota-safe reconciliation + pre-checkout gate", () => {
+test("radar-cron GitHub Actions workflow uses windowed quota-safe reconciliation + pre-checkout gate", () => {
   const yml = readFileSync(".github/workflows/radar-cron.yml", "utf8");
   assert.ok(
-    yml.includes(`cron: '${HOURLY_RECONCILE_CRON}'`),
-    "hourly odd-minute reconciliation cron present"
+    yml.includes(`cron: '${WINDOWED_RECONCILE_CRON}'`),
+    "windowed odd-minute reconciliation cron present"
   );
   assert.ok(yml.includes("workflow_dispatch:"), "manual trigger enabled");
   assert.ok(yml.includes("group: daily-radar-sync"), "concurrency group configured");
@@ -655,11 +656,11 @@ test("sync-schedule DST gate and incremental deduplication planner cover winter/
   });
   assert.equal(manualGate.shouldRun, true);
 
-  // 3b. Hourly quota-safe reconciliation (23 * * * *) across 24h windows
+  // 3b. Windowed & hourly quota-safe reconciliation across 24h windows
   // Morning 07:23 BJT (23:23 UTC) -> runs primary
   const hourlyMorningPrimary = evaluateScheduleGate({
     eventName: "schedule",
-    scheduleCron: HOURLY_RECONCILE_CRON,
+    scheduleCron: WINDOWED_RECONCILE_CRON,
     now: new Date("2026-11-24T23:23:00Z"),
   });
   assert.equal(hourlyMorningPrimary.shouldRun, true);

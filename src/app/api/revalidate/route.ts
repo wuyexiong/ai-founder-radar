@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getRequestWorkerOrigin, isWorkersRuntime } from "@/db";
 import { getSiteUrl, LOCALES } from "@/i18n/config";
 import {
+  expandEdgePurgeUrls,
   purgeCloudflareZoneUrls,
   purgeEdgeCachePaths,
 } from "@/lib/edge-cache";
@@ -115,11 +116,11 @@ export async function POST(request: NextRequest) {
   const hostOrigin = hostHeader ? `https://${hostHeader}` : "";
   const purgePathList = prioritizePurgePaths(Array.from(concretePurgePaths));
 
-  // 1. 先执行全局 Cloudflare Zone Purge（每次仅消耗 1~2 次 fetch 子请求），避免被 caches.default.delete 耗尽 50 子请求额度
+  // 1. 先执行全局 Cloudflare Zone Purge（同步展开裸 URL 与 ?__cv=3 / ?__afr_rep=rsc&__cv=3 版本化 Key，每次仅消耗少量 fetch 子请求）
   const zoneTargetPaths =
     hasTargetedTopics && hasTargetedSources ? purgePathList : paths;
   const zonePurge = await purgeCloudflareZoneUrls({
-    urls: zoneTargetPaths.map((p) => `${siteUrl}${p}`),
+    urls: expandEdgePurgeUrls(siteUrl, zoneTargetPaths),
   });
 
   // 2. 在剩余子请求预算内清理当前边缘节点的 caches.default（Cloudflare Workers Free 单次调用上限 50 子请求）

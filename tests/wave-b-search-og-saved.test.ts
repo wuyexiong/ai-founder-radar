@@ -31,6 +31,7 @@ import {
   getAllAvailableDates,
   getRadarPayload,
   RECENT_CORPUS_CACHE_LIMIT,
+  resetSearchRateLimitForTests,
   searchSignalsCorpus,
 } from "../src/lib/signals-repo";
 import { middleware } from "../src/middleware";
@@ -61,6 +62,8 @@ function makeSignalRow(
     metricsBadge: overrides.metricsBadge ?? "$8k MRR",
     metricType: overrides.metricType ?? "revenue",
     tags: overrides.tags ?? ["#MicroSaaS"],
+    topics: overrides.topics ?? [],
+    seoSlug: overrides.seoSlug ?? "",
     translations: overrides.translations ?? {
       en: {
         title: overrides.titleOrig ?? `Mock SaaS Signal #${idx}`,
@@ -169,12 +172,14 @@ describe("Package B: Full-Corpus Search API, Dynamic Safe OG Renderer & Saved Va
     resetOfflineTestGuard();
     setDbForTests(null);
     clearSignalsRepoMemoryCache();
+    resetSearchRateLimitForTests();
   });
 
   afterEach(() => {
     setDbForTests(null);
     resetOfflineTestGuard();
     clearSignalsRepoMemoryCache();
+    resetSearchRateLimitForTests();
   });
 
   describe("1. Cross-Day Full-Corpus Search API (/api/signals/search & searchSignalsCorpus)", () => {

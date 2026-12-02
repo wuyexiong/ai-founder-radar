@@ -219,9 +219,12 @@ async function callGeminiPrompt<T>(
             "x-goog-api-key": apiKey,
           },
           body: JSON.stringify({
+            system_instruction: {
+              parts: [{ text: systemPrompt }],
+            },
             contents: [
               {
-                parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
+                parts: [{ text: userPrompt }],
               },
             ],
             generationConfig: {

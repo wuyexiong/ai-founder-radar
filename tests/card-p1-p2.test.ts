@@ -576,6 +576,8 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           metricsBadge: "$5k MRR",
           metricType: "revenue",
           tags: ["#MicroSaaS"],
+          topics: [],
+          seoSlug: "",
           translations: {},
           score: 8.1,
           isTopPick: false,
@@ -599,6 +601,8 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         metricsBadge: "$19k MRR",
         metricType: "revenue",
         tags: ["#Stripe"],
+        topics: [],
+        seoSlug: "",
         translations: {
           en: {
             title: "Early Archive SaaS Case",

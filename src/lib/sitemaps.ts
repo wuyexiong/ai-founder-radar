@@ -4,7 +4,10 @@ import { escapeXml } from "@/lib/feeds";
 import {
   getAllAvailableDates,
   getIndexableSignalEntries,
+  getIndexableSignalEntriesSlice,
+  getIndexableSignalShardSummary,
   getSeoHubIndex,
+  SITEMAP_SIGNALS_LIMIT,
   type HubDirectory,
   type IndexableSignalEntry,
 } from "@/lib/signals-repo";
@@ -188,10 +191,10 @@ function buildSignalSliceEntries(
 }
 
 export async function listSitemapShards(): Promise<SitemapShardDescriptor[]> {
-  const [dates, hubIndex, indexedSignals] = await Promise.all([
+  const [dates, hubIndex, shardSummary] = await Promise.all([
     getAllAvailableDates(),
     getSeoHubIndex(),
-    getIndexableSignalEntries(),
+    getIndexableSignalShardSummary(SIGNAL_SITEMAP_SHARD_SIZE),
   ]);
   const now = new Date();
   const latestDateMod = parseSafeLastMod(dates[0], now);
@@ -218,6 +221,23 @@ export async function listSitemapShards(): Promise<SitemapShardDescriptor[]> {
     });
   }
 
+  if (shardSummary !== null) {
+    const cappedTotal = Math.min(shardSummary.totalCount, SITEMAP_SIGNALS_LIMIT);
+    const totalSignalPages = Math.ceil(cappedTotal / SIGNAL_SITEMAP_SHARD_SIZE);
+    for (let page = 0; page < totalSignalPages; page += 1) {
+      shards.push({
+        id: `signals-${page}`,
+        filename: `signals-${page}.xml`,
+        lastModified: parseSafeLastMod(
+          shardSummary.shardDates[page],
+          latestDateMod
+        ),
+      });
+    }
+    return shards;
+  }
+
+  const indexedSignals = await getIndexableSignalEntries();
   const totalSignalPages = Math.ceil(
     indexedSignals.length / SIGNAL_SITEMAP_SHARD_SIZE
   );
@@ -263,10 +283,12 @@ export async function buildSitemapShardEntries(
   if (sigMatch) {
     const pageIdx = Number.parseInt(sigMatch[1], 10);
     if (!Number.isSafeInteger(pageIdx) || pageIdx < 0) return null;
-    const indexedSignals = await getIndexableSignalEntries();
     const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
-    if (start >= indexedSignals.length) return null;
-    const slice = indexedSignals.slice(start, start + SIGNAL_SITEMAP_SHARD_SIZE);
+    const slice = await getIndexableSignalEntriesSlice(
+      start,
+      SIGNAL_SITEMAP_SHARD_SIZE
+    );
+    if (slice.length === 0) return null;
     return buildSignalSliceEntries(siteUrl, slice, now);
   }
 

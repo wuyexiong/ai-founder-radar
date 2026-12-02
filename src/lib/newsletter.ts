@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
-import type { getDb } from "@/db";
+import { getNativeFetch, type getDb } from "@/db";
 import { newsletterSubscribers } from "@/db/schema";
 import { getSiteUrl, isValidLocale, type Locale } from "@/i18n/config";
 import { toSafeHttpUrl } from "@/lib/utils";
@@ -20,6 +20,9 @@ const EMAIL_RE =
 const DEFAULT_FROM = "AI Founder Radar <digest@radar.aibuildon.com>";
 
 export const RESEND_BATCH_SIZE = 100;
+export const RESEND_FREE_DAILY_CAP = 100;
+export const DEFAULT_DAILY_DIGEST_CAP = 80;
+export const MAX_DAILY_CONFIRM_EMAILS = 20;
 export const CONFIRM_RESEND_COOLDOWN_MS = 15 * 60 * 1000;
 export const CONFIRM_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 export const SUBSCRIBE_RATE_WINDOW_MS = 10 * 60 * 1000;
@@ -141,7 +144,8 @@ async function sendResendEmail(params: {
   if (!apiKey) return false;
 
   try {
-    const res = await fetch("https://api.resend.com/emails", {
+    const nativeFetch = getNativeFetch();
+    const res = await nativeFetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -184,7 +188,8 @@ async function sendResendBatchEmails(
   if (!apiKey) return false;
 
   try {
-    const res = await fetch("https://api.resend.com/emails/batch", {
+    const nativeFetch = getNativeFetch();
+    const res = await nativeFetch("https://api.resend.com/emails/batch", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -597,12 +602,20 @@ export async function sendDailyNewsletterDigests(params: {
   summaryTranslations?: SummaryTranslations;
   rateLimitDelayMs?: number;
   batchSize?: number;
+  dailyCap?: number;
 }): Promise<void> {
   const { db, dateKey, allItems, summaryNote, summaryTranslations } = params;
   const rateLimitDelayMs = params.rateLimitDelayMs ?? 550;
   const batchSize = Math.min(
     RESEND_BATCH_SIZE,
     Math.max(1, Math.floor(params.batchSize ?? RESEND_BATCH_SIZE))
+  );
+  const effectiveCap = Math.max(
+    1,
+    Math.min(
+      RESEND_FREE_DAILY_CAP,
+      Math.floor(params.dailyCap ?? DEFAULT_DAILY_DIGEST_CAP)
+    )
   );
 
   if (!hasResendConfigured()) {
@@ -623,15 +636,36 @@ export async function sendDailyNewsletterDigests(params: {
     .from(newsletterSubscribers)
     .where(eq(newsletterSubscribers.status, "active"));
 
-  const pending = activeSubscribers.filter(
+  const unsent = activeSubscribers.filter(
     (sub) => sub.lastSentDate !== dateKey
   );
 
-  if (pending.length === 0) {
+  if (unsent.length === 0) {
     console.log(
       `📬 邮件早报检查完成（活跃已确认订阅者 ${activeSubscribers.length} 人，今日均已发送或暂无订阅者）。`
     );
     return;
+  }
+
+  const pending =
+    unsent.length > effectiveCap
+      ? [...unsent]
+          .sort((a, b) => {
+            const aDate = a.lastSentDate ?? "";
+            const bDate = b.lastSentDate ?? "";
+            if (aDate !== bDate) return aDate.localeCompare(bDate);
+            const aCreated =
+              a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
+            const bCreated =
+              b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
+            return aCreated - bCreated;
+          })
+          .slice(0, effectiveCap)
+      : unsent;
+  if (unsent.length > effectiveCap) {
+    console.warn(
+      `⚠️ 待发订阅者 ${unsent.length} 人已超过每日群发安全上限 (${effectiveCap} 封，为确认信预留 ${RESEND_FREE_DAILY_CAP - effectiveCap} 封缓冲)，本轮按最早未发日期公平轮发 ${pending.length} 封。`
+    );
   }
 
   const topItems = [...allItems].sort((a, b) => b.score - a.score).slice(0, 5);

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSiteUrl, isValidLocale, LOCALES } from "@/i18n/config";
 import { buildLlmsFullTxt } from "@/lib/feeds";
 import {
-  getRadarPayload,
+  getLatestDailyOverview,
   getRecentLocalizedSignals,
   getSeoHubIndex,
 } from "@/lib/signals-repo";
@@ -23,16 +23,16 @@ export async function GET(
   }
 
   const siteUrl = getSiteUrl();
-  const [payload, recent, hubDirectory] = await Promise.all([
-    getRadarPayload(locale),
+  const [overview, recent, hubDirectory] = await Promise.all([
+    getLatestDailyOverview(locale),
     getRecentLocalizedSignals(locale, 50),
     getSeoHubIndex(),
   ]);
 
   const body = buildLlmsFullTxt({
     siteUrl,
-    latestDateKey: recent.latestDateKey || payload.activeDate,
-    overview: payload.overview,
+    latestDateKey: recent.latestDateKey || overview.dateKey,
+    overview,
     items: recent.items,
     hubDirectory,
     locale,

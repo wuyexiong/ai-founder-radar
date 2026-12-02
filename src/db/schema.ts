@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   doublePrecision,
@@ -25,6 +26,11 @@ export const signalItems = pgTable(
     metricsBadge: text("metrics_badge").notNull(),
     metricType: text("metric_type").notNull(), // revenue | heat | pain
     tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    topics: text("topics")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    seoSlug: text("seo_slug").notNull().default(""),
     translations: jsonb("translations")
       .$type<SignalTranslations>()
       .notNull()
@@ -39,10 +45,40 @@ export const signalItems = pgTable(
   },
   (table) => [
     uniqueIndex("signal_items_source_url_idx").on(table.sourceUrl),
-    index("signal_items_date_key_idx").on(table.dateKey),
     index("signal_items_date_score_idx").on(table.dateKey, table.score),
-    index("signal_items_category_idx").on(table.category),
-    index("signal_items_source_platform_idx").on(table.sourcePlatform),
+    index("signal_items_category_date_score_idx").on(
+      table.category,
+      table.dateKey,
+      table.score
+    ),
+    index("signal_items_platform_date_score_idx").on(
+      table.sourcePlatform,
+      table.dateKey,
+      table.score
+    ),
+    index("signal_items_topics_gin_idx").using("gin", table.topics),
+    index("signal_items_revenue_score_date_idx")
+      .on(table.score, table.dateKey)
+      .where(sql`${table.category} = 'revenue' OR ${table.metricType} = 'revenue'`),
+    index("signal_items_indexable_date_score_idx")
+      .on(table.dateKey, table.score)
+      .where(sql`${table.score} >= 6.3`),
+  ]
+).enableRLS();
+
+export const hubStats = pgTable(
+  "hub_stats",
+  {
+    hubKey: text("hub_key").primaryKey(), // "topic:<slug>" | "source:<platform>"
+    kind: text("kind").notNull(), // "topic" | "source"
+    slug: text("slug").notNull(),
+    signalCount: integer("signal_count").notNull().default(0),
+    revenueCount: integer("revenue_count").notNull().default(0),
+    lastModifiedDate: text("last_modified_date").notNull().default(""),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("hub_stats_kind_count_idx").on(table.kind, table.signalCount),
   ]
 ).enableRLS();
 
