@@ -84,6 +84,7 @@ export function middleware(request: NextRequest) {
     pathname === "/llms.txt" ||
     pathname === "/llms-full.txt" ||
     pathname === "/favicon.ico" ||
+    pathname === "/afr-native.js" ||
     pathname === "/8f4c2e91b7d34a60c5e81239fa047b6d.txt" ||
     pathname === "/og" ||
     pathname.startsWith("/og/") ||
@@ -201,6 +202,6 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|_vinext/|assets/|favicon\\.ico|robots\\.txt|sitemap\\.xml|sitemaps/|manifest\\.webmanifest|llms(?:-full)?\\.txt|api/|og(?:/|$)|og-card|md(?:/|$)|opengraph-image|icon|apple-icon).*)",
+    "/((?!_next/static|_next/image|_vinext/|assets/|favicon\\.ico|afr-native\\.js|robots\\.txt|sitemap\\.xml|sitemaps/|manifest\\.webmanifest|llms(?:-full)?\\.txt|api/|og(?:/|$)|og-card|md(?:/|$)|opengraph-image|icon|apple-icon).*)",
   ],
 };

@@ -16,6 +16,7 @@ import {
   getRecentLocalizedSignals,
   getSeoHubIndex,
   getSignalDetailPayload,
+  isWorkerProdRuntime,
 } from "@/lib/signals-repo";
 import {
   buildSitemapShardEntries,
@@ -126,7 +127,8 @@ async function renderLocalizedFeedResponse(
   isHead: boolean
 ): Promise<Response> {
   const siteUrl = getSiteUrl();
-  const { latestDateKey, items } = await getRecentLocalizedSignals(locale, 40);
+  const limit = isWorkerProdRuntime() ? 25 : 40;
+  const { latestDateKey, items } = await getRecentLocalizedSignals(locale, limit);
   const xml = buildRssFeedXml({
     siteUrl,
     locale,
@@ -170,9 +172,10 @@ async function renderLlmsFullTxtResponse(
 ): Promise<Response> {
   const targetLocale: Locale = locale ?? "en";
   const siteUrl = getSiteUrl();
+  const limit = isWorkerProdRuntime() ? 30 : 50;
   const [overview, recent, hubDirectory] = await Promise.all([
     getLatestDailyOverview(targetLocale),
-    getRecentLocalizedSignals(targetLocale, 50),
+    getRecentLocalizedSignals(targetLocale, limit),
     getSeoHubIndex(),
   ]);
   const body = buildLlmsFullTxt({

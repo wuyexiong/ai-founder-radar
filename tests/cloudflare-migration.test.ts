@@ -313,7 +313,7 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
   });
 
   it("3. enforces Edge Cache TTL tiers, UTM cache-key normalization, caches.default purge, and <=30 batched Cloudflare Zone Purge", async () => {
-    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "5");
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "7");
 
     // 30-day tier: signal detail, .md twin, daily archive
     const sigHtmlPolicy = resolveEdgeCachePolicy(

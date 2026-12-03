@@ -472,7 +472,7 @@ function mapDbRowToRawRecord(
   };
 }
 
-function isWorkerProdRuntime(): boolean {
+export function isWorkerProdRuntime(): boolean {
   if (workerProdRuntimeTestOverride !== null) {
     return workerProdRuntimeTestOverride;
   }
@@ -3136,6 +3136,7 @@ export const getSignalDetailPayload = cache(
         }
 
         let relatedRows: NarrowDbRow[] = [];
+        const relatedLimit = isWorkerProdRuntime() ? 4 : 6;
         try {
           const queried = await runWithCorpusCache(
             `afr-signal-related-v1:${targetRecord.id}:${locale}`,
@@ -3150,7 +3151,7 @@ export const getSignalDetailPayload = cache(
                   )
                 )
                 .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-                .limit(6),
+                .limit(relatedLimit),
             { skipPersistentCache: true }
           );
           relatedRows = queried as NarrowDbRow[];
@@ -3160,7 +3161,7 @@ export const getSignalDetailPayload = cache(
 
         const relatedRecords = relatedRows
           .filter((row) => row.id !== targetRecord.id)
-          .slice(0, 6)
+          .slice(0, relatedLimit)
           .map((row) =>
             mapNarrowDbRowToRawRecord(row, locale, { skipTopics: true })
           );

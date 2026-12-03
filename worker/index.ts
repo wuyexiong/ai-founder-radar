@@ -1,4 +1,5 @@
 import handler from "vinext/server/app-router-entry";
+import assetsManifest from "virtual:vite-rsc/assets-manifest";
 import {
   didRequestUseDegradedFallback,
   markMaterializedResponse,
@@ -24,8 +25,13 @@ import {
   executeWatchdogCheck,
   resolveScheduledWatchdogMode,
 } from "../src/lib/watchdog";
+import { resolveWorkerNativeHtmlResponse } from "../src/lib/worker-native-html";
 import { resolveWorkerNativeTextResponse } from "../src/lib/worker-native-routes";
 import { prefersMarkdownOverHtml } from "../src/middleware";
+
+const WORKER_CSS_HREFS: readonly string[] =
+  assetsManifest?.serverResources?.["src/app/(localized)/[locale]/layout.tsx"]
+    ?.css ?? [];
 
 const VINEXT_ORIG_FETCH_KEY = Symbol.for("vinext.fetchCache.originalFetch");
 const rawWorkerFetch =
@@ -62,6 +68,7 @@ const ALLOWED_OUTER_FIRST_SEGMENTS = new Set([
   "feed.xml",
   "rss.xml",
   "favicon.ico",
+  "afr-native.js",
   "8f4c2e91b7d34a60c5e81239fa047b6d.txt",
   "og",
   "md",
@@ -306,6 +313,11 @@ export default {
             const nativeTextResponse =
               await resolveWorkerNativeTextResponse(request);
             if (nativeTextResponse) return nativeTextResponse;
+            const nativeHtmlResponse = await resolveWorkerNativeHtmlResponse(
+              request,
+              { cssHrefs: WORKER_CSS_HREFS }
+            );
+            if (nativeHtmlResponse) return nativeHtmlResponse;
             const preStreamSignal = await resolvePreStreamSignalResponse(request);
             if (preStreamSignal) return preStreamSignal;
             return await handler.fetch(request, env, ctx);

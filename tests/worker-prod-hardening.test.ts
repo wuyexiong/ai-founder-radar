@@ -41,6 +41,7 @@ import {
   WORKER_DAILY_DISPLAY_ITEMS_LIMIT,
   WORKER_HUB_DISPLAY_ITEMS_LIMIT,
 } from "../src/lib/signals-repo";
+import { resolveWorkerNativeHtmlResponse } from "../src/lib/worker-native-html";
 import { resolveWorkerNativeTextResponse } from "../src/lib/worker-native-routes";
 import type { SignalTranslations } from "../src/types/signal";
 import { resetOfflineTestGuard } from "./helpers/env-guard";
@@ -893,5 +894,172 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
     });
     assert.equal(budgetOut.attempted, 2);
     assert.equal(budgetOut.skippedByBudget, 2);
+  });
+
+  it("7. renders Worker-native HTML SSR directly for about/privacy/signal/topic/source/daily while delegating /en and RSC: 1", async () => {
+    const cssHrefs = ["/_next/static/css/test.css"];
+    const radar = await getRadarPayload("en");
+    assert.ok(radar.items.length > 0);
+    const sampleItem = radar.items[0]!;
+    const canonicalSlug = sampleItem.slug || sampleItem.id;
+    const validDate = radar.activeDate;
+
+    // 1. Delegates /, /en, RSC: 1, Accept: text/markdown, and .md
+    assert.equal(
+      await resolveWorkerNativeHtmlResponse(
+        new Request("https://radar.aibuildon.com/en"),
+        { cssHrefs }
+      ),
+      null
+    );
+    assert.equal(
+      await resolveWorkerNativeHtmlResponse(
+        new Request(`https://radar.aibuildon.com/en/signal/${canonicalSlug}?_rsc=1`, {
+          headers: { rsc: "1", accept: "text/x-component" },
+        }),
+        { cssHrefs }
+      ),
+      null
+    );
+    assert.equal(
+      await resolveWorkerNativeHtmlResponse(
+        new Request(`https://radar.aibuildon.com/en/signal/${canonicalSlug}`, {
+          headers: { accept: "text/markdown" },
+        }),
+        { cssHrefs }
+      ),
+      null
+    );
+
+    // 2. /about and /privacy (zero DB, 200 HTML, zero CJK on en, CSP + CSS + script + JSON-LD)
+    for (const p of ["/en/about", "/en/privacy", "/zh-TW/privacy"]) {
+      const res = await resolveWorkerNativeHtmlResponse(
+        new Request(`https://radar.aibuildon.com${p}`),
+        { cssHrefs }
+      );
+      assert.ok(res, `Expected native HTML response for ${p}`);
+      assert.equal(res.status, 200);
+      assert.equal(isMaterializedResponse(res), true);
+      assert.ok(res.headers.get("content-type")?.includes("text/html"));
+      assert.ok(res.headers.get("content-security-policy")?.includes("https://*.clarity.ms"));
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      const html = await res.text();
+      assert.ok(html.includes('href="/_next/static/css/test.css"'));
+      assert.ok(html.includes('src="/afr-native.js"'));
+      assert.ok(html.includes('type="application/ld+json"'));
+      assert.ok(html.endsWith("</html>"));
+      if (p.startsWith("/en/")) {
+        assert.equal(CJK_RE.test(html), false, `EN page ${p} must not leak CJK`);
+      }
+    }
+
+    // 3. HEAD request returns empty body with headers preserved
+    const headRes = await resolveWorkerNativeHtmlResponse(
+      new Request("https://radar.aibuildon.com/en/about", { method: "HEAD" }),
+      { cssHrefs }
+    );
+    assert.ok(headRes);
+    assert.equal(headRes.status, 200);
+    assert.equal(await headRes.text(), "");
+
+    // 4. Signal detail canonical 200, legacy short-link 308 (preserving query string), and invalid 404
+    const sigRes = await resolveWorkerNativeHtmlResponse(
+      new Request(`https://radar.aibuildon.com/en/signal/${canonicalSlug}`),
+      { cssHrefs }
+    );
+    assert.ok(sigRes);
+    assert.equal(sigRes.status, 200);
+    assert.equal(isMaterializedResponse(sigRes), true);
+    const sigHtml = await sigRes.text();
+    assert.ok(sigHtml.includes('id="fact-sheet"'));
+    assert.ok(sigHtml.includes('id="faq"'));
+    assert.equal(CJK_RE.test(sigHtml), false);
+
+    if (canonicalSlug !== sampleItem.id) {
+      const legacyRes = await resolveWorkerNativeHtmlResponse(
+        new Request(
+          `https://radar.aibuildon.com/zh/signal/${sampleItem.id}?utm_source=test`
+        ),
+        { cssHrefs }
+      );
+      assert.ok(legacyRes);
+      assert.equal(legacyRes.status, 308);
+      assert.equal(isMaterializedResponse(legacyRes), true);
+      assert.equal(
+        legacyRes.headers.get("location"),
+        `/zh/signal/${encodeURIComponent(canonicalSlug)}?utm_source=test`
+      );
+    }
+
+    const sig404 = await resolveWorkerNativeHtmlResponse(
+      new Request("https://radar.aibuildon.com/en/signal/sig-nonexistent999"),
+      { cssHrefs }
+    );
+    assert.ok(sig404);
+    assert.equal(sig404.status, 404);
+    assert.equal(isMaterializedResponse(sig404), true);
+
+    // 5. Topic Hub, Source Hub, Daily Archive 200 & 404
+    const topicSlug = sampleItem.topics?.[0] ?? "ai-agents";
+    const topicRes = await resolveWorkerNativeHtmlResponse(
+      new Request(`https://radar.aibuildon.com/en/topic/${topicSlug}`),
+      { cssHrefs }
+    );
+    assert.ok(topicRes);
+    assert.equal(topicRes.status, 200);
+    const topicHtml = await topicRes.text();
+    assert.ok(topicHtml.includes("<table"));
+    assert.equal(CJK_RE.test(topicHtml), false);
+
+    const topic404 = await resolveWorkerNativeHtmlResponse(
+      new Request("https://radar.aibuildon.com/en/topic/not-a-topic"),
+      { cssHrefs }
+    );
+    assert.ok(topic404);
+    assert.equal(topic404.status, 404);
+
+    const sourceRes = await resolveWorkerNativeHtmlResponse(
+      new Request(`https://radar.aibuildon.com/en/source/${sampleItem.sourcePlatform}`),
+      { cssHrefs }
+    );
+    assert.ok(sourceRes);
+    assert.equal(sourceRes.status, 200);
+    assert.equal(CJK_RE.test(await sourceRes.text()), false);
+
+    const source404 = await resolveWorkerNativeHtmlResponse(
+      new Request("https://radar.aibuildon.com/en/source/not-a-source"),
+      { cssHrefs }
+    );
+    assert.ok(source404);
+    assert.equal(source404.status, 404);
+
+    const dailyRes = await resolveWorkerNativeHtmlResponse(
+      new Request(`https://radar.aibuildon.com/en/daily/${validDate}`),
+      { cssHrefs }
+    );
+    assert.ok(dailyRes);
+    assert.equal(dailyRes.status, 200);
+    assert.equal(CJK_RE.test(await dailyRes.text()), false);
+
+    const daily404 = await resolveWorkerNativeHtmlResponse(
+      new Request("https://radar.aibuildon.com/en/daily/2020-01-01"),
+      { cssHrefs }
+    );
+    assert.ok(daily404);
+    assert.equal(daily404.status, 404);
+
+    // 6. Verify wiring in worker/index.ts and static client script presence
+    const workerSrc = readFileSync(
+      resolve(process.cwd(), "worker/index.ts"),
+      "utf8"
+    );
+    assert.ok(workerSrc.includes("resolveWorkerNativeHtmlResponse"));
+    assert.ok(workerSrc.includes('"afr-native.js"'));
+    const nativeJs = readFileSync(
+      resolve(process.cwd(), "public/afr-native.js"),
+      "utf8"
+    );
+    assert.ok(nativeJs.includes("/api/newsletter/subscribe"));
+    assert.ok(nativeJs.includes("/api/feedback"));
   });
 });
