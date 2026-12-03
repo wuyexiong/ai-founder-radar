@@ -252,14 +252,45 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   return { cacheable: false, cacheControl: "no-store" };
 }
 
-export const EDGE_CACHE_SCHEMA_VERSION = "8";
+export const EDGE_CACHE_SCHEMA_VERSION = "7";
+
+/**
+ * 表示层发生不兼容升级时，只对**受影响的路径族**抬升版本号，而非全局抬升：
+ * - 全局抬升会让 30 天档的 `/[locale]/signal/[id]`、`/daily/[date]` 等归档页一并变为不可达，
+ *   等价于一次隐性 mass-purge，违反"绝不 mass-purge 归档页"的黄金原则 2；
+ * - 因此首页 `/[locale]` 从 React SSR 切换到 Worker 原生渲染时，仅对首页使用 `v8`，
+ *   其余路由继续复用 `v7` 的既有热缓存（它们的 HTML 产物本次并未改变）。
+ */
+export const EDGE_CACHE_HOME_SCHEMA_VERSION = "8";
+
+const LOCALIZED_HOME_PATH_RE = /^\/([^/]+)$/;
+
+function isLocalizedHomePath(pathname: string): boolean {
+  // `/en/` 与 `/en` 属同一页面族，必须落到同一版本号，否则抬版后旧 key 会残留 12h
+  const normalized =
+    pathname.length > 1 && pathname.endsWith("/")
+      ? pathname.slice(0, -1)
+      : pathname;
+  const match = LOCALIZED_HOME_PATH_RE.exec(normalized);
+  return Boolean(match && isValidLocale(match[1]));
+}
+
+/**
+ * 解析某条路径应使用的缓存 Schema 版本号（读写与清理必须走同一函数，否则会清错 key）。
+ */
+export function resolveEdgeCacheSchemaVersion(pathname: string): string {
+  return isLocalizedHomePath(pathname)
+    ? EDGE_CACHE_HOME_SCHEMA_VERSION
+    : EDGE_CACHE_SCHEMA_VERSION;
+}
 
 /**
  * 为 `caches.default` 读写附加内部缓存 Schema 版本号，隔离不同表示层升级且彻底消除旧缓存污染。
+ * 版本号按路径族解析：首页族独立抬版，归档页族保持基线版本以免被连带失效。
  */
 export function toVersionedEdgeCacheRequest(cacheKeyRequest: Request): Request {
   const url = new URL(cacheKeyRequest.url);
-  url.searchParams.set("__cv", EDGE_CACHE_SCHEMA_VERSION);
+  url.searchParams.set("__cv", resolveEdgeCacheSchemaVersion(url.pathname));
   return new Request(url.toString(), { method: "GET" });
 }
 
@@ -288,8 +319,9 @@ function getPurgeVariantsForPath(
 
 /**
  * 将逻辑路径展开为 Cloudflare Zone Purge 所需的完整 URL 列表：
- * - 同时包含裸路径（供外层 CDN / 显式扩展名命中）与 Worker 内部 `caches.default` 使用的版本化表示层 Key（`?__cv=3`、`?__afr_rep=rsc&__cv=3` 等），
- *   确保全球 300+ 机房在 `radar:sync` 后同步失效，杜绝仅清裸 URL 导致的 12h~30d 旧缓存残留。
+ * - 同时包含裸路径（供外层 CDN / 显式扩展名命中）与 Worker 内部 `caches.default` 使用的版本化表示层 Key
+ *   （首页族 `?__cv=8`、其余路径族 `?__cv=7`，以及 `?__afr_rep=rsc` 变体），确保全球 300+ 机房在 `radar:sync` 后同步失效，
+ *   杜绝仅清裸 URL 导致的 12h~30d 旧缓存残留。
  */
 export function expandEdgePurgeUrls(
   siteUrl: string,

@@ -20,6 +20,7 @@ import {
 import type { signalItems } from "../src/db/schema";
 import { LOCALES } from "../src/i18n/config";
 import {
+  EDGE_CACHE_HOME_SCHEMA_VERSION,
   EDGE_CACHE_SCHEMA_VERSION,
   EDGE_TTL_12_HOURS,
   EDGE_TTL_30_DAYS,
@@ -31,6 +32,7 @@ import {
   purgeCloudflareZoneUrls,
   purgeEdgeCachePaths,
   resolveEdgeCachePolicy,
+  resolveEdgeCacheSchemaVersion,
   setEdgeCacheForTests,
   type EdgeCacheLike,
 } from "../src/lib/edge-cache";
@@ -313,7 +315,17 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
   });
 
   it("3. enforces Edge Cache TTL tiers, UTM cache-key normalization, caches.default purge, and <=30 batched Cloudflare Zone Purge", async () => {
+    // 归档页族保持基线版本，首页族独立抬版：避免表示层升级时把 30 天档归档页连带失效
     assert.equal(EDGE_CACHE_SCHEMA_VERSION, "7");
+    assert.equal(EDGE_CACHE_HOME_SCHEMA_VERSION, "8");
+    assert.equal(resolveEdgeCacheSchemaVersion("/en"), "8");
+    assert.equal(resolveEdgeCacheSchemaVersion("/zh-TW"), "8");
+    assert.equal(
+      resolveEdgeCacheSchemaVersion("/en/signal/sample-app-sig-1234567890ab"),
+      "7"
+    );
+    assert.equal(resolveEdgeCacheSchemaVersion("/en/daily/2026-12-02"), "7");
+    assert.equal(resolveEdgeCacheSchemaVersion("/sitemap.xml"), "7");
 
     // 30-day tier: signal detail, .md twin, daily archive
     const sigHtmlPolicy = resolveEdgeCachePolicy(
@@ -804,9 +816,9 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
       for (const loc of LOCALES) {
         assert.ok(
           batchFiles[0].includes(
-            `https://radar.aibuildon.com/${loc}?__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+            `https://radar.aibuildon.com/${loc}?__cv=${EDGE_CACHE_HOME_SCHEMA_VERSION}`
           ),
-          `Expected /${loc}?__cv=${EDGE_CACHE_SCHEMA_VERSION} in Batch #1`
+          `Expected /${loc}?__cv=${EDGE_CACHE_HOME_SCHEMA_VERSION} in Batch #1`
         );
       }
     } finally {
@@ -1276,12 +1288,12 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     assert.ok(expanded.includes("https://radar.aibuildon.com/en"));
     assert.ok(
       expanded.includes(
-        `https://radar.aibuildon.com/en?__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+        `https://radar.aibuildon.com/en?__cv=${EDGE_CACHE_HOME_SCHEMA_VERSION}`
       )
     );
     assert.ok(
       expanded.includes(
-        `https://radar.aibuildon.com/en?__afr_rep=rsc&__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+        `https://radar.aibuildon.com/en?__afr_rep=rsc&__cv=${EDGE_CACHE_HOME_SCHEMA_VERSION}`
       )
     );
     assert.ok(expanded.includes("https://radar.aibuildon.com/sitemap.xml"));
@@ -1327,12 +1339,12 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
       assert.ok(purgedUrls.includes("https://radar.aibuildon.com/en"));
       assert.ok(
         purgedUrls.includes(
-          `https://radar.aibuildon.com/en?__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+          `https://radar.aibuildon.com/en?__cv=${EDGE_CACHE_HOME_SCHEMA_VERSION}`
         )
       );
       assert.ok(
         purgedUrls.includes(
-          `https://radar.aibuildon.com/en?__afr_rep=rsc&__cv=${EDGE_CACHE_SCHEMA_VERSION}`
+          `https://radar.aibuildon.com/en?__afr_rep=rsc&__cv=${EDGE_CACHE_HOME_SCHEMA_VERSION}`
         )
       );
     } finally {
