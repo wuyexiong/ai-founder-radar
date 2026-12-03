@@ -313,7 +313,7 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
   });
 
   it("3. enforces Edge Cache TTL tiers, UTM cache-key normalization, caches.default purge, and <=30 batched Cloudflare Zone Purge", async () => {
-    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "3");
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "5");
 
     // 30-day tier: signal detail, .md twin, daily archive
     const sigHtmlPolicy = resolveEdgeCachePolicy(
@@ -342,7 +342,7 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     );
     const sigRscPolicy = resolveEdgeCachePolicy(
       new Request(
-        "https://radar.aibuildon.com/en/signal/formflow-sig-2726cc13d178",
+        "https://radar.aibuildon.com/en/signal/formflow-sig-2726cc13d178?_rsc",
         { headers: { rsc: "1" } }
       )
     );
@@ -477,8 +477,8 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
     assert.ok(deletedKeys.length <= 6, `Expected <= 6 cache deletes, got ${deletedKeys.length}`);
     // Non-page routes (/sitemap.xml, /en/feed.xml) only issue 1 versioned html delete each
     assert.deepEqual(deletedKeys.slice(0, 2), [
-      "https://radar.aibuildon.com/sitemap.xml?__cv=3",
-      "https://radar.aibuildon.com/en/feed.xml?__cv=3",
+      `https://radar.aibuildon.com/sitemap.xml?__cv=${EDGE_CACHE_SCHEMA_VERSION}`,
+      `https://radar.aibuildon.com/en/feed.xml?__cv=${EDGE_CACHE_SCHEMA_VERSION}`,
     ]);
     setEdgeCacheForTests(mockCache);
 

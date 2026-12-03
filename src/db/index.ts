@@ -30,8 +30,47 @@ const globalForCliDb = globalThis as unknown as {
 
 let testDbOverride: DbInstance | null = null;
 
+const materializedResponses = new WeakSet<Response>();
+
+const NON_STREAMING_CONTENT_TYPE_PREFIXES = [
+  "application/json",
+  "application/xml",
+  "application/rss+xml",
+  "text/xml",
+  "text/markdown",
+  "text/plain",
+];
+
+/**
+ * 标记已完整物化的非流式响应（如 Worker 原生直出的 Markdown / XML / JSON / 308 / 404），
+ * 使 `runWithRequestScope` 直接触发连接清理而无需二次包装 `ReadableStream`。
+ */
+export function markMaterializedResponse<T extends Response>(response: T): T {
+  materializedResponses.add(response);
+  return response;
+}
+
+export function isMaterializedResponse(response: Response): boolean {
+  return materializedResponses.has(response);
+}
+
+function isNonStreamingMaterializedResponse(response: Response): boolean {
+  if (materializedResponses.has(response)) return true;
+  const contentType = response.headers.get("content-type")?.trim().toLowerCase();
+  if (!contentType) return false;
+  return NON_STREAMING_CONTENT_TYPE_PREFIXES.some((prefix) =>
+    contentType.startsWith(prefix)
+  );
+}
+
 export function setDbForTests(mockDb: unknown | null): void {
   testDbOverride = (mockDb as DbInstance | null) ?? null;
+}
+
+export function registerRequestSqlClientForTests(client: {
+  end: (opts?: { timeout?: number }) => Promise<unknown>;
+}): void {
+  requestScopeStorage.getStore()?.sqlClients.push(client as unknown as Sql);
 }
 
 export function isTestDbOverrideActive(): boolean {
@@ -148,14 +187,16 @@ export async function runWithRequestScope<T>(
     if (
       result instanceof Response &&
       result.body !== null &&
-      store.sqlClients.length > 0
+      !isNonStreamingMaterializedResponse(result)
     ) {
       deferredToStream = true;
       const reader = result.body.getReader();
       const wrappedBody = new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const { done, value } = await reader.read();
+            const { done, value } = await requestScopeStorage.run(store, () =>
+              reader.read()
+            );
             if (done) {
               controller.close();
               await triggerCleanup();
@@ -169,7 +210,7 @@ export async function runWithRequestScope<T>(
         },
         async cancel(reason) {
           try {
-            await reader.cancel(reason);
+            await requestScopeStorage.run(store, () => reader.cancel(reason));
           } finally {
             await triggerCleanup();
           }

@@ -10,6 +10,8 @@ import {
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "../../globals.css";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   metadataBase: new URL(getSiteUrl()),
   icons: {

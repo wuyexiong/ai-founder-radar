@@ -22,10 +22,12 @@ import {
   purgeCloudflareZoneUrls,
 } from "../src/lib/edge-cache";
 import {
+  buildEdgeWarmupUrls,
   buildIndexNowUrlList,
   collectRevalidatePaths,
   collectTouchedHubSlugs,
   type TargetedHubSlugs,
+  warmEdgeCacheUrls,
 } from "../src/lib/revalidate";
 import {
   isValidSourcePlatform,
@@ -719,7 +721,7 @@ async function main() {
     githubItems,
     redditItems,
   ] = await Promise.all([
-    fetchProductHuntFeed(4, syncPlan.collectorExcludeUrls),
+    fetchProductHuntFeed(15, syncPlan.collectorExcludeUrls),
     fetchHackerNewsShowHN(4, syncPlan.collectorExcludeUrls),
     fetchHackerNewsAskHN(3, syncPlan.collectorExcludeUrls),
     fetchIndieHackers(4, syncPlan.collectorExcludeUrls),
@@ -765,7 +767,7 @@ async function main() {
   );
 
   // 按各信源内部排序执行轮询交错合并（Round-Robin Interleave），杜绝尾部痛点源被切片误伤
-  const deduped = interleaveCandidateStreams(rawStreams, 72);
+  const deduped = interleaveCandidateStreams(rawStreams, 84);
   if (db && deduped.length > 0) {
     const uncheckedUrls = Array.from(
       new Set(
@@ -1030,10 +1032,15 @@ async function main() {
       )?.dateKey;
 
       // 主动触发 Cloudflare Worker /api/revalidate：精准清理受影响的首页、当日/前日归档及命中的专题/信源边缘缓存
-      const touchedHubs = collectTouchedHubSlugs(
-        newlyDistilled.length > 0 ? newlyDistilled : todayAllItems
+      const warmupItems =
+        newlyDistilled.length > 0 ? newlyDistilled : todayAllItems;
+      const touchedHubs = collectTouchedHubSlugs(warmupItems);
+      await triggerOnDemandRevalidate(
+        today,
+        previousDateKey,
+        touchedHubs,
+        warmupItems
       );
-      await triggerOnDemandRevalidate(today, previousDateKey, touchedHubs);
     } else {
       console.log(
         "ℹ️ 本次补采无新增入库条目，保留现有线上缓存与 IndexNow 状态。"
@@ -1089,7 +1096,8 @@ async function verifyLiveEdgeDate(
 async function triggerOnDemandRevalidate(
   dateKey: string,
   previousDateKey?: string,
-  hubTargets?: TargetedHubSlugs
+  hubTargets?: TargetedHubSlugs,
+  warmupItems: ReadonlyArray<SignalItem> = []
 ) {
   const siteUrl = (
     process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://radar.aibuildon.com"
@@ -1212,17 +1220,47 @@ async function triggerOnDemandRevalidate(
     });
   }
 
-  if (secret) {
-    // 清除传播完成后预热四语种首页，确保首位访问用户即命中最新 Edge 缓存
-    const locales = ["en", "zh", "zh-TW", "ja"];
-    await Promise.allSettled(
-      locales.map((loc) =>
-        fetch(`${siteUrl}/${loc}`, {
-          method: "GET",
-          signal: AbortSignal.timeout(10_000),
-        })
-      )
-    );
+  const host = (() => {
+    try {
+      return new URL(siteUrl).hostname;
+    } catch {
+      return "";
+    }
+  })();
+  const isWarmupEligibleHost =
+    Boolean(host) &&
+    host !== "localhost" &&
+    host !== "127.0.0.1" &&
+    !host.endsWith(".workers.dev") &&
+    !host.endsWith(".vercel.app");
+
+  if (
+    isWarmupEligibleHost &&
+    (secret || workerZonePurgeSucceeded || Boolean(process.env.CF_CACHE_PURGE_TOKEN?.trim()))
+  ) {
+    // 清除传播完成后低并发限流预热（并发 2、单请求超时 12s、总预算 90s，失败仅 warn 不阻断 sync）
+    const warmupUrls = buildEdgeWarmupUrls({
+      siteUrl,
+      dateKey,
+      hubTargets,
+      items: warmupItems,
+    });
+    const warmupOut = await warmEdgeCacheUrls({
+      urls: warmupUrls,
+      concurrency: 2,
+      requestTimeoutMs: 12_000,
+      totalBudgetMs: 90_000,
+      delayBetweenRequestsMs: 120,
+    });
+    if (warmupOut.failed > 0 || warmupOut.skippedByBudget > 0) {
+      console.warn(
+        `⚠️ 边缘缓存预热完成（存在部分降级）: ok=${warmupOut.succeeded}/${warmupOut.attempted}, failed=${warmupOut.failed}, skippedByBudget=${warmupOut.skippedByBudget}, elapsed=${warmupOut.elapsedMs}ms`
+      );
+    } else {
+      console.log(
+        `🔥 已完成低并发边缘缓存预热: ${warmupOut.succeeded}/${warmupOut.attempted} URLs (${warmupOut.elapsedMs}ms)`
+      );
+    }
   }
 }
 

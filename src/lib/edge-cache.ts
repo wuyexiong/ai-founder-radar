@@ -46,13 +46,24 @@ export interface EdgeCachePolicy {
   cacheKeyRequest?: Request;
 }
 
-function isRscRequest(request: Request, url: URL): boolean {
-  const accept = request.headers.get("accept") ?? "";
-  return (
-    request.headers.get("rsc") === "1" ||
-    url.searchParams.has("_rsc") ||
-    accept.includes("text/x-component")
-  );
+function isRscRequest(request: Request): boolean {
+  return request.headers.get("rsc") === "1";
+}
+
+function isUncacheableRscVariant(request: Request, url: URL): boolean {
+  if (!isRscRequest(request)) return false;
+  // 1. Bare RSC: 1 without ?_rsc triggers vinext's 307 canonicalization redirect -> ?_rsc; never cache in Edge Cache API
+  if (!url.searchParams.has("_rsc")) return true;
+  // 2. Partial/contextual Flight streams vary on mounted layouts/slots or interception context
+  if (
+    request.headers.has("x-vinext-mounted-layouts") ||
+    request.headers.has("x-vinext-mounted-slots") ||
+    request.headers.has("x-vinext-interception-context") ||
+    request.headers.has("x-vinext-interception-id")
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -107,11 +118,17 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return { cacheable: false, cacheControl: "private, no-store" };
   }
 
-  const rsc = isRscRequest(request, url);
+  const rsc = isRscRequest(request);
   const buildKey = (rep: "html" | "rsc" | "md" = rsc ? "rsc" : "html") => {
     const keyUrl = new URL(url.origin + pathname);
     if (rep !== "html") {
       keyUrl.searchParams.set("__afr_rep", rep);
+      if (rep === "rsc") {
+        const rscHash = url.searchParams.get("_rsc")?.trim();
+        if (rscHash) {
+          keyUrl.searchParams.set("_rsc", rscHash);
+        }
+      }
     }
     return new Request(keyUrl.toString(), { method: "GET" });
   };
@@ -162,6 +179,17 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   const first = segments[0];
   if (!first || !isValidLocale(first)) {
     return { cacheable: false, cacheControl: "no-store" };
+  }
+
+  if (rsc && isUncacheableRscVariant(request, url)) {
+    return {
+      cacheable: false,
+      cacheControl: "private, no-store",
+      clientCacheControl: EDGE_VARIANT_CLIENT_CACHE_CONTROL,
+      cdnCacheControl: EDGE_VARIANT_CDN_CACHE_CONTROL,
+      vary: EDGE_VARIANT_VARY,
+      isHeaderNegotiatedVariant: true,
+    };
   }
 
   // /[locale] 首页（若携带 legacy ?date= 参数则交给 middleware 执行 308 跳转）
@@ -224,7 +252,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   return { cacheable: false, cacheControl: "no-store" };
 }
 
-export const EDGE_CACHE_SCHEMA_VERSION = "3";
+export const EDGE_CACHE_SCHEMA_VERSION = "5";
 
 /**
  * 为 `caches.default` 读写附加内部缓存 Schema 版本号，隔离不同表示层升级且彻底消除旧缓存污染。

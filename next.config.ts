@@ -54,6 +54,7 @@ const CACHE_12_HOURS =
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  cacheMaxMemorySize: 0,
   experimental: {
     optimizePackageImports: ["lucide-react"],
     staleTimes: {

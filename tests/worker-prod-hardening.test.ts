@@ -1,0 +1,897 @@
+import "./helpers/env-guard";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+  isMaterializedResponse,
+  markMaterializedResponse,
+  registerRequestSqlClientForTests,
+  runWithRequestScope,
+  setDbForTests,
+} from "../src/db";
+import { signalItems } from "../src/db/schema";
+import {
+  EDGE_TTL_12_HOURS,
+  EDGE_TTL_30_DAYS,
+  EDGE_TTL_FAST_404,
+  EDGE_VARIANT_CDN_CACHE_CONTROL,
+  EDGE_VARIANT_CLIENT_CACHE_CONTROL,
+  EDGE_VARIANT_VARY,
+  resolveEdgeCachePolicy,
+  setEdgeCacheForTests,
+} from "../src/lib/edge-cache";
+import {
+  buildEdgeWarmupUrls,
+  warmEdgeCacheUrls,
+} from "../src/lib/revalidate";
+import {
+  clearSignalsRepoMemoryCache,
+  getEffectiveHubDisplayLimit,
+  getRadarPayload,
+  getRecentLocalizedSignals,
+  getSignalDetailPayload,
+  getSourceHubPayload,
+  getTopicHubPayload,
+  HUB_DISPLAY_ITEMS_LIMIT,
+  resolveSignalRecordById,
+  searchSignalsCorpus,
+  seedWarmRecentCorpusForTests,
+  setWorkerProdRuntimeForTests,
+  WORKER_DAILY_DISPLAY_ITEMS_LIMIT,
+  WORKER_HUB_DISPLAY_ITEMS_LIMIT,
+} from "../src/lib/signals-repo";
+import { resolveWorkerNativeTextResponse } from "../src/lib/worker-native-routes";
+import type { SignalTranslations } from "../src/types/signal";
+import { resetOfflineTestGuard } from "./helpers/env-guard";
+
+const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff]/;
+
+function makeNarrowDbRow(
+  id: string,
+  opts?: {
+    dateKey?: string;
+    score?: number;
+    topics?: string[] | null;
+    platform?: string;
+    category?: string;
+    titleOrig?: string;
+    seoSlug?: string;
+    translations?: SignalTranslations | null;
+  }
+) {
+  const dateKey = opts?.dateKey ?? "2026-12-02";
+  const score = opts?.score ?? 8.8;
+  const titleOrig = opts?.titleOrig ?? `Narrow Signal ${id}`;
+  const seoSlug = opts?.seoSlug ?? `narrow-signal-${id}`;
+  return {
+    id,
+    dateKey,
+    titleZh: `中文信号 ${id}`,
+    titleOrig,
+    category: opts?.category ?? "revenue",
+    whatItIs: "Automated AI SaaS workflow.",
+    businessSignal: "$12k MRR verified.",
+    indieTakeaway: "Launch vertical B2B micro-tool.",
+    metricsBadge: "$12k MRR",
+    metricType: "revenue",
+    tags: ["#MicroSaaS"],
+    topics: opts?.topics === undefined ? ["ai-agents"] : opts.topics,
+    seoSlug,
+    score,
+    isTopPick: true,
+    sourcePlatform: opts?.platform ?? "trustmrr",
+    sourceSublabel: "TrustMRR",
+    sourceUrl: `https://trustmrr.com/startup/${id}`,
+    publishedAt: new Date(`${dateKey}T00:00:00Z`),
+    metaJson: null,
+    localeBlock: {
+      title: titleOrig,
+      whatItIs: "Automated AI SaaS workflow.",
+      businessSignal: "$12k MRR verified.",
+      indieTakeaway: "Launch vertical B2B micro-tool.",
+      metricsBadge: "$12k MRR",
+      tags: ["#MicroSaaS"],
+    },
+    enTitle: titleOrig,
+    enBadge: "$12k MRR",
+    ...(opts?.translations !== undefined ? { translations: opts.translations } : {}),
+  };
+}
+
+function makeWarmSeedRecord(id: string) {
+  return {
+    id,
+    dateKey: "2026-12-02",
+    titleZh: `Warm Seed ${id}`,
+    titleOrig: `Warm Seed ${id}`,
+    category: "revenue" as const,
+    whatItIs: "Warm seed item.",
+    businessSignal: "$5k MRR.",
+    indieTakeaway: "Ship fast.",
+    metricsBadge: "$5k MRR",
+    metricType: "revenue" as const,
+    tags: ["#MicroSaaS"],
+    topics: ["ai-agents" as const],
+    seoSlug: `warm-seed-${id}`,
+    score: 8.1,
+    isTopPick: false,
+    sourcePlatform: "trustmrr" as const,
+    sourceSublabel: "TrustMRR",
+    sourceUrl: `https://trustmrr.com/startup/${id}`,
+    publishedAt: "2026-12-02T00:00:00Z",
+    translations: {
+      en: {
+        title: `Warm Seed ${id}`,
+        whatItIs: "Warm seed item.",
+        businessSignal: "$5k MRR.",
+        indieTakeaway: "Ship fast.",
+        metricsBadge: "$5k MRR",
+        tags: ["#MicroSaaS"],
+      },
+    },
+  };
+}
+
+describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
+  beforeEach(() => {
+    resetOfflineTestGuard();
+    setDbForTests(null);
+    setEdgeCacheForTests(null);
+    setWorkerProdRuntimeForTests(null);
+    clearSignalsRepoMemoryCache();
+  });
+
+  afterEach(() => {
+    setDbForTests(null);
+    setEdgeCacheForTests(null);
+    setWorkerProdRuntimeForTests(null);
+    clearSignalsRepoMemoryCache();
+    resetOfflineTestGuard();
+  });
+
+  it("1. serves .md, Accept: text/markdown, sitemap.xml, sitemaps/*.xml, feed.xml, and llms*.txt natively in Worker without Next/React runtime", async () => {
+    // Explicit .md twin (en must contain zero CJK)
+    const explicitMd = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/en/signal/sig-20261123-02.md")
+    );
+    assert.ok(explicitMd);
+    assert.equal(explicitMd.status, 200);
+    assert.equal(isMaterializedResponse(explicitMd), true);
+    assert.equal(
+      explicitMd.headers.get("content-type"),
+      "text/markdown; charset=utf-8"
+    );
+    assert.equal(explicitMd.headers.get("x-robots-tag"), "noindex");
+    assert.ok(explicitMd.headers.get("link")?.includes('rel="canonical"'));
+    assert.equal(explicitMd.headers.get("vary"), null);
+    const explicitMdText = await explicitMd.text();
+    assert.ok(explicitMdText.includes("# "));
+    assert.equal(CJK_RE.test(explicitMdText), false);
+
+    // Content-negotiated Accept: text/markdown -> 200 text/markdown + Vary
+    const negotiatedMd = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/zh/signal/sig-20261123-02", {
+        headers: { accept: "text/markdown, text/html;q=0.9" },
+      })
+    );
+    assert.ok(negotiatedMd);
+    assert.equal(negotiatedMd.status, 200);
+    assert.equal(isMaterializedResponse(negotiatedMd), true);
+    assert.equal(
+      negotiatedMd.headers.get("content-type"),
+      "text/markdown; charset=utf-8"
+    );
+    assert.equal(negotiatedMd.headers.get("vary"), EDGE_VARIANT_VARY);
+    assert.equal(negotiatedMd.headers.get("x-robots-tag"), "noindex");
+
+    // HEAD request on negotiated Markdown returns null body while keeping headers
+    const headMd = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/en/signal/sig-20261123-02", {
+        method: "HEAD",
+        headers: { accept: "text/markdown" },
+      })
+    );
+    assert.ok(headMd);
+    assert.equal(headMd.status, 200);
+    assert.equal(headMd.headers.get("vary"), EDGE_VARIANT_VARY);
+    assert.equal(await headMd.text(), "");
+
+    // RSC: 1 must NOT be intercepted by Markdown negotiation
+    const rscPassThrough = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/en/signal/sig-20261123-02?_rsc", {
+        headers: { rsc: "1", accept: "text/markdown, text/x-component" },
+      })
+    );
+    assert.equal(rscPassThrough, null);
+
+    // Non-existent signal .md returns native 404
+    const missingMd = await resolveWorkerNativeTextResponse(
+      new Request(
+        "https://radar.aibuildon.com/en/signal/sig-doesnotexist999.md"
+      )
+    );
+    assert.ok(missingMd);
+    assert.equal(missingMd.status, 404);
+    assert.equal(missingMd.headers.get("cache-control"), EDGE_TTL_FAST_404);
+
+    // Sitemap index & shards
+    const sitemapIndex = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/sitemap.xml")
+    );
+    assert.ok(sitemapIndex);
+    assert.equal(sitemapIndex.status, 200);
+    assert.equal(
+      sitemapIndex.headers.get("content-type"),
+      "application/xml; charset=utf-8"
+    );
+    const sitemapXml = await sitemapIndex.text();
+    assert.ok(sitemapXml.includes("<sitemapindex"));
+    assert.ok(sitemapXml.includes("/sitemaps/core.xml"));
+
+    const coreShard = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/sitemaps/core.xml")
+    );
+    assert.ok(coreShard);
+    assert.equal(coreShard.status, 200);
+    assert.ok((await coreShard.text()).includes("<urlset"));
+
+    const invalidShard = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/sitemaps/not-a-shard")
+    );
+    assert.ok(invalidShard);
+    assert.equal(invalidShard.status, 404);
+
+    // Localized RSS feed & root/localized llms*.txt
+    const feedRes = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/en/feed.xml")
+    );
+    assert.ok(feedRes);
+    assert.equal(feedRes.status, 200);
+    assert.equal(
+      feedRes.headers.get("content-type"),
+      "application/rss+xml; charset=utf-8"
+    );
+    assert.ok((await feedRes.text()).includes("<rss version=\"2.0\""));
+
+    for (const url of [
+      "https://radar.aibuildon.com/llms.txt",
+      "https://radar.aibuildon.com/llms-full.txt",
+      "https://radar.aibuildon.com/en/llms.txt",
+      "https://radar.aibuildon.com/en/llms-full.txt",
+    ]) {
+      const llmsRes = await resolveWorkerNativeTextResponse(new Request(url));
+      assert.ok(llmsRes, `Expected native response for ${url}`);
+      assert.equal(llmsRes.status, 200);
+      assert.equal(
+        llmsRes.headers.get("content-type"),
+        "text/plain; charset=utf-8"
+      );
+      const body = await llmsRes.text();
+      assert.ok(body.includes("AI Founder Radar"));
+      if (url.includes("/en/") || url.endsWith("/llms-full.txt")) {
+        assert.equal(
+          CJK_RE.test(body),
+          false,
+          `Unexpected CJK leaked in ${url}`
+        );
+      }
+    }
+
+    // HTML page route still returns null so vinext handles SSR
+    const htmlPassThrough = await resolveWorkerNativeTextResponse(
+      new Request("https://radar.aibuildon.com/en/signal/sig-20261123-02", {
+        headers: { accept: "text/html" },
+      })
+    );
+    assert.equal(htmlPassThrough, null);
+  });
+
+  it("2. eliminates warm-cache backfire in isWorkerProdRuntime() and passes locale to resolveSignalRecordById in L3026 fallback", async () => {
+    setWorkerProdRuntimeForTests(true);
+    seedWarmRecentCorpusForTests([makeWarmSeedRecord("sig-warm-only-999")]);
+
+    let selectCount = 0;
+    let sawFullSignalItemsSelectStar = false;
+
+    const makeQueryableRows = (rows: unknown[]) => {
+      const promise = Promise.resolve(rows);
+      return {
+        limit: async () => rows,
+        then: promise.then.bind(promise),
+      };
+    };
+
+    setDbForTests({
+      select(projection?: unknown) {
+        selectCount += 1;
+        return {
+          from(table?: unknown) {
+            // Detect SELECT * FROM signal_items (no column projection)
+            if (projection === undefined && table === signalItems) {
+              sawFullSignalItemsSelectStar = true;
+            }
+            return {
+              orderBy() {
+                return makeQueryableRows([
+                  {
+                    ...makeNarrowDbRow("sig-db-narrow-001"),
+                    scannedCount: 300,
+                    selectedCount: 15,
+                    estimatedReadMinutes: 5,
+                    summaryNote: "Summary",
+                    summaryTranslations: { en: "Summary EN" },
+                  },
+                ]);
+              },
+              where() {
+                return {
+                  orderBy() {
+                    return makeQueryableRows([
+                      makeNarrowDbRow("sig-db-narrow-001", {
+                        seoSlug: "narrow-signal-sig-db-narrow-001",
+                      }),
+                    ]);
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+
+    // Even with warm corpus seeded, all Worker prod entrypoints hit narrow SQL DB instead of warm corpus
+    const recent = await getRecentLocalizedSignals("en", 10);
+    assert.equal(recent.items[0]?.id, "sig-db-narrow-001");
+
+    const radar = await getRadarPayload("en");
+    assert.equal(radar.items[0]?.id, "sig-db-narrow-001");
+
+    const topicHub = await getTopicHubPayload("en", "ai-agents");
+    assert.equal(topicHub.items[0]?.id, "sig-db-narrow-001");
+
+    const sourceHub = await getSourceHubPayload("en", "trustmrr");
+    assert.equal(sourceHub.items[0]?.id, "sig-db-narrow-001");
+
+    const search = await searchSignalsCorpus({ query: "Narrow", locale: "en" });
+    assert.equal(search.items[0]?.id, "sig-db-narrow-001");
+
+    const detail = await getSignalDetailPayload(
+      "en",
+      "narrow-signal-sig-db-narrow-001"
+    );
+    assert.ok(detail);
+    assert.equal(detail.item.id, "sig-db-narrow-001");
+
+    const resolvedDirect = await resolveSignalRecordById(
+      "sig-warm-only-999",
+      "en"
+    );
+    assert.equal(
+      resolvedDirect?.record.id,
+      "sig-db-narrow-001",
+      "resolveSignalRecordById must also bypass warmCorpus in Worker prod runtime"
+    );
+    assert.ok(selectCount >= 7);
+    assert.equal(
+      sawFullSignalItemsSelectStar,
+      false,
+      "Worker prod runtime must NEVER issue SELECT * FROM signal_items even when warm corpus is seeded"
+    );
+
+    // Non-Worker warm fallback when targetId is NOT in warmCorpus must still pass locale (no SELECT *)
+    clearSignalsRepoMemoryCache();
+    setWorkerProdRuntimeForTests(false);
+    seedWarmRecentCorpusForTests([makeWarmSeedRecord("sig-warm-only-999")]);
+    sawFullSignalItemsSelectStar = false;
+
+    const nonWorkerFallbackDetail = await getSignalDetailPayload(
+      "en",
+      "narrow-signal-sig-db-narrow-001"
+    );
+    assert.ok(nonWorkerFallbackDetail);
+    assert.equal(nonWorkerFallbackDetail.item.id, "sig-db-narrow-001");
+    assert.equal(
+      sawFullSignalItemsSelectStar,
+      false,
+      "Non-Worker warmCorpus fallback miss must pass locale to resolveSignalRecordById"
+    );
+  });
+
+  it("3. slims Hub SSR limit to 16 and Daily limit to 20 in Worker prod while preserving 60 in Node, and applies skipTopics: true to skip regex on unbackfilled rows", async () => {
+    assert.equal(HUB_DISPLAY_ITEMS_LIMIT, 60);
+    assert.equal(WORKER_HUB_DISPLAY_ITEMS_LIMIT, 16);
+    assert.equal(WORKER_DAILY_DISPLAY_ITEMS_LIMIT, 20);
+    assert.equal(getEffectiveHubDisplayLimit(), 60);
+
+    setWorkerProdRuntimeForTests(true);
+    assert.equal(getEffectiveHubDisplayLimit(), 16);
+
+    let capturedLimit = -1;
+    // Construct 40 rows: unbackfilled topics: null with text matching "ai-agents" & "stripe"
+    // With skipTopics: true, regex must NOT execute on these list rows -> topics stays []
+    const unbackfilledRows = Array.from({ length: 40 }, (_, i) =>
+      makeNarrowDbRow(`sig-hub-slim-${i}`, {
+        topics: null,
+        titleOrig: `AI Agent Stripe Billing App #${i}`,
+        platform: "trustmrr",
+      })
+    );
+
+    setDbForTests({
+      select() {
+        return {
+          from() {
+            return {
+              orderBy() {
+                return {
+                  limit: async () => [
+                    {
+                      dateKey: "2026-12-02",
+                      scannedCount: 200,
+                      selectedCount: 40,
+                      estimatedReadMinutes: 5,
+                      summaryNote: "Summary",
+                      summaryTranslations: { en: "Summary" },
+                    },
+                  ],
+                };
+              },
+              where() {
+                return {
+                  orderBy() {
+                    return {
+                      limit: async (lim: number) => {
+                        capturedLimit = lim;
+                        return unbackfilledRows.slice(0, lim);
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+
+    const sourceHub = await getSourceHubPayload("en", "trustmrr");
+    assert.equal(capturedLimit, WORKER_HUB_DISPLAY_ITEMS_LIMIT);
+    assert.equal(sourceHub.items.length, WORKER_HUB_DISPLAY_ITEMS_LIMIT);
+    assert.deepEqual(
+      sourceHub.items[0]?.topics,
+      [],
+      "skipTopics: true must avoid regex fallback on unbackfilled rows"
+    );
+
+    // Verify Daily archive in Worker prod caps SQL .limit() & items at WORKER_DAILY_DISPLAY_ITEMS_LIMIT (20)
+    clearSignalsRepoMemoryCache();
+    capturedLimit = -1;
+    const dailyArchive = await getRadarPayload("en", "2026-12-02", true);
+    assert.equal(capturedLimit, WORKER_DAILY_DISPLAY_ITEMS_LIMIT);
+    assert.equal(dailyArchive.items.length, WORKER_DAILY_DISPLAY_ITEMS_LIMIT);
+    assert.equal(dailyArchive.overview.selectedCount, 40);
+
+    // Verify persisted topics ARE preserved when present in DB row
+    clearSignalsRepoMemoryCache();
+    const backfilledRows = Array.from({ length: 30 }, (_, i) =>
+      makeNarrowDbRow(`sig-hub-gin-${i}`, {
+        topics: ["ai-agents"],
+        platform: "trustmrr",
+      })
+    );
+    setDbForTests({
+      select() {
+        return {
+          from() {
+            return {
+              orderBy() {
+                return {
+                  limit: async () => [
+                    {
+                      dateKey: "2026-12-02",
+                      scannedCount: 200,
+                      selectedCount: 30,
+                      estimatedReadMinutes: 5,
+                      summaryNote: "Summary",
+                      summaryTranslations: { en: "Summary" },
+                    },
+                  ],
+                };
+              },
+              where() {
+                return {
+                  orderBy() {
+                    return {
+                      limit: async (lim: number) => {
+                        capturedLimit = lim;
+                        return backfilledRows.slice(0, lim);
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+
+    const topicHub = await getTopicHubPayload("en", "ai-agents");
+    assert.equal(capturedLimit, WORKER_HUB_DISPLAY_ITEMS_LIMIT);
+    assert.equal(topicHub.items.length, WORKER_HUB_DISPLAY_ITEMS_LIMIT);
+    assert.deepEqual(topicHub.items[0]?.topics, ["ai-agents"]);
+  });
+
+  it("4. skips ReadableStream re-wrapping for materialized responses while keeping deferred cleanup for streaming HTML", async () => {
+    // A. Marked materialized response (e.g. native text/markdown or 308/404)
+    let clientEndedCount = 0;
+    let cleanupScheduled = false;
+    const rawMdBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("# Markdown"));
+        controller.close();
+      },
+    });
+    const rawMdResponse = markMaterializedResponse(
+      new Response(rawMdBody, {
+        status: 200,
+        headers: { "Content-Type": "text/markdown; charset=utf-8" },
+      })
+    );
+
+    const outMd = await runWithRequestScope(
+      {
+        onCleanup: () => {
+          cleanupScheduled = true;
+        },
+      },
+      async () => {
+        registerRequestSqlClientForTests({
+          end: async () => {
+            clientEndedCount += 1;
+          },
+        });
+        return rawMdResponse;
+      }
+    );
+
+    assert.strictEqual(outMd, rawMdResponse);
+    assert.strictEqual(outMd.body, rawMdBody);
+    assert.equal(cleanupScheduled, true);
+    assert.equal(clientEndedCount, 1);
+
+    // B. Implicitly materialized content-type (application/json)
+    let jsonEnded = 0;
+    const rawJsonRes = Response.json({ ok: true });
+    const outJson = await runWithRequestScope(
+      { onCleanup: () => {} },
+      async () => {
+        registerRequestSqlClientForTests({
+          end: async () => {
+            jsonEnded += 1;
+          },
+        });
+        return rawJsonRes;
+      }
+    );
+    assert.strictEqual(outJson, rawJsonRes);
+    assert.equal(jsonEnded, 1);
+
+    // C. Streaming text/html MUST still defer cleanup until stream completes
+    let htmlEnded = 0;
+    let htmlCleanupPromise: Promise<void> | null = null;
+    const htmlStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("<html>ok</html>"));
+        controller.close();
+      },
+    });
+    const rawHtmlRes = new Response(htmlStream, {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+
+    const outHtml = await runWithRequestScope(
+      {
+        onCleanup: (p) => {
+          htmlCleanupPromise = p;
+        },
+      },
+      async () => {
+        registerRequestSqlClientForTests({
+          end: async () => {
+            htmlEnded += 1;
+          },
+        });
+        return rawHtmlRes;
+      }
+    );
+
+    assert.notStrictEqual(outHtml, rawHtmlRes);
+    assert.equal(htmlEnded, 0, "HTML stream cleanup must wait for stream drain");
+    assert.equal(await outHtml.text(), "<html>ok</html>");
+    await htmlCleanupPromise;
+    assert.equal(htmlEnded, 1);
+
+    // D. Lazy <Suspense> streaming text/html where sqlClients.length === 0 when fn() returns,
+    //    and SQL client is opened lazily inside pull() MUST still defer cleanup until stream EOF
+    let lazyEnded = 0;
+    let lazyCleanupPromise: Promise<void> | null = null;
+    const lazyStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("<html><template>"));
+      },
+      pull(controller) {
+        registerRequestSqlClientForTests({
+          end: async () => {
+            lazyEnded += 1;
+          },
+        });
+        controller.enqueue(new TextEncoder().encode("lazy-suspense</template></html>"));
+        controller.close();
+      },
+    });
+    const outLazyHtml = await runWithRequestScope(
+      {
+        onCleanup: (p) => {
+          lazyCleanupPromise = p;
+        },
+      },
+      async () =>
+        new Response(lazyStream, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        })
+    );
+    assert.equal(lazyEnded, 0);
+    assert.equal(await outLazyHtml.text(), "<html><template>lazy-suspense</template></html>");
+    assert.ok(lazyCleanupPromise, "Lazy Suspense stream must still schedule onCleanup");
+    await lazyCleanupPromise;
+    assert.equal(lazyEnded, 1);
+  });
+
+  it("5. enforces HTML / Markdown / RSC three-layer cache isolation and marks uncacheable bare/contextual RSC variants", () => {
+    const baseSignalUrl =
+      "https://radar.aibuildon.com/en/signal/sample-app-sig-1234567890ab";
+
+    // Canonical HTML
+    const htmlPol = resolveEdgeCachePolicy(
+      new Request(baseSignalUrl, { headers: { accept: "text/html" } })
+    );
+    // Forged ?_rsc without RSC: 1 header MUST stay HTML (cannot poison RSC cache)
+    const forgedRscQueryPol = resolveEdgeCachePolicy(
+      new Request(`${baseSignalUrl}?_rsc`, { headers: { accept: "text/html" } })
+    );
+    // Content-negotiated Markdown
+    const mdPol = resolveEdgeCachePolicy(
+      new Request(baseSignalUrl, { headers: { accept: "text/markdown" } })
+    );
+    // Canonical RSC navigation (RSC: 1 + ?_rsc)
+    const rscCanonicalPol = resolveEdgeCachePolicy(
+      new Request(`${baseSignalUrl}?_rsc`, {
+        headers: { rsc: "1", accept: "text/x-component" },
+      })
+    );
+    // Hash-variant RSC prefetch/navigation (RSC: 1 + ?_rsc=abc123)
+    const rscPrefetchPol = resolveEdgeCachePolicy(
+      new Request(`${baseSignalUrl}?_rsc=abc123`, {
+        headers: { rsc: "1", accept: "text/x-component" },
+      })
+    );
+
+    assert.equal(htmlPol.cacheKeyRequest?.url, baseSignalUrl);
+    assert.equal(forgedRscQueryPol.cacheKeyRequest?.url, baseSignalUrl);
+    assert.equal(
+      mdPol.cacheKeyRequest?.url,
+      `${baseSignalUrl}?__afr_rep=md`
+    );
+    assert.equal(
+      rscCanonicalPol.cacheKeyRequest?.url,
+      `${baseSignalUrl}?__afr_rep=rsc`
+    );
+    assert.equal(
+      rscPrefetchPol.cacheKeyRequest?.url,
+      `${baseSignalUrl}?__afr_rep=rsc&_rsc=abc123`
+    );
+
+    const distinctKeys = new Set([
+      htmlPol.cacheKeyRequest?.url,
+      mdPol.cacheKeyRequest?.url,
+      rscCanonicalPol.cacheKeyRequest?.url,
+      rscPrefetchPol.cacheKeyRequest?.url,
+    ]);
+    assert.equal(distinctKeys.size, 4);
+
+    for (const pol of [mdPol, rscCanonicalPol, rscPrefetchPol]) {
+      assert.equal(pol.cacheable, true);
+      assert.equal(pol.cacheControl, EDGE_TTL_30_DAYS);
+      assert.equal(pol.clientCacheControl, EDGE_VARIANT_CLIENT_CACHE_CONTROL);
+      assert.equal(pol.cdnCacheControl, EDGE_VARIANT_CDN_CACHE_CONTROL);
+      assert.equal(pol.vary, EDGE_VARIANT_VARY);
+    }
+
+    // Bare RSC: 1 without ?_rsc triggers 307 in vinext -> must NOT be cached
+    const bareRscPol = resolveEdgeCachePolicy(
+      new Request(baseSignalUrl, {
+        headers: { rsc: "1", accept: "text/x-component" },
+      })
+    );
+    assert.equal(bareRscPol.cacheable, false);
+    assert.equal(bareRscPol.cdnCacheControl, EDGE_VARIANT_CDN_CACHE_CONTROL);
+    assert.equal(bareRscPol.vary, EDGE_VARIANT_VARY);
+
+    // Partial layout/slot-omitted RSC stream -> must NOT be cached
+    const mountedLayoutsRscPol = resolveEdgeCachePolicy(
+      new Request(`${baseSignalUrl}?_rsc=abc`, {
+        headers: {
+          rsc: "1",
+          "x-vinext-mounted-layouts": "root,locale",
+        },
+      })
+    );
+    assert.equal(mountedLayoutsRscPol.cacheable, false);
+
+    const mountedSlotsRscPol = resolveEdgeCachePolicy(
+      new Request(`${baseSignalUrl}?_rsc=abc`, {
+        headers: {
+          rsc: "1",
+          "x-vinext-mounted-slots": "children",
+        },
+      })
+    );
+    assert.equal(mountedSlotsRscPol.cacheable, false);
+    assert.equal(
+      mountedSlotsRscPol.cdnCacheControl,
+      EDGE_VARIANT_CDN_CACHE_CONTROL
+    );
+    assert.equal(mountedSlotsRscPol.vary, EDGE_VARIANT_VARY);
+
+    // Verify worker/index.ts guards non-cacheable RSC/MD variants with no-store + Vary
+    const workerSrc = readFileSync(
+      resolve(process.cwd(), "worker/index.ts"),
+      "utf8"
+    );
+    assert.ok(workerSrc.includes("resolveWorkerNativeTextResponse"));
+    assert.ok(workerSrc.includes("EDGE_VARIANT_CDN_CACHE_CONTROL"));
+    assert.ok(workerSrc.includes("EDGE_VARIANT_VARY"));
+
+    // Verify vinext in-memory ISR cache & stream teeing are disabled to stay within 128 MB isolate RAM
+    const nextCfgSrc = readFileSync(
+      resolve(process.cwd(), "next.config.ts"),
+      "utf8"
+    );
+    assert.match(nextCfgSrc, /cacheMaxMemorySize:\s*0\b/);
+
+    const localeLayoutSrc = readFileSync(
+      resolve(process.cwd(), "src/app/(localized)/[locale]/layout.tsx"),
+      "utf8"
+    );
+    assert.match(
+      localeLayoutSrc,
+      /export\s+const\s+dynamic\s*=\s*"force-dynamic"/
+    );
+    assert.equal(
+      /export\s+const\s+dynamicParams\s*=\s*false\b/.test(localeLayoutSrc),
+      false
+    );
+  });
+
+  it("6. builds prioritized post-sync edge warmup URLs and enforces bounded concurrency <= 2, budget cutoff, and error tolerance", async () => {
+    const warmupUrls = buildEdgeWarmupUrls({
+      siteUrl: "https://radar.aibuildon.com",
+      dateKey: "2026-12-02",
+      hubTargets: {
+        topics: ["ai-agents"],
+        sources: ["trustmrr"],
+      },
+      items: [
+        {
+          id: "sig-low1",
+          titleOrig: "Low App",
+          titleZh: "Low",
+          whatItIs: "Low",
+          businessSignal: "Low",
+          indieTakeaway: "Low",
+          tags: [],
+          sourcePlatform: "trustmrr",
+          sourceSublabel: "TrustMRR",
+          score: 7.5,
+          metricsBadge: "$1k",
+        },
+        {
+          id: "sig-top1",
+          titleOrig: "Top App",
+          titleZh: "Top",
+          whatItIs: "Top",
+          businessSignal: "Top",
+          indieTakeaway: "Top",
+          tags: [],
+          sourcePlatform: "trustmrr",
+          sourceSublabel: "TrustMRR",
+          score: 9.4,
+          metricsBadge: "$20k MRR",
+        },
+      ],
+      maxTopSignals: 1,
+      maxUrls: 40,
+    });
+
+    // Priority 1: 4 locale homes
+    assert.deepEqual(warmupUrls.slice(0, 4), [
+      "https://radar.aibuildon.com/en",
+      "https://radar.aibuildon.com/zh",
+      "https://radar.aibuildon.com/zh-TW",
+      "https://radar.aibuildon.com/ja",
+    ]);
+    // Priority 2: today's 4 locale daily archives
+    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/en/daily/2026-12-02"));
+    // Priority 3: touched topic & source hubs
+    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/en/topic/ai-agents"));
+    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/ja/source/trustmrr"));
+    // Priority 4: sitemaps, llms.txt, feeds
+    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/sitemap.xml"));
+    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/sitemaps/signals-0.xml"));
+    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/llms.txt"));
+    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/zh/feed.xml"));
+    // Priority 5: highest-scoring signal included, lower signal excluded due to maxTopSignals: 1
+    assert.ok(warmupUrls.some((u) => u.includes("/en/signal/") && u.includes("sig-top1")));
+    assert.equal(warmupUrls.some((u) => u.includes("sig-low1")), false);
+
+    // Bounded concurrency <= 2 & error tolerance
+    let active = 0;
+    let maxObservedConcurrency = 0;
+    const out = await warmEdgeCacheUrls({
+      urls: [
+        "https://radar.aibuildon.com/en",
+        "https://radar.aibuildon.com/zh",
+        "https://radar.aibuildon.com/ja",
+        "https://radar.aibuildon.com/zh-TW",
+        "https://radar.aibuildon.com/sitemap.xml",
+      ],
+      concurrency: 10, // should clamp down to 2
+      delayBetweenRequestsMs: 0,
+      fetchImpl: async (input) => {
+        active += 1;
+        maxObservedConcurrency = Math.max(maxObservedConcurrency, active);
+        await new Promise((r) => setTimeout(r, 5));
+        active -= 1;
+        const url = String(input);
+        if (url.endsWith("/ja")) {
+          throw new Error("Simulated network timeout");
+        }
+        if (url.endsWith("/zh-TW")) {
+          return new Response("err", { status: 500 });
+        }
+        return new Response("ok", { status: 200 });
+      },
+    });
+    assert.ok(maxObservedConcurrency <= 2);
+    assert.equal(out.attempted, 5);
+    assert.equal(out.succeeded, 3);
+    assert.equal(out.failed, 2);
+    assert.equal(out.skippedByBudget, 0);
+
+    // Total budget cutoff stops gracefully before exhausting list
+    let tick = 0;
+    const budgetOut = await warmEdgeCacheUrls({
+      urls: [
+        "https://radar.aibuildon.com/en",
+        "https://radar.aibuildon.com/zh",
+        "https://radar.aibuildon.com/ja",
+        "https://radar.aibuildon.com/zh-TW",
+      ],
+      concurrency: 1,
+      totalBudgetMs: 1_000,
+      delayBetweenRequestsMs: 0,
+      now: () => tick,
+      fetchImpl: async () => {
+        tick += 600;
+        return new Response("ok", { status: 200 });
+      },
+    });
+    assert.equal(budgetOut.attempted, 2);
+    assert.equal(budgetOut.skippedByBudget, 2);
+  });
+});

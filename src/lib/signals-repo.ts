@@ -275,6 +275,8 @@ const WORKER_RECENT_CORPUS_LIMIT = 120;
 const WORKER_TOPIC_SCAN_LIMIT = 120;
 const HUB_SCAN_WINDOW_LIMIT = 1500;
 export const HUB_DISPLAY_ITEMS_LIMIT = 60;
+export const WORKER_HUB_DISPLAY_ITEMS_LIMIT = 16;
+export const WORKER_DAILY_DISPLAY_ITEMS_LIMIT = 20;
 export const CORPUS_CACHE_REVALIDATE_SECONDS = 43200;
 const CORPUS_MEMORY_TTL_MS = 60_000;
 const DETAIL_MEMORY_TTL_MS = 600_000;
@@ -305,10 +307,28 @@ const repoInFlightCache =
     Promise<unknown>
   >());
 
+let workerProdRuntimeTestOverride: boolean | null = null;
+let warmRecentCorpusTestSeed: {
+  storageMode: "supabase" | "local-fallback";
+  records: RawSignalRecord[];
+} | null = null;
+
+export function setWorkerProdRuntimeForTests(override: boolean | null): void {
+  workerProdRuntimeTestOverride = override;
+}
+
+export function seedWarmRecentCorpusForTests(
+  records: RawSignalRecord[] | null,
+  storageMode: "supabase" | "local-fallback" = "supabase"
+): void {
+  warmRecentCorpusTestSeed = records ? { storageMode, records } : null;
+}
+
 export function clearSignalsRepoMemoryCache(): void {
   repoMemoryCache.clear();
   repoInFlightCache.clear();
   globalForSignalsRepo.__afrStartupWarmPromise = null;
+  warmRecentCorpusTestSeed = null;
 }
 
 interface CorpusCacheOptions {
@@ -453,10 +473,25 @@ function mapDbRowToRawRecord(
 }
 
 function isWorkerProdRuntime(): boolean {
+  if (workerProdRuntimeTestOverride !== null) {
+    return workerProdRuntimeTestOverride;
+  }
   return isWorkersRuntime() && !isTestDbOverrideActive();
 }
 
+export function getEffectiveHubDisplayLimit(): number {
+  return isWorkerProdRuntime()
+    ? WORKER_HUB_DISPLAY_ITEMS_LIMIT
+    : HUB_DISPLAY_ITEMS_LIMIT;
+}
+
 function getWarmMemoryCacheValue<T>(cacheKey: string): T | null {
+  if (
+    cacheKey === "afr-recent-raw-signals-v1" &&
+    warmRecentCorpusTestSeed !== null
+  ) {
+    return warmRecentCorpusTestSeed as T;
+  }
   if (isTestDbOverrideActive()) return null;
   const scopedKey = `${cacheKey}:${hasDatabaseConfigured() ? "supabase" : "local"}`;
   const hit = repoMemoryCache.get(scopedKey);
@@ -668,7 +703,9 @@ function mapNarrowDbRowToRawRecord(
   const tags = row.tags ?? [];
   const translations = reconstructTranslationsFromNarrowRow(row, locale);
   const topics = options?.skipTopics
-    ? []
+    ? Array.isArray(row.topics)
+      ? row.topics.filter((t): t is TopicSlug => isValidTopicSlug(t))
+      : []
     : resolvePersistedTopics(row.topics, {
         titleZh: row.titleZh,
         titleOrig: row.titleOrig,
@@ -1240,11 +1277,7 @@ export const getRecentLocalizedSignals = cache(
     limit = 40
   ): Promise<{ latestDateKey: string; items: SignalItem[] }> => {
     const cappedLimit = Math.max(1, limit);
-    if (
-      isWorkerProdRuntime() &&
-      hasDatabaseConfigured() &&
-      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
-    ) {
+    if (isWorkerProdRuntime() && hasDatabaseConfigured()) {
       const db = getDb();
       if (db) {
         try {
@@ -1259,7 +1292,9 @@ export const getRecentLocalizedSignals = cache(
           if (rows.length > 0) {
             const items = rows.map((row) =>
               resolveLocalizedSignal(
-                mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale),
+                mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale, {
+                  skipTopics: true,
+                }),
                 locale
               )
             );
@@ -1324,11 +1359,7 @@ export const getRadarPayload = cache(
     const dict = getDictionary(locale);
     const localizedTools = dict.sidebar.tools;
 
-    if (
-      isWorkerProdRuntime() &&
-      hasDatabaseConfigured() &&
-      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
-    ) {
+    if (isWorkerProdRuntime() && hasDatabaseConfigured()) {
       const db = getDb();
       if (db) {
         try {
@@ -1376,13 +1407,14 @@ export const getRadarPayload = cache(
             const activeDate = activeOverviewRow.dateKey;
             const [dayRows, crossDayRows] = await Promise.all([
               runWithCorpusCache(
-                `afr-day-items-loc-v1:${activeDate}:${locale}`,
+                `afr-day-items-loc-v1:${activeDate}:${locale}:${WORKER_DAILY_DISPLAY_ITEMS_LIMIT}`,
                 () =>
                   db
                     .select(buildNarrowLocaleSelect(locale))
                     .from(signalItems)
                     .where(eq(signalItems.dateKey, activeDate))
-                    .orderBy(desc(signalItems.score)),
+                    .orderBy(desc(signalItems.score))
+                    .limit(WORKER_DAILY_DISPLAY_ITEMS_LIMIT),
                 { skipPersistentCache: isArchiveRoute }
               ),
               !isArchiveRoute
@@ -1412,7 +1444,9 @@ export const getRadarPayload = cache(
             ]);
 
             const dayRawRecords = dayRows.map((row) =>
-              mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale)
+              mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale, {
+                skipTopics: true,
+              })
             );
             const mappedItems = dayRawRecords.map((rec) =>
               resolveLocalizedSignal(rec, locale)
@@ -1422,7 +1456,9 @@ export const getRadarPayload = cache(
             if (!isArchiveRoute) {
               const crossDayMapped = crossDayRows.map((row) =>
                 resolveLocalizedSignal(
-                  mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale),
+                  mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale, {
+                    skipTopics: true,
+                  }),
                   locale
                 )
               );
@@ -1674,7 +1710,7 @@ function buildHubPayloadFromMatchedRecords(params: {
   } = params;
 
   const dict = getDictionary(locale);
-  const capped = matchedRecords.slice(0, HUB_DISPLAY_ITEMS_LIMIT);
+  const capped = matchedRecords.slice(0, getEffectiveHubDisplayLimit());
   const items = capped.map((rec) => resolveLocalizedSignal(rec, locale));
 
   const revenueCount = items.filter(
@@ -1734,10 +1770,12 @@ export const getTopicHubPayload = cache(
     }
 
     const copy = getTopicCopy(slug, locale);
+    const displayLimit = getEffectiveHubDisplayLimit();
 
     if (
       hasDatabaseConfigured() &&
-      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
+      (isWorkerProdRuntime() ||
+        !getWarmMemoryCacheValue("afr-recent-raw-signals-v1"))
     ) {
       const db = getDb();
       if (db) {
@@ -1748,20 +1786,22 @@ export const getTopicHubPayload = cache(
               ? Promise.resolve<HubDirectory | null>(null)
               : getSeoHubIndexMemoryOnly(),
             runWithCorpusCache(
-              `afr-topic-gin-loc-v1:${slug}:${locale}`,
+              `afr-topic-gin-loc-v1:${slug}:${locale}:${displayLimit}`,
               () =>
                 db
                   .select(buildNarrowLocaleSelect(locale))
                   .from(signalItems)
                   .where(sql`${signalItems.topics} @> ARRAY[${slug}]::text[]`)
                   .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-                  .limit(HUB_DISPLAY_ITEMS_LIMIT),
+                  .limit(displayLimit),
               { skipPersistentCache: true }
             ),
           ]);
 
           const matchedGinRecords = (ginRows as NarrowDbRow[])
-            .map((row) => mapNarrowDbRowToRawRecord(row, locale))
+            .map((row) =>
+              mapNarrowDbRowToRawRecord(row, locale, { skipTopics: true })
+            )
             .filter((rec) => rec.topics.includes(slug));
 
           if (matchedGinRecords.length > 0) {
@@ -1779,7 +1819,7 @@ export const getTopicHubPayload = cache(
               seoTitle: copy.seoTitle,
               h1: copy.h1,
               description: copy.description,
-              matchedRecords: matchedGinRecords.slice(0, HUB_DISPLAY_ITEMS_LIMIT),
+              matchedRecords: matchedGinRecords.slice(0, displayLimit),
             });
             valueCache?.set(requestCacheKey, ginPayload);
             return ginPayload;
@@ -1790,11 +1830,7 @@ export const getTopicHubPayload = cache(
       }
     }
 
-    if (
-      isWorkerProdRuntime() &&
-      hasDatabaseConfigured() &&
-      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
-    ) {
+    if (isWorkerProdRuntime() && hasDatabaseConfigured()) {
       const db = getDb();
       if (db) {
         try {
@@ -1844,8 +1880,10 @@ export const getTopicHubPayload = cache(
             }
 
             const matchedRecords = filteredRows
-              .slice(0, HUB_DISPLAY_ITEMS_LIMIT)
-              .map((row) => mapNarrowDbRowToRawRecord(row, locale));
+              .slice(0, displayLimit)
+              .map((row) =>
+                mapNarrowDbRowToRawRecord(row, locale, { skipTopics: true })
+              );
             const latestDateKey =
               availableDates[0] ?? matchedRecords[0]?.dateKey ?? "2026-11-23";
             const workerPayload = buildHubPayloadFromMatchedRecords({
@@ -1959,32 +1997,31 @@ export const getSourceHubPayload = cache(
     }
 
     const copy = getSourceCopy(platform, locale);
+    const displayLimit = getEffectiveHubDisplayLimit();
 
-    if (
-      isWorkerProdRuntime() &&
-      hasDatabaseConfigured() &&
-      !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
-    ) {
+    if (isWorkerProdRuntime() && hasDatabaseConfigured()) {
       const db = getDb();
       if (db) {
         try {
           const [availableDates, rows] = await Promise.all([
             getAllAvailableDatesMemoryOnly(),
             runWithCorpusCache(
-              `afr-source-items-loc-v1:${platform}:${locale}`,
+              `afr-source-items-loc-v1:${platform}:${locale}:${displayLimit}`,
               () =>
                 db
                   .select(buildNarrowLocaleSelect(locale))
                   .from(signalItems)
                   .where(eq(signalItems.sourcePlatform, platform))
                   .orderBy(desc(signalItems.dateKey), desc(signalItems.score))
-                  .limit(HUB_DISPLAY_ITEMS_LIMIT),
+                  .limit(displayLimit),
               { skipPersistentCache: true }
             ),
           ]);
           if (rows.length > 0) {
             const matchedRecords = rows.map((row) =>
-              mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale)
+              mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale, {
+                skipTopics: true,
+              })
             );
             const latestDateKey =
               availableDates[0] ?? matchedRecords[0]?.dateKey ?? "2026-11-23";
@@ -2234,12 +2271,8 @@ export async function searchSignalsCorpus(
 
   const qLower = normalizedQuery.toLowerCase();
 
-  // Cloudflare Worker 冷启动路径：直走单语种窄列 SQL 检索（不拉 120 行全量 4 语种 JSONB，且直接覆盖全部历史归档）
-  if (
-    isWorkerProdRuntime() &&
-    hasDatabaseConfigured() &&
-    !getWarmMemoryCacheValue("afr-recent-raw-signals-v1")
-  ) {
+  // Cloudflare Worker 生产运行时：始终直走单语种窄列 SQL 检索（不拉全量 4 语种 JSONB，且直接覆盖全部历史归档）
+  if (isWorkerProdRuntime() && hasDatabaseConfigured()) {
     const db = getDb();
     if (db) {
       try {
@@ -2282,7 +2315,9 @@ export async function searchSignalsCorpus(
 
         const items = sqlRows.map((row) =>
           resolveLocalizedSignal(
-            mapNarrowDbRowToRawRecord(row as NarrowDbRow, params.locale),
+            mapNarrowDbRowToRawRecord(row as NarrowDbRow, params.locale, {
+              skipTopics: true,
+            }),
             params.locale
           )
         );
@@ -2840,10 +2875,12 @@ export async function resolveSignalRecordById(
   }
 
   const execute = (async (): Promise<ResolvedSignalRecord | null> => {
-    const warmCorpus = getWarmMemoryCacheValue<{
-      storageMode: "supabase" | "local-fallback";
-      records: RawSignalRecord[];
-    }>("afr-recent-raw-signals-v1");
+    const warmCorpus = isWorkerProdRuntime()
+      ? null
+      : getWarmMemoryCacheValue<{
+          storageMode: "supabase" | "local-fallback";
+          records: RawSignalRecord[];
+        }>("afr-recent-raw-signals-v1");
     const warmMatch = warmCorpus?.records.find((rec) => rec.id === targetId);
     if (warmMatch && warmCorpus) {
       const resolved: ResolvedSignalRecord = {
@@ -3013,17 +3050,19 @@ export const getSignalDetailPayload = cache(
     const execute = (async (): Promise<SignalDetailPayload | null> => {
       const dict = getDictionary(locale);
 
-      // 1. 若当前 Isolate 内存语料已预热，直接复用内存计算精确基准与关联列表（0 DB 消耗）
-      const warmCorpus = getWarmMemoryCacheValue<{
-        storageMode: "supabase" | "local-fallback";
-        records: RawSignalRecord[];
-      }>("afr-recent-raw-signals-v1");
+      // 1. 非 Worker 生产运行时若内存语料已预热，直接复用内存计算基准与关联列表（Worker 生产运行时始终走单条主键窄列点查）
+      const warmCorpus = isWorkerProdRuntime()
+        ? null
+        : getWarmMemoryCacheValue<{
+            storageMode: "supabase" | "local-fallback";
+            records: RawSignalRecord[];
+          }>("afr-recent-raw-signals-v1");
 
       if (warmCorpus) {
         let targetRecord = warmCorpus.records.find((rec) => rec.id === targetId);
         let storageMode = warmCorpus.storageMode;
         if (!targetRecord) {
-          const resolved = await resolveSignalRecordById(targetId);
+          const resolved = await resolveSignalRecordById(targetId, locale);
           if (!resolved) {
             valueCache?.set(detailCacheKey, null);
             return null;
@@ -3122,7 +3161,9 @@ export const getSignalDetailPayload = cache(
         const relatedRecords = relatedRows
           .filter((row) => row.id !== targetRecord.id)
           .slice(0, 6)
-          .map((row) => mapNarrowDbRowToRawRecord(row, locale));
+          .map((row) =>
+            mapNarrowDbRowToRawRecord(row, locale, { skipTopics: true })
+          );
 
         const warmOverviews = getWarmMemoryCacheValue<{
           overviews: RawDailyOverviewRecord[];

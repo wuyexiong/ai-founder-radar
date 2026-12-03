@@ -1,11 +1,15 @@
 import handler from "vinext/server/app-router-entry";
 import {
   didRequestUseDegradedFallback,
+  markMaterializedResponse,
   runWithRequestScope,
 } from "../src/db";
 import { isValidLocale } from "../src/i18n/config";
 import {
   EDGE_TTL_FAST_404,
+  EDGE_VARIANT_CDN_CACHE_CONTROL,
+  EDGE_VARIANT_CLIENT_CACHE_CONTROL,
+  EDGE_VARIANT_VARY,
   type EdgeCachePolicy,
   getDefaultEdgeCache,
   resolveEdgeCachePolicy,
@@ -20,6 +24,7 @@ import {
   executeWatchdogCheck,
   resolveScheduledWatchdogMode,
 } from "../src/lib/watchdog";
+import { resolveWorkerNativeTextResponse } from "../src/lib/worker-native-routes";
 import { prefersMarkdownOverHtml } from "../src/middleware";
 
 const VINEXT_ORIG_FETCH_KEY = Symbol.for("vinext.fetchCache.originalFetch");
@@ -167,73 +172,85 @@ async function resolvePreStreamSignalResponse(
   try {
     decodedSegment = decodeURIComponent(rawSegment!);
   } catch {
-    return new Response("Not Found", {
-      status: 404,
-      headers: {
-        "Cache-Control": EDGE_TTL_FAST_404,
-        "CDN-Cache-Control": EDGE_TTL_FAST_404,
-        "X-Robots-Tag": "noindex",
-      },
-    });
-  }
-
-  const targetId = extractCanonicalSignalId(decodedSegment);
-  if (!targetId) {
-    return new Response("Not Found", {
-      status: 404,
-      headers: {
-        "Cache-Control": EDGE_TTL_FAST_404,
-        "CDN-Cache-Control": EDGE_TTL_FAST_404,
-        "X-Robots-Tag": "noindex",
-      },
-    });
-  }
-
-  // 访问旧短链 `/[locale]/signal/sig-<hash>` 时仅执行极窄标量点查（0 大 JSONB 传输）
-  if (decodedSegment === targetId) {
-    const slugHit = await resolveSignalCanonicalSlugById(decodedSegment);
-    if (!slugHit) {
-      return new Response("Not Found", {
+    return markMaterializedResponse(
+      new Response("Not Found", {
         status: 404,
         headers: {
           "Cache-Control": EDGE_TTL_FAST_404,
           "CDN-Cache-Control": EDGE_TTL_FAST_404,
           "X-Robots-Tag": "noindex",
         },
-      });
+      })
+    );
+  }
+
+  const targetId = extractCanonicalSignalId(decodedSegment);
+  if (!targetId) {
+    return markMaterializedResponse(
+      new Response("Not Found", {
+        status: 404,
+        headers: {
+          "Cache-Control": EDGE_TTL_FAST_404,
+          "CDN-Cache-Control": EDGE_TTL_FAST_404,
+          "X-Robots-Tag": "noindex",
+        },
+      })
+    );
+  }
+
+  // 访问旧短链 `/[locale]/signal/sig-<hash>` 时仅执行极窄标量点查（0 大 JSONB 传输）
+  if (decodedSegment === targetId) {
+    const slugHit = await resolveSignalCanonicalSlugById(decodedSegment);
+    if (!slugHit) {
+      return markMaterializedResponse(
+        new Response("Not Found", {
+          status: 404,
+          headers: {
+            "Cache-Control": EDGE_TTL_FAST_404,
+            "CDN-Cache-Control": EDGE_TTL_FAST_404,
+            "X-Robots-Tag": "noindex",
+          },
+        })
+      );
     }
     if (decodedSegment !== slugHit.canonicalSlug) {
       const targetPath = `/${locale}/signal/${encodeURIComponent(slugHit.canonicalSlug)}${url.search}`;
-      return new Response(null, {
-        status: 308,
-        headers: {
-          Location: targetPath,
-        },
-      });
+      return markMaterializedResponse(
+        new Response(null, {
+          status: 308,
+          headers: {
+            Location: targetPath,
+          },
+        })
+      );
     }
     return null;
   }
 
   const resolved = await resolveSignalRecordById(decodedSegment, locale);
   if (!resolved) {
-    return new Response("Not Found", {
-      status: 404,
-      headers: {
-        "Cache-Control": EDGE_TTL_FAST_404,
-        "CDN-Cache-Control": EDGE_TTL_FAST_404,
-        "X-Robots-Tag": "noindex",
-      },
-    });
+    return markMaterializedResponse(
+      new Response("Not Found", {
+        status: 404,
+        headers: {
+          "Cache-Control": EDGE_TTL_FAST_404,
+          "CDN-Cache-Control": EDGE_TTL_FAST_404,
+          "X-Robots-Tag": "noindex",
+        },
+      })
+    );
   }
 
   if (decodedSegment !== resolved.canonicalSlug) {
     const targetPath = `/${locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}${url.search}`;
-    return new Response(null, {
-      status: 308,
-      headers: {
-        Location: targetPath,
-      },
-    });
+    return markMaterializedResponse(
+      new Response(null, {
+        status: 308,
+        headers: {
+          Location: targetPath,
+        },
+      })
+    );
   }
 
   return null;
@@ -286,6 +303,9 @@ export default {
         },
         async () => {
           try {
+            const nativeTextResponse =
+              await resolveWorkerNativeTextResponse(request);
+            if (nativeTextResponse) return nativeTextResponse;
             const preStreamSignal = await resolvePreStreamSignalResponse(request);
             if (preStreamSignal) return preStreamSignal;
             return await handler.fetch(request, env, ctx);
@@ -304,6 +324,21 @@ export default {
         !response.headers.has("set-cookie");
 
       if (!isCacheableResponse) {
+        if (
+          policy.isHeaderNegotiatedVariant ||
+          request.headers.get("rsc") === "1" ||
+          prefersMarkdownOverHtml(request.headers.get("accept"))
+        ) {
+          const headers = new Headers(response.headers);
+          headers.set("Cache-Control", EDGE_VARIANT_CLIENT_CACHE_CONTROL);
+          headers.set("CDN-Cache-Control", EDGE_VARIANT_CDN_CACHE_CONTROL);
+          headers.set("Vary", policy.vary ?? EDGE_VARIANT_VARY);
+          return new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers,
+          });
+        }
         return response;
       }
 
