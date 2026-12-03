@@ -432,9 +432,218 @@ describe("Collectors & Jina Throttling Pool", () => {
           "https://www.producthunt.com/posts/formcraft-ai"
         );
         assert.equal(items[0].sourceSublabel, "PH Top #1");
+        assert.equal(items[0].rawMetric, "PH Daily #1");
+        assert.equal(
+          items[0].launchMeta?.discussionUrl,
+          "https://www.producthunt.com/posts/formcraft-ai"
+        );
 
         assert.equal(items[1].title, "DocuSnap Studio");
+        assert.equal(
+          items[1].summary,
+          "Auto-updated product docs screenshots & changelogs for SaaS teams."
+        );
         assert.equal(items[1].sourceSublabel, "PH Top #4");
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("enriches live-format Atom entries via 301 redirect, official homepage, JSON-LD, and same-origin /pricing", async () => {
+      const liveStyleFeed = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xml:lang="en-US" xmlns="http://www.w3.org/2005/Atom">
+  <title>Product Hunt — The best new products, every day</title>
+  <entry>
+    <id>tag:www.producthunt.com,2005:Post/1333286</id>
+    <published>2026-11-27T04:08:36-08:00</published>
+    <updated>2026-12-02T20:17:25-08:00</updated>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/wellows-3"/>
+    <title>Wellows 2.0</title>
+    <content type="html">          &lt;p&gt;
+            Get cited in ChatGPT and Google AI, and stay cited
+          &lt;/p&gt;
+          &lt;p&gt;
+            &lt;a href="https://www.producthunt.com/products/wellows-3?utm_campaign=producthunt-atom-posts-feed&amp;amp;utm_medium=rss-feed&amp;amp;utm_source=producthunt-atom-posts-feed"&gt;Discussion&lt;/a&gt;
+            |
+            &lt;a href="https://www.producthunt.com/r/p/1333286?app_id=339"&gt;Link&lt;/a&gt;
+          &lt;/p&gt;
+</content>
+    <author><name>Rohan Chaubey</name></author>
+  </entry>
+</feed>`;
+
+      const homeHtml = `<!doctype html>
+<html>
+  <head>
+    <title>Wellows — AI Visibility Platform</title>
+    <meta property="og:description" content="Track and grow brand citations across ChatGPT, Gemini, and Perplexity." />
+    <script type="application/ld+json">
+      {"@type":"SoftwareApplication","name":"Wellows","applicationCategory":"BusinessApplication"}
+    </script>
+  </head>
+  <body>
+    <script>const decoy = "$0 $1";</script>
+    <h1>Monitor and improve your AI search citations</h1>
+    <a href="/pricing">Pricing</a>
+  </body>
+</html>`;
+
+      const pricingHtml = `<!doctype html>
+<html>
+  <head><title>Pricing | Wellows</title></head>
+  <body>
+    <div>Starter Plan $49/mo</div>
+    <div>Agency Plan $149/month</div>
+  </body>
+</html>`;
+
+      const mock = installFetchMock((url, _init, call) => {
+        if (url === "https://www.producthunt.com/feed") {
+          return textResponse(liveStyleFeed, 200, "application/atom+xml");
+        }
+        if (url === "https://www.producthunt.com/r/p/1333286?app_id=339") {
+          assert.equal(call.method, "HEAD");
+          return new Response(null, {
+            status: 301,
+            headers: {
+              location:
+                "https://wellows.com?ref=producthunt&utm_source=producthunt",
+            },
+          });
+        }
+        if (url === "https://wellows.com/") {
+          return textResponse(homeHtml, 200, "text/html; charset=utf-8");
+        }
+        if (url === "https://wellows.com/pricing") {
+          return textResponse(pricingHtml, 200, "text/html; charset=utf-8");
+        }
+        throw new Error(`Unexpected fetch: ${call.method} ${url}`);
+      });
+
+      try {
+        const items = await fetchProductHuntFeed(15);
+        assert.equal(items.length, 1);
+        const item = items[0];
+
+        assert.equal(item.title, "Wellows 2.0");
+        assert.equal(item.rawMetric, "PH Daily #1");
+        assert.equal(item.sourceSublabel, "PH Top #1");
+        assert.equal(item.launchMeta?.productUrl, "https://wellows.com/");
+        assert.equal(
+          item.launchMeta?.discussionUrl,
+          "https://www.producthunt.com/products/wellows-3"
+        );
+        assert.equal(
+          item.publishedAt,
+          new Date("2026-12-02T20:17:25-08:00").toISOString()
+        );
+        assert.ok(!item.summary.includes("<p>"));
+        assert.ok(!item.summary.includes("Discussion"));
+        assert.ok(!item.summary.includes("utm_campaign"));
+        assert.ok(
+          item.summary.includes("Get cited in ChatGPT and Google AI, and stay cited")
+        );
+        assert.ok(
+          item.summary.includes(
+            "Track and grow brand citations across ChatGPT, Gemini, and Perplexity."
+          )
+        );
+        assert.ok(
+          item.summary.includes("Monitor and improve your AI search citations")
+        );
+        assert.ok(item.summary.includes("BusinessApplication"));
+        assert.ok(item.summary.includes("$49/mo"));
+        assert.ok(item.summary.includes("$149/month"));
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("blocks SSRF targets on /r/p/ redirects and degrades gracefully", async () => {
+      const feed = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <published>2026-12-02T10:00:00Z</published>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/ssrf-test"/>
+    <title>SSRF Guard App</title>
+    <content type="html">&lt;p&gt;Safe tagline&lt;/p&gt;&lt;p&gt;&lt;a href="https://www.producthunt.com/products/ssrf-test"&gt;Discussion&lt;/a&gt; | &lt;a href="https://www.producthunt.com/r/p/9999?app_id=339"&gt;Link&lt;/a&gt;&lt;/p&gt;</content>
+  </entry>
+</feed>`;
+
+      const mock = installFetchMock((url) => {
+        if (url === "https://www.producthunt.com/feed") {
+          return textResponse(feed, 200, "application/atom+xml");
+        }
+        if (url === "https://www.producthunt.com/r/p/9999?app_id=339") {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "http://127.0.0.1:8080/admin" },
+          });
+        }
+        throw new Error(`SSRF target must never be fetched: ${url}`);
+      });
+
+      try {
+        const items = await fetchProductHuntFeed(15);
+        assert.equal(items.length, 1);
+        assert.equal(items[0].launchMeta?.productUrl, undefined);
+        assert.equal(
+          items[0].launchMeta?.discussionUrl,
+          "https://www.producthunt.com/products/ssrf-test"
+        );
+        assert.equal(items[0].summary, "Safe tagline");
+        assert.ok(!mock.calls.some((c) => c.url.includes("127.0.0.1")));
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("caps scan strictly to Top 15 leaderboard window and deduplicates resolved official URLs", async () => {
+      const entriesXml = Array.from({ length: 20 }, (_, i) => {
+        const rank = i + 1;
+        const redirectTag =
+          rank === 14
+            ? `&lt;p&gt;&lt;a href="https://www.producthunt.com/products/app-${rank}"&gt;Discussion&lt;/a&gt; | &lt;a href="https://www.producthunt.com/r/p/555?app_id=339"&gt;Link&lt;/a&gt;&lt;/p&gt;`
+            : "";
+        return `
+  <entry>
+    <published>2026-12-02T10:00:00Z</published>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/app-${rank}"/>
+    <title>App ${rank}</title>
+    <content type="html">&lt;p&gt;Tagline ${rank}&lt;/p&gt;${redirectTag}</content>
+  </entry>`;
+      }).join("\n");
+
+      const feed = `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">${entriesXml}</feed>`;
+
+      const mock = installFetchMock((url) => {
+        if (url === "https://www.producthunt.com/feed") {
+          return textResponse(feed, 200, "application/atom+xml");
+        }
+        if (url === "https://www.producthunt.com/r/p/555?app_id=339") {
+          return new Response(null, {
+            status: 301,
+            headers: { location: "https://already-on-hn.com?ref=producthunt" },
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+
+      try {
+        const excluded = new Set<string>([
+          ...Array.from(
+            { length: 12 },
+            (_, i) => `https://www.producthunt.com/products/app-${i + 1}`
+          ),
+          "https://already-on-hn.com/",
+        ]);
+        const items = await fetchProductHuntFeed(15, excluded);
+        assert.equal(getScannedCandidatesCount(), 20);
+        // #1..#12 excluded by PH URL, #14 excluded via cross-platform official URL, #16..#20 outside Top 15 window
+        assert.deepEqual(
+          items.map((i) => i.sourceSublabel),
+          ["PH Top #13", "PH Top #15"]
+        );
       } finally {
         mock.restore();
       }

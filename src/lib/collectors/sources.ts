@@ -160,7 +160,8 @@ export function isSafePublicHttpUrl(rawUrl: string | undefined | null): boolean 
 
 async function readHtmlSnippetLimited(
   res: Response,
-  maxBytes = 48_000
+  maxBytes = 48_000,
+  stopAtHead = true
 ): Promise<string> {
   if (!res.body) return "";
   const reader = res.body.getReader();
@@ -176,7 +177,7 @@ async function readHtmlSnippetLimited(
       const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value;
       totalBytes += chunk.byteLength;
       html += decoder.decode(chunk, { stream: totalBytes < maxBytes });
-      if (/<\s*\/\s*head\s*>/i.test(html)) {
+      if (stopAtHead && /<\s*\/\s*head\s*>/i.test(html)) {
         break;
       }
     }
@@ -670,11 +671,576 @@ export async function fetchHackerNewsAskHN(
 }
 
 // ============================================================================
-// 2. Product Hunt 每日新品流
+// 2. Product Hunt 每日新品流（Top 15 实榜 + 官方 301 直达官网富化）
 // ============================================================================
+const PH_HOST_RE = /(?:^|\.)producthunt\.com$|^ph-files\.imgix\.net$/i;
+const PH_REDIRECT_LINK_RE =
+  /https?:\/\/(?:www\.)?producthunt\.com\/r\/p\/\d+[^"'\s<>]*/i;
+const PH_DISCUSSION_FOOTER_RE =
+  /<p\b[^>]*>(?:(?!<\/p>)[\s\S])*?Discussion(?:(?!<\/p>)[\s\S])*?Link(?:(?!<\/p>)[\s\S])*?<\/p>/gi;
+const PH_EXPLICIT_PRICE_RE =
+  /([$€£]\s?\d[\d,]*(?:\.\d{1,2})?(?:\s*(?:\/\s*(?:month|mo|year|yr|seat|user|week|wk|credit)|per\s+(?:month|year|seat|user)|lifetime|one-time|LTD))?)/gi;
+const PH_PRICE_QUALIFIER_RE = /\s*(?:\/|per\s|lifetime|one-time|ltd)/i;
+const PH_PRICE_CONTEXT_RE =
+  /(?:pricing|plan|starter|pro|team|monthly|yearly|annual|month|year|free|subscription|buy|license|paid)/i;
+const PH_MODEL_CUES: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bfree\s+tier\b/i, label: "Free tier" },
+  { pattern: /\bfree\s+trial\b/i, label: "Free trial" },
+  { pattern: /\bopen[\s-]source\b/i, label: "Open source" },
+  { pattern: /\bself[\s-]hosted\b/i, label: "Self-hosted" },
+  { pattern: /\benterprise\b/i, label: "Enterprise" },
+  { pattern: /\bb2b\s+api\b/i, label: "B2B API" },
+];
+const PH_JSONLD_TARGET_TYPES = new Set([
+  "SoftwareApplication",
+  "WebApplication",
+  "MobileApplication",
+  "Product",
+  "Service",
+]);
+
+function decodeXmlLayer(str: string): string {
+  const trimmed = str.trim();
+  if (/^<!\[CDATA\[[\s\S]*\]\]>$/.test(trimmed)) {
+    return trimmed.slice(9, -3);
+  }
+  return trimmed
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function decodeHtmlEntitiesOnce(str: string): string {
+  const namedMap: Record<string, string> = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    apos: "'",
+    nbsp: " ",
+    mdash: "—",
+    ndash: "–",
+    rsquo: "’",
+    lsquo: "‘",
+    rdquo: "”",
+    ldquo: "“",
+  };
+  return str.replace(
+    /&(amp|lt|gt|quot|apos|nbsp|mdash|ndash|rsquo|lsquo|rdquo|ldquo|#\d+|#x[0-9a-f]+);/gi,
+    (full, entity: string) => {
+      const lower = entity.toLowerCase();
+      if (lower in namedMap) {
+        return namedMap[lower];
+      }
+      if (lower.startsWith("#x")) {
+        const code = Number.parseInt(lower.slice(2), 16);
+        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+      }
+      if (lower.startsWith("#")) {
+        const code = Number.parseInt(lower.slice(1), 10);
+        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+      }
+      return full;
+    }
+  );
+}
+
+function stripHtmlAndDecode(html: string): string {
+  const stripped = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<[^>]+>/g, " ");
+  return decodeHtmlEntitiesOnce(stripped).replace(/\s+/g, " ").trim();
+}
+
+function stripTrackingParams(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl.trim());
+    for (const key of [
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_content",
+      "utm_term",
+    ]) {
+      u.searchParams.delete(key);
+    }
+    const refVal = u.searchParams.get("ref");
+    if (refVal && refVal.toLowerCase() === "producthunt") {
+      u.searchParams.delete("ref");
+    }
+    u.hash = "";
+    return u.toString();
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+function isProductHuntHost(hostname: string): boolean {
+  return PH_HOST_RE.test(hostname.trim().toLowerCase());
+}
+
+function cleanProductHuntOfficialUrl(rawUrl: string): string | undefined {
+  if (!isSafePublicHttpUrl(rawUrl)) return undefined;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (isProductHuntHost(u.hostname)) return undefined;
+    return stripTrackingParams(u.toString());
+  } catch {
+    return undefined;
+  }
+}
+
+function isUrlInExcludeSet(url: string, excludeUrls?: Set<string>): boolean {
+  if (!excludeUrls || excludeUrls.size === 0) return false;
+  if (excludeUrls.has(url)) return true;
+  const noSlash = url.replace(/\/+$/, "");
+  return excludeUrls.has(noSlash) || excludeUrls.has(`${noSlash}/`);
+}
+
+async function resolveProductHuntOfficialUrl(
+  redirectUrl: string,
+  timeoutMs = 4000
+): Promise<string | undefined> {
+  if (!isSafePublicHttpUrl(redirectUrl)) return undefined;
+  try {
+    const initial = new URL(redirectUrl.trim());
+    if (!/(?:^|\.)producthunt\.com$/i.test(initial.hostname)) return undefined;
+    if (!initial.pathname.startsWith("/r/")) return undefined;
+  } catch {
+    return undefined;
+  }
+
+  try {
+    let currentUrl = redirectUrl.trim();
+    for (let hop = 0; hop <= 3; hop++) {
+      if (!isSafePublicHttpUrl(currentUrl)) return undefined;
+
+      let res = await fetchWithTimeout(
+        currentUrl,
+        { method: "HEAD", redirect: "manual" },
+        timeoutMs
+      );
+      await res.body?.cancel().catch(() => undefined);
+
+      if (
+        res.status === 405 ||
+        res.status === 501 ||
+        (res.status >= 300 && res.status < 400 && !res.headers.get("location"))
+      ) {
+        res = await fetchWithTimeout(
+          currentUrl,
+          { method: "GET", redirect: "manual" },
+          timeoutMs
+        );
+        await res.body?.cancel().catch(() => undefined);
+      }
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location || hop === 3) return undefined;
+        const nextUrl = new URL(location, currentUrl).toString();
+        if (!isSafePublicHttpUrl(nextUrl)) return undefined;
+        const nextHost = new URL(nextUrl).hostname;
+        if (!isProductHuntHost(nextHost)) {
+          return cleanProductHuntOfficialUrl(nextUrl);
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
+
+export interface OfficialSiteSignals {
+  title?: string;
+  metaDescription?: string;
+  heroHeading?: string;
+  jsonLdCategory?: string;
+  jsonLdDescription?: string;
+  jsonLdOffers?: string;
+  pricingCues: string[];
+  hasExplicitCurrencyPricing: boolean;
+  pricingPageUrl?: string;
+}
+
+function extractMetaContent(html: string, names: string[]): string | undefined {
+  const joined = names.join("|");
+  const patternA = new RegExp(
+    `<meta[^>]+(?:name|property)=["'](?:${joined})["'][^>]+content=["']([^"']+)["']`,
+    "i"
+  );
+  const patternB = new RegExp(
+    `<meta[^>]+content=["']([^"']+)["'][^>]+(?:name|property)=["'](?:${joined})["']`,
+    "i"
+  );
+  const match = html.match(patternA) ?? html.match(patternB);
+  if (!match?.[1]) return undefined;
+  const cleaned = stripHtmlAndDecode(match[1]);
+  return cleaned || undefined;
+}
+
+function formatJsonLdOfferCurrency(currency?: unknown): string {
+  const c = typeof currency === "string" ? currency.trim().toUpperCase() : "";
+  if (!c || c === "USD") return "$";
+  if (c === "EUR") return "€";
+  if (c === "GBP") return "£";
+  return `${c} `;
+}
+
+function formatJsonLdOffers(rawOffers: unknown): string | undefined {
+  const offerList = Array.isArray(rawOffers) ? rawOffers : [rawOffers];
+  const formatted: string[] = [];
+  const seen = new Set<string>();
+
+  for (const item of offerList) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const symbol = formatJsonLdOfferCurrency(rec.priceCurrency);
+    const price = rec.price;
+    const lowPrice = rec.lowPrice;
+    const highPrice = rec.highPrice;
+
+    let label = "";
+    if (price !== undefined && price !== null && String(price).trim() !== "") {
+      const num = Number(price);
+      label = num === 0 ? "Free" : `${symbol}${String(price).trim()}`;
+    } else if (lowPrice !== undefined && lowPrice !== null) {
+      const lowStr =
+        Number(lowPrice) === 0 ? "Free" : `${symbol}${String(lowPrice).trim()}`;
+      label =
+        highPrice !== undefined && highPrice !== null
+          ? `${lowStr}-${symbol}${String(highPrice).trim()}`
+          : `${lowStr}+`;
+    }
+
+    if (label && !seen.has(label.toLowerCase())) {
+      seen.add(label.toLowerCase());
+      formatted.push(label);
+      if (formatted.length >= 3) break;
+    }
+  }
+
+  return formatted.length > 0 ? formatted.join(" / ") : undefined;
+}
+
+function flattenJsonLdNodes(parsed: unknown): Record<string, unknown>[] {
+  const nodes: Record<string, unknown>[] = [];
+  const queue: unknown[] = Array.isArray(parsed) ? [...parsed] : [parsed];
+
+  while (queue.length > 0 && nodes.length < 24) {
+    const cur = queue.shift();
+    if (!cur || typeof cur !== "object") continue;
+    const rec = cur as Record<string, unknown>;
+    if (Array.isArray(rec["@graph"])) {
+      queue.push(...rec["@graph"]);
+    }
+    nodes.push(rec);
+  }
+  return nodes;
+}
+
+export function extractOfficialSiteSignals(
+  html: string,
+  baseUrl: string
+): OfficialSiteSignals {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch?.[1] ? stripHtmlAndDecode(titleMatch[1]) : undefined;
+
+  const metaDescription = extractMetaContent(html, [
+    "description",
+    "og:description",
+    "twitter:description",
+  ]);
+
+  const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const h1Text = h1Match?.[1] ? stripHtmlAndDecode(h1Match[1]).slice(0, 140) : "";
+  let heroHeading = h1Text || undefined;
+  if (!heroHeading || heroHeading.length < 20) {
+    const h2Matches = [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/gi)];
+    for (const m of h2Matches) {
+      const h2Text = stripHtmlAndDecode(m[1]).slice(0, 140);
+      if (h2Text.length >= 20) {
+        heroHeading =
+          heroHeading && !h2Text.toLowerCase().includes(heroHeading.toLowerCase())
+            ? `${heroHeading} — ${h2Text}`.slice(0, 140)
+            : h2Text;
+        break;
+      }
+    }
+  }
+
+  let jsonLdCategory: string | undefined;
+  let jsonLdDescription: string | undefined;
+  let jsonLdOffers: string | undefined;
+
+  const ldScripts = [
+    ...html.matchAll(
+      /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+    ),
+  ].slice(0, 6);
+
+  for (const scriptMatch of ldScripts) {
+    try {
+      const parsed = JSON.parse(scriptMatch[1].trim());
+      for (const node of flattenJsonLdNodes(parsed)) {
+        const rawTypes = Array.isArray(node["@type"])
+          ? node["@type"]
+          : [node["@type"]];
+        const isTarget = rawTypes.some(
+          (t) => typeof t === "string" && PH_JSONLD_TARGET_TYPES.has(t)
+        );
+        if (!isTarget) continue;
+
+        if (!jsonLdCategory) {
+          const rawCat = node.applicationCategory ?? node.category;
+          const catStr = Array.isArray(rawCat) ? rawCat[0] : rawCat;
+          if (typeof catStr === "string" && catStr.trim()) {
+            jsonLdCategory = stripHtmlAndDecode(catStr).slice(0, 60);
+          }
+        }
+        if (!jsonLdDescription && typeof node.description === "string") {
+          const desc = stripHtmlAndDecode(node.description).slice(0, 240);
+          if (desc) jsonLdDescription = desc;
+        }
+        if (!jsonLdOffers && node.offers) {
+          jsonLdOffers = formatJsonLdOffers(node.offers);
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+
+  const visibleText = stripHtmlAndDecode(html);
+  const explicitPrices: string[] = [];
+  const seenPrices = new Set<string>();
+
+  for (const match of visibleText.matchAll(PH_EXPLICIT_PRICE_RE)) {
+    const rawPrice = match[1].replace(/\s+/g, " ").trim();
+    const startIdx = match.index ?? 0;
+    const context = visibleText.slice(
+      Math.max(0, startIdx - 60),
+      startIdx + match[0].length + 60
+    );
+    if (
+      !PH_PRICE_QUALIFIER_RE.test(rawPrice) &&
+      !PH_PRICE_CONTEXT_RE.test(context)
+    ) {
+      continue;
+    }
+    const norm = rawPrice.toLowerCase();
+    if (!seenPrices.has(norm)) {
+      seenPrices.add(norm);
+      explicitPrices.push(rawPrice);
+      if (explicitPrices.length >= 4) break;
+    }
+  }
+
+  const hasExplicitCurrencyPricing =
+    explicitPrices.length > 0 || Boolean(jsonLdOffers && /[$€£]/.test(jsonLdOffers));
+
+  let pricingCues = explicitPrices;
+  if (pricingCues.length === 0 && !jsonLdOffers) {
+    const cues: string[] = [];
+    for (const cue of PH_MODEL_CUES) {
+      if (cue.pattern.test(visibleText)) {
+        cues.push(cue.label);
+        if (cues.length >= 3) break;
+      }
+    }
+    pricingCues = cues;
+  }
+
+  let pricingPageUrl: string | undefined;
+  if (!hasExplicitCurrencyPricing) {
+    try {
+      const baseOrigin = new URL(baseUrl).origin;
+      const baseNormalized = stripTrackingParams(baseUrl).replace(/\/+$/, "");
+      for (const aMatch of html.matchAll(
+        /<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi
+      )) {
+        const href = aMatch[1].trim();
+        if (!href || href.startsWith("#") || /^(?:mailto|tel|javascript):/i.test(href)) {
+          continue;
+        }
+        try {
+          const resolved = new URL(href, baseUrl);
+          if (resolved.origin !== baseOrigin) continue;
+          const resolvedStr = resolved.toString();
+          if (!isSafePublicHttpUrl(resolvedStr)) continue;
+          if (!/(?:^|\/)(?:pricing|plans)(?:\/|$)/i.test(resolved.pathname)) {
+            continue;
+          }
+          if (resolvedStr.replace(/\/+$/, "") === baseNormalized) continue;
+          pricingPageUrl = resolvedStr;
+          break;
+        } catch {
+          // Ignore malformed href
+        }
+      }
+    } catch {
+      // Ignore invalid baseUrl
+    }
+  }
+
+  return {
+    title,
+    metaDescription,
+    heroHeading,
+    jsonLdCategory,
+    jsonLdDescription,
+    jsonLdOffers,
+    pricingCues,
+    hasExplicitCurrencyPricing,
+    pricingPageUrl,
+  };
+}
+
+async function fetchHtmlBounded(
+  url: string,
+  maxBytes: number,
+  maxHops: number,
+  timeoutMs: number
+): Promise<{ finalUrl: string; html: string } | null> {
+  try {
+    let currentUrl = url;
+    let res: Response | null = null;
+
+    for (let hop = 0; hop <= maxHops; hop++) {
+      if (!isSafePublicHttpUrl(currentUrl)) return null;
+      res = await fetchWithTimeout(
+        currentUrl,
+        {
+          headers: { Accept: "text/html,application/xhtml+xml" },
+          redirect: "manual",
+        },
+        timeoutMs
+      );
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        await res.body?.cancel().catch(() => undefined);
+        if (!location || hop === maxHops) return null;
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+      break;
+    }
+
+    if (!res || !res.ok) {
+      await res?.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+    if (
+      contentType &&
+      !contentType.includes("text/html") &&
+      !contentType.includes("application/xhtml+xml")
+    ) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const html = await readHtmlSnippetLimited(res, maxBytes, false);
+    if (!html) return null;
+    return { finalUrl: currentUrl, html };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchOfficialSiteEnrichment(
+  productUrl: string,
+  timeoutMs = 4500
+): Promise<Partial<OfficialSiteSignals>> {
+  const home = await fetchHtmlBounded(productUrl, 140_000, 3, timeoutMs);
+  if (!home) return {};
+
+  const signals = extractOfficialSiteSignals(home.html, home.finalUrl);
+  if (!signals.hasExplicitCurrencyPricing && signals.pricingPageUrl) {
+    const pricingPage = await fetchHtmlBounded(
+      signals.pricingPageUrl,
+      110_000,
+      2,
+      3000
+    );
+    if (pricingPage) {
+      const pricingSignals = extractOfficialSiteSignals(
+        pricingPage.html,
+        pricingPage.finalUrl
+      );
+      if (pricingSignals.jsonLdOffers && !signals.jsonLdOffers) {
+        signals.jsonLdOffers = pricingSignals.jsonLdOffers;
+      }
+      if (pricingSignals.hasExplicitCurrencyPricing) {
+        signals.pricingCues = pricingSignals.pricingCues;
+        signals.hasExplicitCurrencyPricing = true;
+      } else if (signals.pricingCues.length === 0) {
+        signals.pricingCues = pricingSignals.pricingCues;
+      }
+    }
+  }
+
+  return signals;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+
+  async function runWorker() {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
+function appendUniqueSegment(
+  segments: string[],
+  label: string,
+  value?: string
+): void {
+  const cleaned = value?.trim();
+  if (!cleaned) return;
+  const norm = cleaned.toLowerCase();
+  const alreadyCovered = segments.some((seg) => {
+    const segNorm = seg.toLowerCase();
+    return segNorm.includes(norm) || (norm.length > 24 && segNorm.includes(norm.slice(0, 24)));
+  });
+  if (!alreadyCovered) {
+    segments.push(label ? `${label}: ${cleaned}` : cleaned);
+  }
+}
+
 export async function fetchProductHuntFeed(
-  limit = 4,
-  excludeUrls?: Set<string>
+  limit = 15,
+  excludeUrls?: Set<string>,
+  options?: {
+    topRankWindow?: number;
+    enrichOfficialSite?: boolean;
+  }
 ): Promise<RawFetchedItem[]> {
   try {
     const res = await fetchWithTimeout("https://www.producthunt.com/feed", {}, 10000);
@@ -683,29 +1249,144 @@ export async function fetchProductHuntFeed(
     const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
     addScannedCount(entries.length);
 
-    const parsed: RawFetchedItem[] = [];
-    for (let idx = 0; idx < entries.length && parsed.length < limit; idx++) {
+    const rankWindow = Math.max(limit, options?.topRankWindow ?? 15);
+    const boundedCount = Math.min(entries.length, rankWindow);
+
+    interface ParsedPhCandidate {
+      rank: number;
+      title: string;
+      tagline: string;
+      phUrl: string;
+      redirectUrl?: string;
+      author?: string;
+      publishedAt: string;
+    }
+
+    const candidates: ParsedPhCandidate[] = [];
+    for (let idx = 0; idx < boundedCount; idx++) {
       const entry = entries[idx];
       const titleMatch = entry.match(/<title>([\s\S]*?)<\/title>/);
       const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/);
       const linkMatch = entry.match(/<link[^>]*href="([^"]+)"/);
       const publishedMatch = entry.match(/<published>([\s\S]*?)<\/published>/);
-      const url = linkMatch ? linkMatch[1].trim() : "";
-      if (!url || !isSafePublicHttpUrl(url) || excludeUrls?.has(url)) continue;
+      const updatedMatch = entry.match(/<updated>([\s\S]*?)<\/updated>/);
+      const authorMatch = entry.match(
+        /<author>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/
+      );
 
-      parsed.push({
-        title: titleMatch ? decodeXmlEntities(titleMatch[1]) : "Product Hunt Launch",
-        summary: contentMatch ? decodeXmlEntities(contentMatch[1]).slice(0, 450) : "",
-        url,
-        sourcePlatform: "producthunt" as const,
-        sourceSublabel: `PH Top #${idx + 1}`,
-        rawMetric: `PH 今日推荐 #${idx + 1}`,
-        publishedAt: publishedMatch
-          ? new Date(publishedMatch[1].trim()).toISOString()
-          : new Date().toISOString(),
+      const rawLink = linkMatch ? decodeHtmlEntitiesOnce(linkMatch[1].trim()) : "";
+      if (!rawLink || !isSafePublicHttpUrl(rawLink)) continue;
+      const phUrl = stripTrackingParams(rawLink);
+      if (isUrlInExcludeSet(rawLink, excludeUrls) || isUrlInExcludeSet(phUrl, excludeUrls)) {
+        continue;
+      }
+
+      const decodedContent = contentMatch ? decodeXmlLayer(contentMatch[1]) : "";
+      const redirectMatch = decodedContent.match(PH_REDIRECT_LINK_RE);
+      const redirectUrl = redirectMatch
+        ? decodeHtmlEntitiesOnce(redirectMatch[0])
+        : undefined;
+      const tagline = stripHtmlAndDecode(
+        decodedContent.replace(PH_DISCUSSION_FOOTER_RE, "")
+      );
+
+      const pubTs = publishedMatch ? Date.parse(publishedMatch[1].trim()) : NaN;
+      const updTs = updatedMatch ? Date.parse(updatedMatch[1].trim()) : NaN;
+      const chosenTs =
+        Number.isFinite(updTs) && (!Number.isFinite(pubTs) || updTs >= pubTs)
+          ? updTs
+          : Number.isFinite(pubTs)
+            ? pubTs
+            : Date.now();
+
+      candidates.push({
+        rank: idx + 1,
+        title: titleMatch
+          ? stripHtmlAndDecode(decodeXmlLayer(titleMatch[1])) || "Product Hunt Launch"
+          : "Product Hunt Launch",
+        tagline,
+        phUrl,
+        redirectUrl,
+        author: authorMatch?.[1]
+          ? stripHtmlAndDecode(decodeXmlLayer(authorMatch[1]))
+          : undefined,
+        publishedAt: new Date(chosenTs).toISOString(),
       });
     }
-    return parsed;
+
+    const shouldEnrich = options?.enrichOfficialSite !== false;
+    const resolvedItems = await mapWithConcurrency(
+      candidates,
+      5,
+      async (cand): Promise<RawFetchedItem | null> => {
+        let officialUrl: string | undefined;
+        let site: Partial<OfficialSiteSignals> = {};
+
+        if (shouldEnrich && cand.redirectUrl) {
+          officialUrl = await resolveProductHuntOfficialUrl(cand.redirectUrl);
+          if (officialUrl && isUrlInExcludeSet(officialUrl, excludeUrls)) {
+            return null;
+          }
+          if (officialUrl) {
+            site = await fetchOfficialSiteEnrichment(officialUrl);
+          }
+        }
+
+        const summaryParts: string[] = [];
+        if (cand.tagline) {
+          summaryParts.push(cand.tagline);
+        }
+
+        const siteOverview = [site.title, site.metaDescription ?? site.jsonLdDescription]
+          .filter(Boolean)
+          .join(" — ");
+        if (siteOverview) {
+          appendUniqueSegment(summaryParts, "Official Site", siteOverview);
+        }
+        if (site.heroHeading) {
+          appendUniqueSegment(summaryParts, "Hero", site.heroHeading);
+        }
+        if (site.jsonLdCategory) {
+          appendUniqueSegment(summaryParts, "Category", site.jsonLdCategory);
+        }
+        const pricingInfo = [
+          site.jsonLdOffers,
+          ...(site.pricingCues ?? []),
+        ]
+          .filter(Boolean)
+          .filter((v, i, arr) => arr.indexOf(v) === i)
+          .join(", ");
+        if (pricingInfo) {
+          appendUniqueSegment(summaryParts, "Pricing", pricingInfo);
+        }
+        if (cand.author && (summaryParts.length > 1 || officialUrl)) {
+          appendUniqueSegment(summaryParts, "Maker", cand.author);
+        }
+
+        const rawSummary = summaryParts.join(" | ");
+        const summary = rawSummary
+          ? truncateAtWordBoundary(rawSummary, 780)
+          : "";
+
+        return {
+          title: cand.title,
+          summary,
+          url: cand.phUrl,
+          sourcePlatform: "producthunt" as const,
+          sourceSublabel: `PH Top #${cand.rank}`,
+          rawMetric: `PH Daily #${cand.rank}`,
+          publishedAt: cand.publishedAt,
+          launchMeta: {
+            ...(officialUrl ? { productUrl: officialUrl } : {}),
+            discussionUrl: cand.phUrl,
+          },
+        };
+      }
+    );
+
+    return resolvedItems
+      .filter((item): item is RawFetchedItem => item !== null)
+      .slice(0, limit);
   } catch (err) {
     console.warn("[Collector] Product Hunt fetch skipped:", err);
     return [];
