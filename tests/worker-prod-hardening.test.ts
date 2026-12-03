@@ -913,10 +913,64 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
     assert.equal(homeRes.status, 200);
     assert.equal(isMaterializedResponse(homeRes), true);
     const homeHtml = await homeRes.text();
+    assert.ok(homeHtml.includes('id="daily-archive-popover"'));
     assert.ok(homeHtml.includes("data-afr-search"));
+    assert.ok(homeHtml.includes("data-afr-saved-toggle"));
     assert.ok(homeHtml.includes("data-afr-filter-cat"));
+    assert.ok(homeHtml.includes("data-afr-secondary-filters"));
+    assert.ok(homeHtml.includes("data-afr-filter-platform"));
+    assert.ok(homeHtml.includes("data-afr-filter-tag"));
+    assert.ok(homeHtml.includes("data-afr-saved-toolbar"));
+    assert.ok(homeHtml.includes("data-afr-focus-signal"));
     assert.ok(homeHtml.includes("data-afr-card"));
+    assert.ok(homeHtml.includes("afr-ic-flame"));
     assert.ok(homeHtml.includes('<link rel="canonical" href="https://radar.aibuildon.com/en" />'));
+    assert.ok(homeRes.headers.get("strict-transport-security")?.includes("max-age=63072000"));
+    assert.ok(homeRes.headers.get("cache-control")?.includes("s-maxage=43200"));
+    assert.equal(CJK_RE.test(homeHtml), false, "EN homepage must not leak CJK");
+
+    // Verify Vite dev mode injects dev stylesheet, skips HSTS, and sets no-store
+    const devHomeRes = await resolveWorkerNativeHtmlResponse(
+      new Request("https://radar.aibuildon.com/en"),
+      { cssHrefs: ["/src/app/globals.css?direct"], isDev: true }
+    );
+    assert.ok(devHomeRes, "Expected native HTML response in dev mode");
+    assert.equal(devHomeRes.status, 200);
+    assert.equal(devHomeRes.headers.get("strict-transport-security"), null);
+    assert.equal(devHomeRes.headers.get("cache-control"), "no-store");
+    const devHomeHtml = await devHomeRes.text();
+    assert.ok(
+      devHomeHtml.includes('<link rel="stylesheet" href="/src/app/globals.css?direct" />')
+    );
+    assert.equal(CJK_RE.test(devHomeHtml), false);
+    if (radar.items.some((it) => !it.isTopPick)) {
+      assert.ok(homeHtml.includes('id="more-curated-today"'));
+    }
+    if (radar.weeklyRevenueLeaders && radar.weeklyRevenueLeaders.length > 0) {
+      assert.ok(homeHtml.includes(radar.weeklyRevenueLeaders[0]!.title));
+    }
+
+    // Verify AnalyticsScripts injection when env vars are set
+    const prevGaId = process.env.NEXT_PUBLIC_GA_ID;
+    const prevCfBeacon = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN;
+    try {
+      process.env.NEXT_PUBLIC_GA_ID = "G-TEST12345";
+      process.env.NEXT_PUBLIC_CF_BEACON_TOKEN = "test_cf_beacon_token_123456";
+      const analyticsRes = await resolveWorkerNativeHtmlResponse(
+        new Request("https://radar.aibuildon.com/en"),
+        { cssHrefs }
+      );
+      assert.ok(analyticsRes);
+      const analyticsHtml = await analyticsRes.text();
+      assert.ok(analyticsHtml.includes("https://www.googletagmanager.com/gtag/js?id=G-TEST12345"));
+      assert.ok(analyticsHtml.includes("https://static.cloudflareinsights.com/beacon.min.js"));
+      assert.equal(CJK_RE.test(analyticsHtml), false);
+    } finally {
+      if (prevGaId === undefined) delete process.env.NEXT_PUBLIC_GA_ID;
+      else process.env.NEXT_PUBLIC_GA_ID = prevGaId;
+      if (prevCfBeacon === undefined) delete process.env.NEXT_PUBLIC_CF_BEACON_TOKEN;
+      else process.env.NEXT_PUBLIC_CF_BEACON_TOKEN = prevCfBeacon;
+    }
 
     // legacy `?date=` homepage links must still be delegated to middleware for the 308 archive redirect
     assert.equal(
@@ -1075,5 +1129,8 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
     );
     assert.ok(nativeJs.includes("/api/newsletter/subscribe"));
     assert.ok(nativeJs.includes("/api/feedback"));
+    assert.ok(nativeJs.includes("/api/signals/search"));
+    // Verify client script parses cleanly without syntax errors
+    new Function(nativeJs);
   });
 });

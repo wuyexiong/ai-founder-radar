@@ -58,3 +58,8 @@ export const PROD_SECURITY_HEADERS: Record<string, string> =
   Object.fromEntries(
     buildSecurityHeaderEntries(false).map(({ key, value }) => [key, value])
   );
+
+export const DEV_SECURITY_HEADERS: Record<string, string> =
+  Object.fromEntries(
+    buildSecurityHeaderEntries(true).map(({ key, value }) => [key, value])
+  );

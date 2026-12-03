@@ -29,9 +29,13 @@ import { resolveWorkerNativeHtmlResponse } from "../src/lib/worker-native-html";
 import { resolveWorkerNativeTextResponse } from "../src/lib/worker-native-routes";
 import { prefersMarkdownOverHtml } from "../src/middleware";
 
+const IS_VITE_DEV = Boolean(
+  (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+);
+
 const WORKER_CSS_HREFS: readonly string[] =
   assetsManifest?.serverResources?.["src/app/(localized)/[locale]/layout.tsx"]
-    ?.css ?? [];
+    ?.css ?? (IS_VITE_DEV ? ["/src/app/globals.css?direct"] : []);
 
 const VINEXT_ORIG_FETCH_KEY = Symbol.for("vinext.fetchCache.originalFetch");
 const rawWorkerFetch =
@@ -271,16 +275,19 @@ export default {
   ): Promise<Response> {
     syncWorkerEnvToProcessEnv(env);
 
-    const outerFast404 = resolveOuterFastNotFound(request);
-    if (outerFast404) {
-      return outerFast404;
+    if (!IS_VITE_DEV) {
+      const outerFast404 = resolveOuterFastNotFound(request);
+      if (outerFast404) {
+        return outerFast404;
+      }
     }
 
     const policy = resolveEdgeCachePolicy(request);
-    const edgeCache = policy.cacheable ? getDefaultEdgeCache() : null;
+    const edgeCache =
+      !IS_VITE_DEV && policy.cacheable ? getDefaultEdgeCache() : null;
 
     const versionedCacheKey =
-      policy.cacheable && policy.cacheKeyRequest
+      !IS_VITE_DEV && policy.cacheable && policy.cacheKeyRequest
         ? toVersionedEdgeCacheRequest(policy.cacheKeyRequest)
         : null;
 
@@ -315,7 +322,7 @@ export default {
             if (nativeTextResponse) return nativeTextResponse;
             const nativeHtmlResponse = await resolveWorkerNativeHtmlResponse(
               request,
-              { cssHrefs: WORKER_CSS_HREFS }
+              { cssHrefs: WORKER_CSS_HREFS, isDev: IS_VITE_DEV }
             );
             if (nativeHtmlResponse) return nativeHtmlResponse;
             const preStreamSignal = await resolvePreStreamSignalResponse(request);
@@ -328,6 +335,7 @@ export default {
       );
 
       const isCacheableResponse =
+        !IS_VITE_DEV &&
         policy.cacheable &&
         !usedDegradedFallback &&
         (response.status === 200 ||
