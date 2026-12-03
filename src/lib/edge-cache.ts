@@ -252,7 +252,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   return { cacheable: false, cacheControl: "no-store" };
 }
 
-export const EDGE_CACHE_SCHEMA_VERSION = "7";
+export const EDGE_CACHE_SCHEMA_VERSION = "8";
 
 /**
  * 为 `caches.default` 读写附加内部缓存 Schema 版本号，隔离不同表示层升级且彻底消除旧缓存污染。

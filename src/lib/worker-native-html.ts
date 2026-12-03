@@ -1108,6 +1108,112 @@ function renderHubHtml(params: {
   });
 }
 
+/**
+ * 四语种首页 `/[locale]` 的 Worker 原生 HTML 渲染（零 React SSR / 零 RSC 序列化）：
+ * - 复用归档页的卡片 / 筛选 / 侧栏 / Hub 目录结构，仅切换 metadata、中心链接与日期导航；
+ * - 搜索与分类筛选由 `/afr-native.js` 在客户端完成，保持与 React 版一致的核心交互；
+ * - 首页此前是唯一未覆盖的路由，需走 `vinext` 双向 React SSR（420KB HTML / 10–25ms CPU），
+ *   在免费版 10ms 额度下必然超限，故在此接管。
+ */
+function renderRadarHomeHtml(params: {
+  payload: RadarPagePayload;
+  siteUrl: string;
+  cssHrefs: readonly string[];
+}): string {
+  const { payload, siteUrl, cssHrefs } = params;
+  const { locale, overview, items, availableDates, hubDirectory } = payload;
+  const dict = getDictionary(locale);
+  const latestDate = availableDates[0] ?? payload.activeDate;
+  const metadata = buildRadarMetadata({
+    locale,
+    dateKey: latestDate,
+    isArchiveRoute: false,
+    overview,
+    items,
+  });
+  const jsonLd = buildRadarJsonLd({
+    locale,
+    dateKey: latestDate,
+    isArchiveRoute: false,
+    overview,
+    items,
+  });
+  const formattedDate = formatHeaderArchiveDate(latestDate, latestDate);
+
+  const dateLinksHtml = availableDates
+    .slice(0, 12)
+    .map((d) => {
+      const active = d === latestDate;
+      const href = buildLocalePath(locale, d, latestDate);
+      return `<a href="${escapeHtml(href)}" class="rounded-md border px-2 py-1 font-mono text-[11px] font-medium tabular-nums transition-colors ${
+        active
+          ? "border-slate-900 bg-slate-900 text-white dark:border-blue-500 dark:bg-blue-600"
+          : "border-slate-200/80 bg-white text-slate-700 hover:border-blue-300 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300"
+      }">${escapeHtml(d)}</a>`;
+    })
+    .join("");
+
+  const cardsHtml = items
+    .map((item) =>
+      renderSignalCardHtml({
+        item,
+        locale,
+        siteUrl,
+        dict: dict.card,
+      })
+    )
+    .join("");
+
+  const searchHtml = `<div class="mb-2"><label for="afr-board-search" class="sr-only">${escapeHtml(dict.header.searchDesktop)}</label><input id="afr-board-search" type="search" data-afr-search placeholder="${escapeHtml(dict.header.searchDesktop)}" autocomplete="off" spellcheck="false" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" /></div>`;
+
+  const bodyHtml = `${renderTopHeaderHtml({
+    locale,
+    dict,
+    maxWidthClass: "max-w-[1240px]",
+    centerLinkHref: `/${locale}/daily/${latestDate}`,
+    centerLinkLabel: formattedDate,
+    buildSwitcherHref: (loc) => buildLocalePath(loc, latestDate, latestDate),
+    showTagline: true,
+  })}<div class="border-b border-slate-200/80 bg-white/60 dark:border-slate-800/70 dark:bg-[#111827]/50"><div class="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6"><div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300"><span class="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white tabular-nums"><span class="h-2 w-2 rounded-full bg-emerald-500"></span>${escapeHtml(dict.overview.scannedSummary(overview.scannedCount, items.length))}</span><span class="hidden text-slate-300 sm:inline dark:text-slate-700">|</span><span class="font-mono text-slate-500 dark:text-slate-400">${escapeHtml(dict.overview.estReadTime(overview.estimatedReadMinutes))}</span></div>${
+    payload.storageMode === "supabase"
+      ? `<span class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">${escapeHtml(dict.overview.storageCloud)}</span>`
+      : `<span class="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">${escapeHtml(dict.overview.storageLocal)}</span>`
+  }</div></div><main class="mx-auto max-w-[1240px] px-4 py-5 sm:px-6"><h1 class="sr-only">${escapeHtml(dict.overview.headingSrOnly(latestDate))}</h1>${
+    overview.summaryNote
+      ? `<div class="mb-4 rounded-xl border border-blue-200/80 bg-blue-50/60 px-4 py-2.5 text-[13.5px] text-slate-700 dark:border-blue-500/20 dark:bg-blue-950/25 dark:text-slate-300"><span class="font-semibold text-blue-700 dark:text-blue-400">${escapeHtml(dict.overview.editorialPrefix)}</span>${escapeHtml(overview.summaryNote)}</div>`
+      : ""
+  }${
+    dateLinksHtml
+      ? `<nav aria-label="${escapeHtml(dict.header.jumpToDate)}" class="mb-4 flex flex-wrap items-center gap-1.5">${dateLinksHtml}</nav>`
+      : ""
+  }<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12"><div class="lg:col-span-8">${searchHtml}${renderCategoryFilterBarHtml(items, dict)}<div data-afr-card-list class="space-y-3.5">${cardsHtml}</div><div data-afr-empty-filter class="hidden rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-400">${escapeHtml(dict.filters.emptyFiltered)}</div></div>${renderSidebarHtml({
+    locale,
+    payload,
+    dict,
+  })}</div>${
+    hubDirectory
+      ? renderHubDirectorySectionHtml({
+          locale,
+          dict: dict.hub,
+          hubDirectory,
+        })
+      : ""
+  }${renderFooterHtml({
+    locale,
+    dict,
+    llmsHref: "/llms.txt",
+  })}</main>${renderFeedbackDialogHtml(locale, dict.feedback)}`;
+
+  return renderDocumentShell({
+    locale,
+    metadata,
+    jsonLd,
+    siteUrl,
+    cssHrefs,
+    bodyHtml,
+  });
+}
+
 function renderDailyArchiveHtml(params: {
   payload: RadarPagePayload;
   date: string;
@@ -1208,8 +1314,9 @@ function renderDailyArchiveHtml(params: {
 
 /**
  * Worker 原生 HTML SSR 分发器（绕开 `vinext` 双向 React SSR，确保冷缓存 MISS 严格 < 10ms CPU）：
- * - 接管 `/[locale]/about`、`/[locale]/privacy`、`/[locale]/signal/[id]`、`/[locale]/topic/[tag]`、`/[locale]/source/[platform]`、`/[locale]/daily/[date]`；
- * - 放行 `RSC: 1` 客户端软导航、`Accept: text/markdown` / `.md` 与 4 语种首页 `/[locale]`。
+ * - 接管 `/[locale]`、`/[locale]/about`、`/[locale]/privacy`、`/[locale]/signal/[id]`、
+ *   `/[locale]/topic/[tag]`、`/[locale]/source/[platform]`、`/[locale]/daily/[date]`；
+ * - 放行 `RSC: 1` 客户端软导航、`Accept: text/markdown` / `.md` 与 legacy `?date=` 首页跳转。
  */
 export async function resolveWorkerNativeHtmlResponse(
   request: Request,
@@ -1223,7 +1330,7 @@ export async function resolveWorkerNativeHtmlResponse(
   if (url.pathname.toLowerCase().endsWith(".md")) return null;
 
   const segments = url.pathname.split("/").filter(Boolean);
-  if (segments.length < 2) return null;
+  if (segments.length < 1) return null;
 
   const [locale, second, third] = segments;
   if (!locale || !isValidLocale(locale)) return null;
@@ -1231,6 +1338,19 @@ export async function resolveWorkerNativeHtmlResponse(
   const isHead = request.method === "HEAD";
   const cssHrefs = options.cssHrefs ?? [];
   const siteUrl = getSiteUrl();
+
+  // 四语种首页：`/[locale]` 由此直接原生渲染，彻底绕开 React SSR；
+  // 携带 legacy `?date=` 时放行给 middleware 执行 308 归档跳转；带尾斜杠 `/[locale]/` 放行给框架做规范化跳转。
+  if (segments.length === 1) {
+    if (url.searchParams.has("date")) return null;
+    if (url.pathname.length > 1 && url.pathname.endsWith("/")) return null;
+    const homePayload = await getRadarPayload(locale);
+    return nativeHtmlOk(
+      renderRadarHomeHtml({ payload: homePayload, siteUrl, cssHrefs }),
+      EDGE_TTL_12_HOURS,
+      isHead
+    );
+  }
 
   if (segments.length === 2) {
     if (second === "about") {

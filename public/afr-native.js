@@ -128,11 +128,33 @@
     }
   }
 
-  function applyCategoryFilter(filterKey) {
+  var boardFilterKey = "all";
+  var boardQuery = "";
+
+  var SEARCH_FIELD_SELECTOR =
+    '[data-afr-f="title"], [data-afr-f="badge"], [data-afr-f="what"], [data-afr-f="biz"], [data-afr-f="playbook"], [data-afr-f="tag"], [data-afr-topic]';
+
+  function readCardSearchText(card) {
+    if (card.__afrSearchText) return card.__afrSearchText;
+    var fields = card.querySelectorAll(SEARCH_FIELD_SELECTOR);
+    var parts = [];
+    for (var i = 0; i < fields.length; i++) {
+      var text = fields[i].textContent;
+      if (text) parts.push(text);
+    }
+    var normalized = parts.join(" ").toLowerCase();
+    card.__afrSearchText = normalized;
+    return normalized;
+  }
+
+  function applyBoardFilters(filterKey) {
+    if (typeof filterKey === "string") boardFilterKey = filterKey;
+
     var pills = document.querySelectorAll("[data-afr-filter-cat]");
     for (var i = 0; i < pills.length; i++) {
       var pill = pills[i];
-      var isSelected = pill.getAttribute("data-afr-filter-cat") === filterKey;
+      var isSelected =
+        pill.getAttribute("data-afr-filter-cat") === boardFilterKey;
       pill.setAttribute("aria-pressed", isSelected ? "true" : "false");
       var onCls = (pill.getAttribute("data-active-class") || "").split(/\s+/);
       var offCls = (pill.getAttribute("data-idle-class") || "").split(/\s+/);
@@ -150,15 +172,22 @@
       var card = cards[c];
       var cat = card.getAttribute("data-category") || "";
       var isTop = card.getAttribute("data-top-pick") === "1";
-      var show =
-        filterKey === "all" ||
-        (filterKey === "top" ? isTop : cat === filterKey);
+      var categoryMatch =
+        boardFilterKey === "all" ||
+        (boardFilterKey === "top" ? isTop : cat === boardFilterKey);
+      var queryMatch =
+        !boardQuery || readCardSearchText(card).indexOf(boardQuery) !== -1;
+      var show = categoryMatch && queryMatch;
       card.classList.toggle("hidden", !show);
       if (show) visible += 1;
     }
 
     var emptyEl = document.querySelector("[data-afr-empty-filter]");
     if (emptyEl) emptyEl.classList.toggle("hidden", visible > 0);
+  }
+
+  function applyCategoryFilter(filterKey) {
+    applyBoardFilters(filterKey);
   }
 
   function copyText(text) {
@@ -698,6 +727,14 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closeLangMenus();
+  });
+
+  document.addEventListener("input", function (e) {
+    var el = e.target;
+    if (!(el instanceof Element)) return;
+    if (!el.hasAttribute("data-afr-search")) return;
+    boardQuery = (el.value || "").trim().toLowerCase().slice(0, 64);
+    applyBoardFilters();
   });
 
   document.addEventListener("submit", function (e) {

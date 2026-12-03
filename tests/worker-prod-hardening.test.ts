@@ -896,7 +896,7 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
     assert.equal(budgetOut.skippedByBudget, 2);
   });
 
-  it("7. renders Worker-native HTML SSR directly for about/privacy/signal/topic/source/daily while delegating /en and RSC: 1", async () => {
+  it("7. renders Worker-native HTML SSR directly for home/about/privacy/signal/topic/source/daily while delegating RSC: 1", async () => {
     const cssHrefs = ["/_next/static/css/test.css"];
     const radar = await getRadarPayload("en");
     assert.ok(radar.items.length > 0);
@@ -904,10 +904,24 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
     const canonicalSlug = sampleItem.slug || sampleItem.id;
     const validDate = radar.activeDate;
 
-    // 1. Delegates /, /en, RSC: 1, Accept: text/markdown, and .md
+    // 1. Homepage `/[locale]` is now natively rendered (zero React SSR); RSC / markdown / .md still delegate
+    const homeRes = await resolveWorkerNativeHtmlResponse(
+      new Request("https://radar.aibuildon.com/en"),
+      { cssHrefs }
+    );
+    assert.ok(homeRes, "Expected native HTML response for /en");
+    assert.equal(homeRes.status, 200);
+    assert.equal(isMaterializedResponse(homeRes), true);
+    const homeHtml = await homeRes.text();
+    assert.ok(homeHtml.includes("data-afr-search"));
+    assert.ok(homeHtml.includes("data-afr-filter-cat"));
+    assert.ok(homeHtml.includes("data-afr-card"));
+    assert.ok(homeHtml.includes('<link rel="canonical" href="https://radar.aibuildon.com/en" />'));
+
+    // legacy `?date=` homepage links must still be delegated to middleware for the 308 archive redirect
     assert.equal(
       await resolveWorkerNativeHtmlResponse(
-        new Request("https://radar.aibuildon.com/en"),
+        new Request("https://radar.aibuildon.com/en?date=2026-11-23"),
         { cssHrefs }
       ),
       null
