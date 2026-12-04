@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import vm from "node:vm";
 import {
   isMaterializedResponse,
   markMaterializedResponse,
@@ -37,8 +38,10 @@ import {
   resolveSignalRecordById,
   searchSignalsCorpus,
   seedWarmRecentCorpusForTests,
+  selectBalancedDailyRows,
   setWorkerProdRuntimeForTests,
   WORKER_DAILY_DISPLAY_ITEMS_LIMIT,
+  WORKER_DAILY_SCAN_ITEMS_LIMIT,
   WORKER_HUB_DISPLAY_ITEMS_LIMIT,
 } from "../src/lib/signals-repo";
 import { resolveWorkerNativeHtmlResponse } from "../src/lib/worker-native-html";
@@ -400,10 +403,11 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
     );
   });
 
-  it("3. slims Hub SSR limit to 16 and Daily limit to 20 in Worker prod while preserving 60 in Node, and applies skipTopics: true to skip regex on unbackfilled rows", async () => {
+  it("3. slims Hub SSR limit to 16 and Daily balanced limit to 36 (scan 80) in Worker prod while preserving 60 in Node, and applies skipTopics: true to skip regex on unbackfilled rows", async () => {
     assert.equal(HUB_DISPLAY_ITEMS_LIMIT, 60);
     assert.equal(WORKER_HUB_DISPLAY_ITEMS_LIMIT, 16);
-    assert.equal(WORKER_DAILY_DISPLAY_ITEMS_LIMIT, 20);
+    assert.equal(WORKER_DAILY_DISPLAY_ITEMS_LIMIT, 36);
+    assert.equal(WORKER_DAILY_SCAN_ITEMS_LIMIT, 80);
     assert.equal(getEffectiveHubDisplayLimit(), 60);
 
     setWorkerProdRuntimeForTests(true);
@@ -466,11 +470,11 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
       "skipTopics: true must avoid regex fallback on unbackfilled rows"
     );
 
-    // Verify Daily archive in Worker prod caps SQL .limit() & items at WORKER_DAILY_DISPLAY_ITEMS_LIMIT (20)
+    // Verify Daily archive in Worker prod scans up to WORKER_DAILY_SCAN_ITEMS_LIMIT (80) & caps display items at WORKER_DAILY_DISPLAY_ITEMS_LIMIT (36)
     clearSignalsRepoMemoryCache();
     capturedLimit = -1;
     const dailyArchive = await getRadarPayload("en", "2026-12-02", true);
-    assert.equal(capturedLimit, WORKER_DAILY_DISPLAY_ITEMS_LIMIT);
+    assert.equal(capturedLimit, WORKER_DAILY_SCAN_ITEMS_LIMIT);
     assert.equal(dailyArchive.items.length, WORKER_DAILY_DISPLAY_ITEMS_LIMIT);
     assert.equal(dailyArchive.overview.selectedCount, 40);
 
@@ -1132,5 +1136,324 @@ describe("Worker Production 500/503 Hardening & Cache Isolation Suite", () => {
     assert.ok(nativeJs.includes("/api/signals/search"));
     // Verify client script parses cleanly without syntax errors
     new Function(nativeJs);
+  });
+
+  it("8. prevents 20/20/0/0/0 MRR category starvation on daily archives and keeps legacy v7 cached HTML tabs clickable", async () => {
+    setWorkerProdRuntimeForTests(true);
+
+    // Simulate a heavy-MRR archive day: 32 revenue items (score 8.80~9.42),
+    // followed by 10 launch (8.10~8.28), 9 pain_point (7.90~8.06), and 9 ai_trend (7.60~7.76) = 60 rows
+    const skewedRows = [
+      ...Array.from({ length: 32 }, (_, i) =>
+        makeNarrowDbRow(`sig-rev-${i}`, {
+          dateKey: "2026-12-01",
+          category: "revenue",
+          score: Number((9.42 - i * 0.02).toFixed(2)),
+          platform: "trustmrr",
+        })
+      ),
+      ...Array.from({ length: 10 }, (_, i) =>
+        makeNarrowDbRow(`sig-launch-${i}`, {
+          dateKey: "2026-12-01",
+          category: "launch",
+          score: Number((8.28 - i * 0.02).toFixed(2)),
+          platform: "producthunt",
+        })
+      ),
+      ...Array.from({ length: 9 }, (_, i) =>
+        makeNarrowDbRow(`sig-pain-${i}`, {
+          dateKey: "2026-12-01",
+          category: "pain_point",
+          score: Number((8.06 - i * 0.02).toFixed(2)),
+          platform: "reddit",
+        })
+      ),
+      ...Array.from({ length: 9 }, (_, i) =>
+        makeNarrowDbRow(`sig-ai-${i}`, {
+          dateKey: "2026-12-01",
+          category: "ai_trend",
+          score: Number((7.76 - i * 0.02).toFixed(2)),
+          platform: "github",
+        })
+      ),
+    ];
+
+    const unitSample20 = selectBalancedDailyRows(skewedRows, 20);
+    assert.equal(unitSample20.length, 20);
+    for (const cat of ["revenue", "launch", "pain_point", "ai_trend"]) {
+      assert.ok(
+        unitSample20.filter((r) => r.category === cat).length >= 4,
+        `Expected >= 4 items for ${cat} under limit=20`
+      );
+    }
+
+    setDbForTests({
+      select() {
+        return {
+          from() {
+            return {
+              orderBy() {
+                return {
+                  limit: async () => [
+                    {
+                      dateKey: "2026-12-01",
+                      scannedCount: 260,
+                      selectedCount: skewedRows.length,
+                      estimatedReadMinutes: 8,
+                      summaryNote: "Archive summary",
+                      summaryTranslations: { en: "Archive summary" },
+                    },
+                  ],
+                };
+              },
+              where() {
+                return {
+                  orderBy() {
+                    return {
+                      limit: async (lim: number) => skewedRows.slice(0, lim),
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    });
+
+    const archivePayload = await getRadarPayload("zh", "2026-12-01", true);
+    assert.equal(archivePayload.items.length, WORKER_DAILY_DISPLAY_ITEMS_LIMIT);
+    const countsByCat: Record<string, number> = {
+      revenue: 0,
+      launch: 0,
+      pain_point: 0,
+      ai_trend: 0,
+    };
+    for (let i = 0; i < archivePayload.items.length; i++) {
+      const it = archivePayload.items[i]!;
+      countsByCat[it.category] = (countsByCat[it.category] ?? 0) + 1;
+      if (i > 0) {
+        assert.ok(
+          archivePayload.items[i - 1]!.score >= it.score,
+          "Balanced daily items must remain sorted by score DESC"
+        );
+      }
+    }
+    assert.ok(countsByCat.revenue! >= 7);
+    assert.ok(countsByCat.launch! >= 7);
+    assert.ok(countsByCat.pain_point! >= 7);
+    assert.ok(countsByCat.ai_trend! >= 7);
+
+    // Verify public/afr-native.js legacy fallback keeps stale v7 HTML (without [data-afr-board]) clickable
+    class MockClassList {
+      set = new Set<string>();
+      constructor(initial = "") {
+        for (const t of initial.split(/\s+/)) if (t) this.set.add(t);
+      }
+      add(...tokens: string[]) {
+        for (const t of tokens) if (t) this.set.add(t);
+      }
+      remove(...tokens: string[]) {
+        for (const t of tokens) this.set.delete(t);
+      }
+      toggle(token: string, force?: boolean) {
+        const shouldHave = force === undefined ? !this.set.has(token) : Boolean(force);
+        if (shouldHave) this.set.add(token);
+        else this.set.delete(token);
+        return shouldHave;
+      }
+      contains(token: string) {
+        return this.set.has(token);
+      }
+    }
+
+    class MockElement {
+      attrs = new Map<string, string>();
+      classList: MockClassList;
+      textContent = "";
+      value = "";
+      parentElement: MockElement | null = null;
+      children: MockElement[] = [];
+
+      constructor(attrs: Record<string, string> = {}, cls = "") {
+        for (const [k, v] of Object.entries(attrs)) this.attrs.set(k, v);
+        this.classList = new MockClassList(cls);
+      }
+      getAttribute(k: string) {
+        return this.attrs.has(k) ? this.attrs.get(k)! : null;
+      }
+      setAttribute(k: string, v: string) {
+        this.attrs.set(k, String(v));
+      }
+      hasAttribute(k: string) {
+        return this.attrs.has(k);
+      }
+      matchesSimple(sel: string): boolean {
+        const attrExact = sel.match(/^\[([a-z0-9-]+)="([^"]*)"\]$/i);
+        if (attrExact) return this.getAttribute(attrExact[1]!) === attrExact[2]!;
+        const attrHas = sel.match(/^\[([a-z0-9-]+)\]$/i);
+        if (attrHas) return this.hasAttribute(attrHas[1]!);
+        return false;
+      }
+      closest(sel: string): MockElement | null {
+        let cur: MockElement | null = this;
+        while (cur) {
+          if (cur.matchesSimple(sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      }
+      querySelector(sel: string): MockElement | null {
+        return this.querySelectorAll(sel)[0] ?? null;
+      }
+      querySelectorAll(sel: string): MockElement[] {
+        const parts = sel.split(",").map((s) => s.trim());
+        const out: MockElement[] = [];
+        const visit = (node: MockElement) => {
+          for (const ch of node.children) {
+            if (parts.some((p) => ch.matchesSimple(p))) out.push(ch);
+            visit(ch);
+          }
+        };
+        visit(this);
+        return out;
+      }
+    }
+
+    const makePill = (cat: string, pressed: boolean) =>
+      new MockElement(
+        {
+          "data-afr-filter-cat": cat,
+          "data-active-class": "bg-slate-900 text-white",
+          "data-idle-class": "bg-white text-slate-600",
+          "aria-pressed": pressed ? "true" : "false",
+        },
+        pressed ? "bg-slate-900 text-white" : "bg-white text-slate-600"
+      );
+
+    const makeCard = (id: string, cat: string, isTop: boolean, title: string) => {
+      const card = new MockElement({
+        id,
+        "data-afr-card": "",
+        "data-category": cat,
+        "data-top-pick": isTop ? "1" : "0",
+      });
+      const titleEl = new MockElement({ "data-afr-f": "title" });
+      titleEl.textContent = title;
+      titleEl.parentElement = card;
+      card.children.push(titleEl);
+      return card;
+    };
+
+    // Stale v7 DOM: NO [data-afr-board] anywhere in document!
+    const rootDocEl = new MockElement();
+    const pillAll = makePill("all", true);
+    const pillTop = makePill("top", false);
+    const pillRev = makePill("revenue", false);
+    const pillLaunch = makePill("launch", false);
+    const cardRev = makeCard("sig-1", "revenue", true, "Stripe MRR SaaS");
+    const cardPain = makeCard("sig-2", "pain_point", false, "Shopify Merchant Pain");
+    const emptyEl = new MockElement({ "data-afr-empty-filter": "" }, "hidden");
+
+    const allNodes = [
+      pillAll,
+      pillTop,
+      pillRev,
+      pillLaunch,
+      cardRev,
+      cardPain,
+      emptyEl,
+    ];
+    for (const n of allNodes) {
+      n.parentElement = rootDocEl;
+      rootDocEl.children.push(n);
+    }
+
+    const docListeners: Record<string, Array<(e: unknown) => void>> = {};
+    const sandbox = {
+      Element: MockElement,
+      HTMLFormElement: class {},
+      URL,
+      URLSearchParams,
+      setTimeout,
+      clearTimeout,
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      },
+      navigator: {},
+      document: {
+        readyState: "complete",
+        cookie: "",
+        body: new MockElement({
+          "data-locale": "zh",
+          "data-site-url": "https://radar.aibuildon.com",
+        }),
+        documentElement: new MockElement(),
+        getElementById: (id: string) =>
+          allNodes.find((n) => n.getAttribute("id") === id) ?? null,
+        querySelector: (sel: string) => rootDocEl.querySelector(sel),
+        querySelectorAll: (sel: string) => rootDocEl.querySelectorAll(sel),
+        addEventListener: (ev: string, fn: (e: unknown) => void) => {
+          (docListeners[ev] ??= []).push(fn);
+        },
+      },
+      window: {
+        location: {
+          href: "https://radar.aibuildon.com/zh/daily/2026-12-01",
+          origin: "https://radar.aibuildon.com",
+          protocol: "https:",
+          pathname: "/zh/daily/2026-12-01",
+          search: "",
+          hash: "",
+        },
+        history: {
+          state: null,
+          replaceState: (_st: unknown, _t: string, nextHref: string) => {
+            const u = new URL(nextHref, "https://radar.aibuildon.com");
+            sandbox.window.location.pathname = u.pathname;
+            sandbox.window.location.search = u.search;
+            sandbox.window.location.href = u.toString();
+          },
+        },
+        matchMedia: () => ({ matches: false }),
+        addEventListener: () => {},
+      },
+    };
+
+    const nativeJs = readFileSync(
+      resolve(process.cwd(), "public/afr-native.js"),
+      "utf8"
+    );
+    vm.runInNewContext(nativeJs, sandbox);
+
+    const click = (el: MockElement) => {
+      for (const fn of docListeners.click ?? []) fn({ target: el });
+    };
+
+    // Click "搞钱实战 & MRR" (revenue): hides pain_point card, highlights revenue pill
+    click(pillRev);
+    assert.equal(pillRev.getAttribute("aria-pressed"), "true");
+    assert.equal(pillAll.getAttribute("aria-pressed"), "false");
+    assert.equal(cardRev.classList.contains("hidden"), false);
+    assert.equal(cardPain.classList.contains("hidden"), true);
+    assert.equal(emptyEl.classList.contains("hidden"), true);
+    assert.equal(sandbox.window.location.search, "?tab=revenue");
+
+    // Click "新品首发" (launch, 0 items): hides all cards and reveals empty state
+    click(pillLaunch);
+    assert.equal(pillLaunch.getAttribute("aria-pressed"), "true");
+    assert.equal(cardRev.classList.contains("hidden"), true);
+    assert.equal(cardPain.classList.contains("hidden"), true);
+    assert.equal(emptyEl.classList.contains("hidden"), false);
+
+    // Click "全部信号" (all): restores all cards and hides empty state
+    click(pillAll);
+    assert.equal(pillAll.getAttribute("aria-pressed"), "true");
+    assert.equal(cardRev.classList.contains("hidden"), false);
+    assert.equal(cardPain.classList.contains("hidden"), false);
+    assert.equal(emptyEl.classList.contains("hidden"), true);
+    assert.equal(sandbox.window.location.search, "");
   });
 });

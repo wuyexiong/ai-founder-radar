@@ -46,6 +46,11 @@ export async function POST(request: NextRequest) {
   const dateKey = typeof body.dateKey === "string" ? body.dateKey : undefined;
   const previousDateKey =
     typeof body.previousDateKey === "string" ? body.previousDateKey : undefined;
+  const targetedDateKeys = Array.isArray(body.dateKeys)
+    ? (body.dateKeys as unknown[])
+        .filter((v): v is string => typeof v === "string")
+        .slice(0, 30)
+    : undefined;
   const hasTargetedTopics = Array.isArray(body.topics);
   const hasTargetedSources = Array.isArray(body.sources);
   const targetedTopics = hasTargetedTopics
@@ -61,7 +66,7 @@ export async function POST(request: NextRequest) {
 
   const dynamicTemplatePaths = [
     "/sitemaps/[shard]",
-    ...(!dateKey ? ["/[locale]/daily/[date]"] : []),
+    ...(!dateKey && !targetedDateKeys?.length ? ["/[locale]/daily/[date]"] : []),
     ...(!hasTargetedTopics ? ["/[locale]/topic/[tag]"] : []),
     ...(!hasTargetedSources ? ["/[locale]/source/[platform]"] : []),
   ];
@@ -69,6 +74,7 @@ export async function POST(request: NextRequest) {
   const paths = collectRevalidatePaths(dateKey, previousDateKey, {
     topics: targetedTopics,
     sources: targetedSources,
+    dateKeys: targetedDateKeys,
   });
 
   // 为 caches.default 与 Cloudflare Zone Purge 展开具体路径（绝不展开或清空历史 /[locale]/signal/[id]）

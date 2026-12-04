@@ -261,7 +261,7 @@ export const EDGE_CACHE_SCHEMA_VERSION = "7";
  * - 因此首页 `/[locale]` 从 React SSR 切换到 Worker 原生渲染时，仅对首页使用 `v8`，
  *   其余路由继续复用 `v7` 的既有热缓存（它们的 HTML 产物本次并未改变）。
  */
-export const EDGE_CACHE_HOME_SCHEMA_VERSION = "9";
+export const EDGE_CACHE_HOME_SCHEMA_VERSION = "10";
 
 const LOCALIZED_HOME_PATH_RE = /^\/([^/]+)$/;
 
@@ -320,7 +320,7 @@ function getPurgeVariantsForPath(
 /**
  * 将逻辑路径展开为 Cloudflare Zone Purge 所需的完整 URL 列表：
  * - 同时包含裸路径（供外层 CDN / 显式扩展名命中）与 Worker 内部 `caches.default` 使用的版本化表示层 Key
- *   （首页族 `?__cv=9`、其余路径族 `?__cv=7`，以及 `?__afr_rep=rsc` 变体），确保全球 300+ 机房在 `radar:sync` 后同步失效，
+ *   （首页族 `?__cv=10`、其余路径族 `?__cv=7`，以及 `?__afr_rep=rsc` 变体），确保全球 300+ 机房在 `radar:sync` 后同步失效，
  *   杜绝仅清裸 URL 导致的 12h~30d 旧缓存残留。
  */
 export function expandEdgePurgeUrls(

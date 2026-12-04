@@ -276,7 +276,8 @@ const WORKER_TOPIC_SCAN_LIMIT = 120;
 const HUB_SCAN_WINDOW_LIMIT = 1500;
 export const HUB_DISPLAY_ITEMS_LIMIT = 60;
 export const WORKER_HUB_DISPLAY_ITEMS_LIMIT = 16;
-export const WORKER_DAILY_DISPLAY_ITEMS_LIMIT = 20;
+export const WORKER_DAILY_DISPLAY_ITEMS_LIMIT = 36;
+export const WORKER_DAILY_SCAN_ITEMS_LIMIT = 80;
 export const CORPUS_CACHE_REVALIDATE_SECONDS = 43200;
 const CORPUS_MEMORY_TTL_MS = 60_000;
 const DETAIL_MEMORY_TTL_MS = 600_000;
@@ -483,6 +484,53 @@ export function getEffectiveHubDisplayLimit(): number {
   return isWorkerProdRuntime()
     ? WORKER_HUB_DISPLAY_ITEMS_LIMIT
     : HUB_DISPLAY_ITEMS_LIMIT;
+}
+
+const DAILY_BALANCED_CATEGORIES: readonly SignalCategory[] = [
+  "revenue",
+  "launch",
+  "pain_point",
+  "ai_trend",
+];
+
+/**
+ * 从单日按分数降序排列的候选记录中执行四频道保底均衡采样：
+ * - 避免验证营收类（`revenue` 普遍 8.5~9.5 分）在单日 > 20 条时将 `launch`、`pain_point`、`ai_trend` 全部截断为 0；
+ * - 若当日总数 `<= limit` 原样返回；若 `> limit`，先为每个非空频道保底保留前 `floor(limit / 5)` 条高分项，
+ *   剩余名额再按全局 `score DESC` 择优补满，最终保持原分数降序。
+ */
+export function selectBalancedDailyRows<
+  T extends { id: string; category: string; score: number },
+>(rows: readonly T[], limit = WORKER_DAILY_DISPLAY_ITEMS_LIMIT): T[] {
+  const cap = Math.max(1, Math.floor(limit));
+  if (rows.length <= cap) {
+    return [...rows];
+  }
+
+  const perCategoryFloor = Math.max(1, Math.floor(cap / 5));
+  const pickedIds = new Set<string>();
+
+  for (const cat of DAILY_BALANCED_CATEGORIES) {
+    let catPicked = 0;
+    for (const row of rows) {
+      if (pickedIds.size >= cap || catPicked >= perCategoryFloor) break;
+      if (row.category === cat && !pickedIds.has(row.id)) {
+        pickedIds.add(row.id);
+        catPicked += 1;
+      }
+    }
+  }
+
+  if (pickedIds.size < cap) {
+    for (const row of rows) {
+      if (pickedIds.size >= cap) break;
+      if (!pickedIds.has(row.id)) {
+        pickedIds.add(row.id);
+      }
+    }
+  }
+
+  return rows.filter((row) => pickedIds.has(row.id));
 }
 
 function getWarmMemoryCacheValue<T>(cacheKey: string): T | null {
@@ -1407,14 +1455,14 @@ export const getRadarPayload = cache(
             const activeDate = activeOverviewRow.dateKey;
             const [dayRows, crossDayRows] = await Promise.all([
               runWithCorpusCache(
-                `afr-day-items-loc-v1:${activeDate}:${locale}:${WORKER_DAILY_DISPLAY_ITEMS_LIMIT}`,
+                `afr-day-items-loc-v2:${activeDate}:${locale}:${WORKER_DAILY_SCAN_ITEMS_LIMIT}`,
                 () =>
                   db
                     .select(buildNarrowLocaleSelect(locale))
                     .from(signalItems)
                     .where(eq(signalItems.dateKey, activeDate))
                     .orderBy(desc(signalItems.score))
-                    .limit(WORKER_DAILY_DISPLAY_ITEMS_LIMIT),
+                    .limit(WORKER_DAILY_SCAN_ITEMS_LIMIT),
                 { skipPersistentCache: isArchiveRoute }
               ),
               !isArchiveRoute
@@ -1443,8 +1491,12 @@ export const getRadarPayload = cache(
                 : Promise.resolve([]),
             ]);
 
-            const dayRawRecords = dayRows.map((row) =>
-              mapNarrowDbRowToRawRecord(row as NarrowDbRow, locale, {
+            const balancedDayRows = selectBalancedDailyRows(
+              dayRows as NarrowDbRow[],
+              WORKER_DAILY_DISPLAY_ITEMS_LIMIT
+            );
+            const dayRawRecords = balancedDayRows.map((row) =>
+              mapNarrowDbRowToRawRecord(row, locale, {
                 skipTopics: true,
               })
             );

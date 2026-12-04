@@ -317,9 +317,9 @@ describe("Cloudflare Workers $0 Migration & SEO/GEO Lossless Regression Suite", 
   it("3. enforces Edge Cache TTL tiers, UTM cache-key normalization, caches.default purge, and <=30 batched Cloudflare Zone Purge", async () => {
     // 归档页族保持基线版本，首页族独立抬版：避免表示层升级时把 30 天档归档页连带失效
     assert.equal(EDGE_CACHE_SCHEMA_VERSION, "7");
-    assert.equal(EDGE_CACHE_HOME_SCHEMA_VERSION, "9");
-    assert.equal(resolveEdgeCacheSchemaVersion("/en"), "9");
-    assert.equal(resolveEdgeCacheSchemaVersion("/zh-TW"), "9");
+    assert.equal(EDGE_CACHE_HOME_SCHEMA_VERSION, "10");
+    assert.equal(resolveEdgeCacheSchemaVersion("/en"), "10");
+    assert.equal(resolveEdgeCacheSchemaVersion("/zh-TW"), "10");
     assert.equal(
       resolveEdgeCacheSchemaVersion("/en/signal/sample-app-sig-1234567890ab"),
       "7"

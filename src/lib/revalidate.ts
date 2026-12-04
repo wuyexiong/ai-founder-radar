@@ -31,6 +31,7 @@ export function isAuthorizedRevalidateToken(
 export interface TargetedHubSlugs {
   topics?: readonly string[];
   sources?: readonly string[];
+  dateKeys?: readonly string[];
 }
 
 export function collectTouchedHubSlugs(
@@ -75,6 +76,9 @@ export function collectRevalidatePaths(
   const validSources = (hubTargets?.sources ?? []).filter(
     (s): s is SourcePlatform => isValidSourcePlatform(s)
   );
+  const validExtraDates = (hubTargets?.dateKeys ?? [])
+    .filter((d): d is string => isPlausibleArchiveDate(d))
+    .slice(0, 30);
 
   for (const loc of LOCALES) {
     paths.add(`/${loc}`);
@@ -86,6 +90,9 @@ export function collectRevalidatePaths(
     }
     if (isPlausibleArchiveDate(previousDateKey)) {
       paths.add(`/${loc}/daily/${previousDateKey}`);
+    }
+    for (const extraDate of validExtraDates) {
+      paths.add(`/${loc}/daily/${extraDate}`);
     }
     for (const slug of validTopics) {
       paths.add(`/${loc}/topic/${slug}`);
