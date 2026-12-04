@@ -1,0 +1,74 @@
+---
+import prerenderSnapshot from "virtual:afr-build-snapshot";
+import RadarBoardPage from "@/components/astro/RadarBoardPage.astro";
+import { isValidLocale, LOCALES } from "@/i18n/config";
+import {
+  getSnapshotNonEmptySources,
+  getSnapshotSourceHubPayload,
+  setInjectedBuildSnapshot,
+} from "@/lib/build-snapshot";
+import { resolveAstroServerEnv } from "@/lib/runtime-env";
+import { buildHubJsonLd, buildHubMetadata } from "@/lib/seo";
+import { getSourceCopy, isValidSourcePlatform } from "@/lib/seo-taxonomy";
+
+export function getStaticPaths() {
+  setInjectedBuildSnapshot(prerenderSnapshot);
+  const nonEmptySources = getSnapshotNonEmptySources();
+  const paths: Array<{ params: { locale: string; platform: string } }> = [];
+  for (const locale of LOCALES) {
+    for (const platform of nonEmptySources) {
+      paths.push({ params: { locale, platform } });
+    }
+  }
+  return paths;
+}
+
+const { locale, platform } = Astro.params;
+if (!isValidLocale(locale) || !isValidSourcePlatform(platform)) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+setInjectedBuildSnapshot(prerenderSnapshot);
+const payload = getSnapshotSourceHubPayload(locale, platform);
+if (!payload || payload.items.length === 0) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+const env = await resolveAstroServerEnv();
+const copy = getSourceCopy(platform, locale);
+const latestDateKey = payload.hub?.latestDateKey ?? payload.activeDate;
+
+const seo = buildHubMetadata({
+  locale,
+  kind: "source",
+  slug: platform,
+  seoTitle: copy.seoTitle,
+  h1: copy.h1,
+  description: copy.description,
+  breadcrumbLabel: copy.label,
+  latestDateKey,
+  items: payload.items,
+  env,
+});
+
+const jsonLd = buildHubJsonLd({
+  locale,
+  kind: "source",
+  slug: platform,
+  seoTitle: copy.seoTitle,
+  h1: copy.h1,
+  description: copy.description,
+  breadcrumbLabel: copy.label,
+  latestDateKey,
+  items: payload.items,
+  env,
+});
+---
+
+<RadarBoardPage payload={payload} seo={seo} jsonLd={jsonLd} env={env} />

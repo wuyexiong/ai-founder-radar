@@ -1,0 +1,145 @@
+---
+import { PLATFORM_META } from "@/components/islands/SignalCard";
+import type { Locale } from "@/i18n/config";
+import { getDictionary } from "@/i18n/dictionaries";
+import { getTopicCopy } from "@/lib/seo-taxonomy";
+import type { HubDirectory } from "@/lib/signals-repo";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  locale: Locale;
+  hubDirectory?: HubDirectory;
+  activeHubKind?: "topic" | "source";
+  activeHubSlug?: string;
+  includeSources?: boolean;
+  marginTopClass?: string;
+}
+
+const {
+  locale,
+  hubDirectory,
+  activeHubKind,
+  activeHubSlug,
+  includeSources = true,
+  marginTopClass = "mt-12",
+} = Astro.props;
+
+const dict = getDictionary(locale);
+const activeTopics = hubDirectory?.topics ?? [];
+const activeSources = includeSources ? (hubDirectory?.sources ?? []) : [];
+---
+
+{
+  (activeTopics.length > 0 || activeSources.length > 0) && (
+    <section
+      aria-label="Programmatic SEO Topic and Source Hubs"
+      class={`${marginTopClass} rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-[#111827]`}
+    >
+      {activeTopics.length > 0 && (
+        <div>
+          <h2 class="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              class="h-3.5 w-3.5 text-blue-600 dark:text-blue-400"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+            </svg>
+            {dict.hub.directoryTopicsTitle}
+          </h2>
+          <div class="flex flex-wrap gap-2">
+            {activeTopics.map(({ slug, count }) => {
+              const topicCopy = getTopicCopy(slug, locale);
+              const isCurrent =
+                activeHubKind === "topic" && activeHubSlug === slug;
+              return (
+                <a
+                  href={`/${locale}/topic/${slug}`}
+                  class={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors tabular-nums",
+                    isCurrent
+                      ? "border-blue-600 bg-blue-600 text-white"
+                      : "border-slate-200 bg-slate-50/80 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+                  )}
+                >
+                  <span>{topicCopy.label}</span>
+                  {count > 0 && (
+                    <span
+                      class={cn(
+                        "rounded px-1.5 py-0.2 font-mono text-[10.5px]",
+                        isCurrent
+                          ? "bg-white/20 text-white"
+                          : "bg-white text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {activeSources.length > 0 && (
+        <div
+          class={cn(
+            activeTopics.length > 0 &&
+              "mt-4 border-t border-slate-100 pt-4 dark:border-slate-800/80"
+          )}
+        >
+          <h2 class="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {dict.hub.directorySourcesTitle}
+          </h2>
+          <div class="flex flex-wrap gap-2">
+            {activeSources.map(({ platform, count }) => {
+              const meta = PLATFORM_META[platform] ?? {
+                label: platform,
+                dotClass: "bg-slate-400",
+              };
+              const isCurrent =
+                activeHubKind === "source" && activeHubSlug === platform;
+              return (
+                <a
+                  href={`/${locale}/source/${platform}`}
+                  class={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors tabular-nums",
+                    isCurrent
+                      ? "border-slate-900 bg-slate-900 text-white dark:border-blue-500 dark:bg-blue-600"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300 dark:hover:border-slate-700"
+                  )}
+                >
+                  <span
+                    class={cn(
+                      "h-2 w-2 rounded-full",
+                      isCurrent ? "bg-white" : meta.dotClass
+                    )}
+                  />
+                  <span>{meta.label}</span>
+                  {count > 0 && (
+                    <span
+                      class={cn(
+                        "font-mono text-[10.5px]",
+                        isCurrent ? "text-white/80" : "text-slate-400"
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

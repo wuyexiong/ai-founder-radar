@@ -1,0 +1,71 @@
+---
+import RadarBoardPage from "@/components/astro/RadarBoardPage.astro";
+import { isPlausibleArchiveDate, isValidLocale } from "@/i18n/config";
+import { resolveAstroServerEnv } from "@/lib/runtime-env";
+import { buildRadarJsonLd, buildRadarMetadata } from "@/lib/seo";
+import { resolveDailyArchivePayload } from "@/lib/signals-repo";
+import { RADAR_DEGRADED_HEADER } from "@/worker/types";
+
+export const prerender = false;
+
+const { locale, date } = Astro.params;
+if (!isValidLocale(locale) || !date || !isPlausibleArchiveDate(date)) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: {
+      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+const env = await resolveAstroServerEnv();
+const resolved = await resolveDailyArchivePayload(locale, date, { env });
+
+if (resolved.status === "not_found") {
+  return new Response("Not Found", {
+    status: 404,
+    headers: {
+      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+if (resolved.status === "error") {
+  return new Response("Service Temporarily Unavailable", {
+    status: 503,
+    headers: {
+      "Cache-Control": "no-store",
+      "CDN-Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+if (resolved.degraded) {
+  Astro.response.headers.set(RADAR_DEGRADED_HEADER, "1");
+}
+
+const { payload } = resolved;
+
+const seo = buildRadarMetadata({
+  locale,
+  dateKey: date,
+  isArchiveRoute: true,
+  overview: payload.overview,
+  items: payload.items,
+  env,
+});
+
+const jsonLd = buildRadarJsonLd({
+  locale,
+  dateKey: date,
+  isArchiveRoute: true,
+  overview: payload.overview,
+  items: payload.items,
+  env,
+});
+---
+
+<RadarBoardPage payload={payload} seo={seo} jsonLd={jsonLd} env={env} />

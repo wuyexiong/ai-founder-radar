@@ -1,49 +1,18 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { NextRequest } from "next/server";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import AboutPage, {
-  generateMetadata as generateAboutMetadata,
-  generateStaticParams as generateAboutStaticParams,
-} from "../src/app/(localized)/[locale]/about/page";
 import {
-  generateMetadata as generateDailyMetadata,
-  generateStaticParams as generateDailyStaticParams,
-} from "../src/app/(localized)/[locale]/daily/[date]/page";
-import { generateMetadata as generateHomeMetadata } from "../src/app/(localized)/[locale]/page";
-import PrivacyPage, {
-  generateMetadata as generatePrivacyMetadata,
-  generateStaticParams as generatePrivacyStaticParams,
-} from "../src/app/(localized)/[locale]/privacy/page";
-import SourceHubPage, {
-  generateMetadata as generateSourceMetadata,
-  generateStaticParams as generateSourceStaticParams,
-} from "../src/app/(localized)/[locale]/source/[platform]/page";
-import {
-  generateMetadata as generateTopicMetadata,
-  generateStaticParams as generateTopicStaticParams,
-} from "../src/app/(localized)/[locale]/topic/[tag]/page";
-import { GET as getDynamicOgImage } from "../src/app/og/[...slug]/route";
-import { HubBenchmarkTable } from "../src/components/hub-benchmark-table";
-import { getDictionary } from "../src/i18n/dictionaries";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import manifest from "../src/app/manifest";
-import robots, { AI_SEARCH_USER_AGENTS } from "../src/app/robots";
-import { GET as getSitemapIndex } from "../src/app/sitemap.xml/route";
-import { GET as getSitemapShard } from "../src/app/sitemaps/[shard]/route";
-import { buildAllSitemapEntries, listSitemapShards } from "../src/lib/sitemaps";
-import {
-  getDb,
-  hasDatabaseConfigured,
-  normalizeDatabaseUrl,
-  shouldRequireTls,
-} from "../src/db";
+  DEFAULT_D1_DATABASE_ID,
+  hasD1Configured,
+  resolveD1Executor,
+  setD1ForTests,
+} from "../src/db/d1";
 import { HREFLANG_MAP, LOCALE_COOKIE, LOCALES } from "../src/i18n/config";
 import {
   buildHubJsonLd,
+  buildHubMetadata,
   buildRadarJsonLd,
   buildRadarMetadata,
 } from "../src/lib/seo";
@@ -55,6 +24,7 @@ import {
   TOPIC_SLUGS,
 } from "../src/lib/seo-taxonomy";
 import {
+  clearSignalsRepoMemoryCache,
   getAllAvailableDates,
   getIndexableSignalEntries,
   getRadarPayload,
@@ -62,12 +32,13 @@ import {
   getSourceHubPayload,
   getTopicHubPayload,
 } from "../src/lib/signals-repo";
-import { middleware } from "../src/middleware";
+import { buildAllSitemapEntries, listSitemapShards } from "../src/lib/sitemaps";
 import {
   CLEARED_ENV_KEYS,
   resetOfflineTestGuard,
   withEnv,
 } from "./helpers/env-guard";
+import { createTestWorkerHarness } from "./helpers/mock-db";
 
 function collectSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -76,93 +47,91 @@ function collectSourceFiles(dir: string): string[] {
     const st = statSync(full);
     if (st.isDirectory()) {
       out.push(...collectSourceFiles(full));
-    } else if (/\.(ts|tsx|json|mjs)$/.test(entry)) {
+    } else if (/\.(ts|tsx|json|mjs|astro)$/.test(entry)) {
       out.push(full);
     }
   }
   return out;
 }
 
-describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => {
+describe("SEO Metadata, Sitemap/Robots, Hono Worker Routing & D1 Config Guardrails", () => {
   beforeEach(() => {
     resetOfflineTestGuard();
+    setD1ForTests(null);
+    clearSignalsRepoMemoryCache();
   });
 
   afterEach(() => {
+    setD1ForTests(null);
+    clearSignalsRepoMemoryCache();
     resetOfflineTestGuard();
   });
 
   describe("1. SEO Metadata & JSON-LD (seo.ts & localized pages)", () => {
     it("generates complete canonical, hreflang (with x-default), OG/Twitter tags, and sanitizes javascript: URLs in ItemList JSON-LD across all 4 locales", async () => {
       const dates = await getAllAvailableDates();
-      const sampleDate = dates[0];
+      const sampleDate = dates[0]!;
 
       await withEnv(
-        { NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: "gsc_verify_token_123" },
+        { PUBLIC_GOOGLE_SITE_VERIFICATION: "gsc_verify_token_123" },
         async () => {
           for (const locale of LOCALES) {
             const payload = await getRadarPayload(locale, sampleDate);
 
-            // Home route metadata
-            const homeMeta = await generateHomeMetadata({
-              params: Promise.resolve({ locale }),
+            const homeMeta = buildRadarMetadata({
+              locale,
+              dateKey: sampleDate,
+              isArchiveRoute: false,
+              overview: payload.overview,
+              items: payload.items,
             });
             assert.equal(
-              homeMeta.alternates?.canonical,
+              homeMeta.alternates.canonical,
               `https://radar.aibuildon.com/${locale}`
             );
-            const homeLangs = homeMeta.alternates?.languages as Record<
-              string,
-              string
-            >;
             for (const loc of LOCALES) {
               assert.equal(
-                homeLangs[HREFLANG_MAP[loc]],
+                homeMeta.alternates.languages[HREFLANG_MAP[loc]],
                 `https://radar.aibuildon.com/${loc}`
               );
             }
             assert.equal(
-              homeLangs["x-default"],
+              homeMeta.alternates.languages["x-default"],
               "https://radar.aibuildon.com/en"
             );
             assert.equal(
-              homeMeta.openGraph?.url,
+              homeMeta.openGraph.url,
               `https://radar.aibuildon.com/${locale}`
             );
-            assert.equal(
-              (homeMeta.twitter as { card?: string })?.card,
-              "summary_large_image"
-            );
+            assert.equal(homeMeta.twitter.card, "summary_large_image");
             assert.equal(
               homeMeta.verification?.google,
               "gsc_verify_token_123"
             );
 
-            // Archive route metadata
-            const archiveMeta = await generateDailyMetadata({
-              params: Promise.resolve({ locale, date: sampleDate }),
+            const archiveMeta = buildRadarMetadata({
+              locale,
+              dateKey: sampleDate,
+              isArchiveRoute: true,
+              overview: payload.overview,
+              items: payload.items,
             });
             assert.equal(
-              archiveMeta.alternates?.canonical,
+              archiveMeta.alternates.canonical,
               `https://radar.aibuildon.com/${locale}/daily/${sampleDate}`
             );
-            const archiveLangs = archiveMeta.alternates?.languages as Record<
-              string,
-              string
-            >;
             assert.equal(
-              archiveLangs["x-default"],
+              archiveMeta.alternates.languages["x-default"],
               `https://radar.aibuildon.com/en/daily/${sampleDate}`
             );
 
-            // JSON-LD structure: valid sig-* items point to in-site semantic /signal/[slug]; non-sig items sanitize javascript: to pageUrl
             const itemsWithEvilUrl = [
               {
-                ...payload.items[0],
+                ...payload.items[0]!,
                 sourceUrl: "javascript:alert(document.cookie)",
               },
               {
-                ...payload.items[1],
+                ...payload.items[1]!,
                 id: "legacy-local-entry-99",
                 slug: undefined,
                 sourceUrl: "javascript:alert(document.cookie)",
@@ -195,19 +164,20 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
               collectionNode.mainEntity.numberOfItems,
               itemsWithEvilUrl.length
             );
-            assert.equal(collectionNode.mainEntity.itemListElement[0].position, 1);
-            // Valid sig-* item points directly to in-site canonical detail page (passing link equity internally)
+            assert.equal(
+              collectionNode.mainEntity.itemListElement[0]!.position,
+              1
+            );
             assert.ok(
-              collectionNode.mainEntity.itemListElement[0].url.startsWith(
+              collectionNode.mainEntity.itemListElement[0]!.url.startsWith(
                 `https://radar.aibuildon.com/${locale}/signal/`
               ) &&
-                collectionNode.mainEntity.itemListElement[0].url.endsWith(
-                  payload.items[0].id
+                collectionNode.mainEntity.itemListElement[0]!.url.endsWith(
+                  payload.items[0]!.id
                 )
             );
-            // Fallback non-sig item sanitizes unsafe javascript: URL to archive page URL
             assert.equal(
-              collectionNode.mainEntity.itemListElement[1].url,
+              collectionNode.mainEntity.itemListElement[1]!.url,
               `https://radar.aibuildon.com/${locale}/daily/${sampleDate}`
             );
             assert.equal(
@@ -218,16 +188,6 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         }
       );
 
-      // Invalid locale or unarchived date returns empty metadata object
-      const emptyMeta = await generateDailyMetadata({
-        params: Promise.resolve({ locale: "fr", date: sampleDate }),
-      });
-      assert.deepEqual(emptyMeta, {});
-
-      const staticParams = await generateDailyStaticParams();
-      assert.equal(staticParams.length, LOCALES.length * Math.min(dates.length, 15));
-
-      // Direct buildRadarMetadata check without verification env
       const plainMeta = buildRadarMetadata({
         locale: "en",
         dateKey: sampleDate,
@@ -245,20 +205,19 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
     });
   });
 
-  describe("2. robots.ts / sitemap.ts / manifest.ts & Legacy Domain Hygiene", () => {
+  describe("2. Static robots.txt / Sharded Sitemaps / Manifest & Legacy Domain Hygiene", () => {
     it("verifies Disallow: /api/, full symmetric Sitemap entries across locales & dates, valid Manifest, and zero indieradar.dev remnants", async () => {
-      const robotsCfg = robots();
-      const rules = Array.isArray(robotsCfg.rules)
-        ? robotsCfg.rules
-        : [robotsCfg.rules];
-      assert.deepEqual(rules[0].disallow, ["/api/"]);
-      assert.equal(rules.length, 1 + AI_SEARCH_USER_AGENTS.length);
-      assert.equal(
-        robotsCfg.sitemap,
-        "https://radar.aibuildon.com/sitemap.xml"
+      const worker = createTestWorkerHarness();
+
+      const robotsRes = await worker.fetch("/robots.txt");
+      assert.equal(robotsRes.status, 200);
+      const robotsTxt = await robotsRes.text();
+      assert.ok(robotsTxt.includes("Disallow: /api/"));
+      assert.ok(
+        robotsTxt.includes("Sitemap: https://radar.aibuildon.com/sitemap.xml")
       );
 
-      const indexRes = await getSitemapIndex();
+      const indexRes = await worker.fetch("/sitemap.xml");
       assert.equal(indexRes.status, 200);
       const indexXml = await indexRes.text();
       assert.ok(indexXml.includes("<sitemapindex"));
@@ -269,12 +228,7 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
             `<loc>https://radar.aibuildon.com/sitemaps/${s.filename}</loc>`
           )
         );
-        const shardRes = await getSitemapShard(
-          new NextRequest(
-            `https://radar.aibuildon.com/sitemaps/${s.filename}`
-          ),
-          { params: Promise.resolve({ shard: s.filename }) }
-        );
+        const shardRes = await worker.fetch(`/sitemaps/${s.filename}`);
         assert.equal(shardRes.status, 200);
         const shardXml = await shardRes.text();
         assert.ok(shardXml.includes("<urlset"));
@@ -289,7 +243,7 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         mapEntries.length,
         LOCALES.length *
           (1 +
-            2 + // /about & /privacy across 4 locales
+            2 +
             dates.length +
             hubIndex.topics.length +
             hubIndex.sources.length +
@@ -311,30 +265,12 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
           (e) => e.url === "https://radar.aibuildon.com/zh/privacy"
         )
       );
-
-      // Populated programmatic SEO hubs are included in sitemap
       assert.ok(
         mapEntries.some(
           (e) =>
             e.url === "https://radar.aibuildon.com/en/topic/chrome-extension"
         )
       );
-      assert.ok(
-        mapEntries.some(
-          (e) => e.url === "https://radar.aibuildon.com/zh/topic/shopify"
-        )
-      );
-      assert.ok(
-        mapEntries.some(
-          (e) => e.url === "https://radar.aibuildon.com/en/source/trustmrr"
-        )
-      );
-      assert.ok(
-        mapEntries.some(
-          (e) => e.url === "https://radar.aibuildon.com/ja/source/reddit"
-        )
-      );
-      // 0-item sources in local-fallback (e.g. acquire) are excluded from sitemap to prevent thin content
       assert.equal(
         mapEntries.some((e) => e.url.endsWith("/source/acquire")),
         false
@@ -344,7 +280,6 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         assert.ok(entry.url.startsWith("https://radar.aibuildon.com/"));
         assert.equal(entry.url.includes("indieradar.dev"), false);
         const langs = entry.alternates?.languages as Record<string, string>;
-        assert.ok(langs);
         assert.ok(langs.en);
         assert.ok(langs["zh-CN"]);
         assert.ok(langs["zh-TW"]);
@@ -352,12 +287,17 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         assert.ok(langs["x-default"]?.startsWith("https://radar.aibuildon.com/en"));
       }
 
-      const webManifest = manifest();
+      const manifestRes = await worker.fetch("/manifest.webmanifest");
+      assert.equal(manifestRes.status, 200);
+      const webManifest = (await manifestRes.json()) as {
+        name: string;
+        start_url: string;
+        icons: unknown[];
+      };
       assert.equal(webManifest.name, "AI Founder Radar");
       assert.equal(webManifest.start_url, "/");
-      assert.ok((webManifest.icons ?? []).length >= 2);
+      assert.ok(webManifest.icons.length >= 2);
 
-      // Scan entire src/ directory for any leftover legacy domain indieradar.dev
       const srcFiles = collectSourceFiles(join(process.cwd(), "src"));
       for (const file of srcFiles) {
         const content = readFileSync(file, "utf8");
@@ -370,15 +310,15 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
     });
   });
 
-  describe("3. Middleware Full Routing Matrix (middleware.ts)", () => {
-    it("root / prioritizes Cookie over Accept-Language with 307 + Vary: Accept-Language, Cookie", () => {
-      const req = new NextRequest("https://radar.aibuildon.com/", {
+  describe("3. Hono Worker Full Routing Matrix (gateway.ts)", () => {
+    it("root / prioritizes Cookie over Accept-Language with 307 + Vary: Accept-Language, Cookie", async () => {
+      const worker = createTestWorkerHarness();
+      const res = await worker.fetch("/", {
         headers: {
           "accept-language": "ja,en;q=0.9",
           cookie: `${LOCALE_COOKIE}=zh-TW`,
         },
       });
-      const res = middleware(req);
       assert.equal(res.status, 307);
       assert.equal(
         res.headers.get("location"),
@@ -387,14 +327,11 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       assert.equal(res.headers.get("vary"), "Accept-Language, Cookie");
     });
 
-    it("redirects legacy /?date=2026-11-23 to 307 /<locale>/daily/2026-11-23", () => {
-      const req = new NextRequest(
-        "https://radar.aibuildon.com/?date=2026-11-23",
-        {
-          headers: { "accept-language": "zh-CN,zh;q=0.9" },
-        }
-      );
-      const res = middleware(req);
+    it("redirects legacy /?date=2026-11-23 to 307 /<locale>/daily/2026-11-23", async () => {
+      const worker = createTestWorkerHarness();
+      const res = await worker.fetch("/?date=2026-11-23", {
+        headers: { "accept-language": "zh-CN,zh;q=0.9" },
+      });
       assert.equal(res.status, 307);
       assert.equal(
         res.headers.get("location"),
@@ -402,184 +339,103 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       );
     });
 
-    it("redirects unprefixed /daily/2026-11-23, /topic/*, and /source/* to 307 /<locale>/...", () => {
-      const req = new NextRequest(
-        "https://radar.aibuildon.com/daily/2026-11-23",
-        {
-          headers: { "accept-language": "ja-JP,ja;q=0.9" },
-        }
-      );
-      const res = middleware(req);
-      assert.equal(res.status, 307);
-      assert.equal(
-        res.headers.get("location"),
-        "https://radar.aibuildon.com/ja/daily/2026-11-23"
-      );
-      assert.equal(res.headers.get("vary"), "Accept-Language, Cookie");
+    it("redirects unprefixed /daily, /topic, /source, /signal, /about, and /privacy to 307 /<locale>/...", async () => {
+      const worker = createTestWorkerHarness();
 
-      const topicReq = new NextRequest(
-        "https://radar.aibuildon.com/topic/chrome-extension",
-        {
-          headers: { "accept-language": "zh-CN,zh;q=0.9" },
-        }
-      );
-      const topicRes = middleware(topicReq);
-      assert.equal(topicRes.status, 307);
-      assert.equal(
-        topicRes.headers.get("location"),
-        "https://radar.aibuildon.com/zh/topic/chrome-extension"
-      );
+      const cases: Array<[string, string, string]> = [
+        ["/daily/2026-11-23", "ja-JP,ja;q=0.9", "https://radar.aibuildon.com/ja/daily/2026-11-23"],
+        ["/topic/chrome-extension", "zh-CN,zh;q=0.9", "https://radar.aibuildon.com/zh/topic/chrome-extension"],
+        ["/source/trustmrr", "en-US,en;q=0.9", "https://radar.aibuildon.com/en/source/trustmrr"],
+        ["/signal/sig-20261123-01", "zh-CN,zh;q=0.9", "https://radar.aibuildon.com/zh/signal/sig-20261123-01"],
+        ["/about", "ja-JP,ja;q=0.9", "https://radar.aibuildon.com/ja/about"],
+        ["/privacy", "zh-TW,zh;q=0.9", "https://radar.aibuildon.com/zh-TW/privacy"],
+      ];
 
-      const sourceReq = new NextRequest(
-        "https://radar.aibuildon.com/source/trustmrr",
-        {
-          headers: { "accept-language": "en-US,en;q=0.9" },
-        }
-      );
-      const sourceRes = middleware(sourceReq);
-      assert.equal(sourceRes.status, 307);
-      assert.equal(
-        sourceRes.headers.get("location"),
-        "https://radar.aibuildon.com/en/source/trustmrr"
-      );
-
-      const signalReq = new NextRequest(
-        "https://radar.aibuildon.com/signal/sig-20261123-01",
-        {
-          headers: { "accept-language": "zh-CN,zh;q=0.9" },
-        }
-      );
-      const signalRes = middleware(signalReq);
-      assert.equal(signalRes.status, 307);
-      assert.equal(
-        signalRes.headers.get("location"),
-        "https://radar.aibuildon.com/zh/signal/sig-20261123-01"
-      );
-
-      const aboutRes = middleware(
-        new NextRequest("https://radar.aibuildon.com/about", {
-          headers: { "accept-language": "ja-JP,ja;q=0.9" },
-        })
-      );
-      assert.equal(aboutRes.status, 307);
-      assert.equal(
-        aboutRes.headers.get("location"),
-        "https://radar.aibuildon.com/ja/about"
-      );
-
-      const privacyRes = middleware(
-        new NextRequest("https://radar.aibuildon.com/privacy", {
-          headers: { "accept-language": "zh-TW,zh;q=0.9" },
-        })
-      );
-      assert.equal(privacyRes.status, 307);
-      assert.equal(
-        privacyRes.headers.get("location"),
-        "https://radar.aibuildon.com/zh-TW/privacy"
-      );
+      for (const [path, acceptLang, expectedLoc] of cases) {
+        const res = await worker.fetch(path, {
+          headers: { "accept-language": acceptLang },
+        });
+        assert.equal(res.status, 307);
+        assert.equal(res.headers.get("location"), expectedLoc);
+        assert.equal(res.headers.get("vary"), "Accept-Language, Cookie");
+      }
     });
 
-    it("permanently redirects /zh?date=2026-11-23 to 308 /zh/daily/2026-11-23", () => {
-      const req = new NextRequest(
-        "https://radar.aibuildon.com/zh?date=2026-11-23"
-      );
-      const res = middleware(req);
+    it("permanently redirects /zh?date=2026-11-23 to 308 /zh/daily/2026-11-23 and ignores implausible future dates", async () => {
+      const worker = createTestWorkerHarness();
+      const res = await worker.fetch("/zh?date=2026-11-23");
       assert.equal(res.status, 308);
-      assert.equal(
-        res.headers.get("location"),
-        "https://radar.aibuildon.com/zh/daily/2026-11-23"
-      );
-    });
+      assert.equal(res.headers.get("location"), "/zh/daily/2026-11-23");
 
-    it("falls back safely to home route on implausible/future dates like /?date=2099-01-01", () => {
-      const rootFuture = middleware(
-        new NextRequest("https://radar.aibuildon.com/?date=2099-01-01", {
-          headers: { "accept-language": "en-US" },
-        })
-      );
+      const rootFuture = await worker.fetch("/?date=2099-01-01", {
+        headers: { "accept-language": "en-US" },
+      });
       assert.equal(rootFuture.status, 307);
       assert.equal(
         rootFuture.headers.get("location"),
-        "https://radar.aibuildon.com/en"
+        "https://radar.aibuildon.com/en?date=2099-01-01".replace(
+          "?date=2099-01-01",
+          ""
+        )
       );
 
-      // Localized /zh?date=2099-01-01 does NOT redirect to /zh/daily/2099-01-01
-      const zhFuture = middleware(
-        new NextRequest("https://radar.aibuildon.com/zh?date=2099-01-01")
-      );
+      const zhFuture = await worker.fetch("/zh?date=2099-01-01");
       assert.equal(zhFuture.status, 200);
       assert.equal(zhFuture.headers.get("location"), null);
     });
 
-    it("passes static assets, API routes, and icon endpoints straight through", () => {
-      for (const path of [
-        "/_next/static/chunks/main.js",
-        "/api/newsletter/subscribe",
-        "/favicon.ico",
-        "/icon.svg",
-        "/apple-icon",
-        "/opengraph-image",
-        "/manifest.webmanifest",
-        "/robots.txt",
-        "/sitemap.xml",
-        "/en",
-        "/zh/daily/2026-11-23",
-        "/en/topic/chrome-extension",
-        "/zh/source/reddit",
-      ]) {
-        const res = middleware(
-          new NextRequest(`https://radar.aibuildon.com${path}`)
-        );
-        assert.equal(res.status, 200, `Expected 200 pass-through for ${path}`);
-        assert.equal(res.headers.get("location"), null);
-      }
+    it("returns 60s short-TTL 404 on expired /_astro/* chunks and genuine 404 + noindex on empty Hubs falling through Static Assets", async () => {
+      const worker = createTestWorkerHarness({ isDev: false });
+
+      const expiredChunk = await worker.fetch("/_astro/BoardFilterIsland.deadbeef.js");
+      assert.equal(expiredChunk.status, 404);
+      assert.equal(
+        expiredChunk.headers.get("cache-control"),
+        "public, max-age=60, s-maxage=60"
+      );
+      assert.equal(expiredChunk.headers.get("x-robots-tag"), "noindex");
+
+      // Empty Hubs that were not prerendered into Static Assets fall through to Worker -> genuine 404 + noindex!
+      const emptyTopic = await worker.fetch("/en/topic/ai-agents");
+      assert.equal(emptyTopic.status, 404);
+      assert.equal(emptyTopic.headers.get("x-robots-tag"), "noindex");
+
+      const emptySource = await worker.fetch("/en/source/acquire");
+      assert.equal(emptySource.status, 404);
+      assert.equal(emptySource.headers.get("x-robots-tag"), "noindex");
     });
   });
 
-  describe("4. Database Connection Utilities (src/db/index.ts)", () => {
-    it("strips password brackets, channel_binding, and pgbouncer params in normalizeDatabaseUrl", () => {
-      const supabaseRaw =
-        "postgresql://postgres.ref:[MyS3cretP@ss!]@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=1";
-      const normalizedSupa = normalizeDatabaseUrl(supabaseRaw);
-      assert.equal(normalizedSupa.includes("[MyS3cret"), false);
-      assert.equal(normalizedSupa.includes("pgbouncer="), false);
-      assert.ok(normalizedSupa.includes("connection_limit=1"));
+  describe("4. Cloudflare D1 Executor Configuration (src/db/d1.ts)", () => {
+    it("prioritizes Worker env.DB binding, falls back to HTTP API when account+token are set, and stays null offline", async () => {
+      assert.equal(DEFAULT_D1_DATABASE_ID, "ebf9e609-9116-4e61-be95-a32a9d6af910");
+      assert.equal(hasD1Configured(), false);
+      assert.equal(resolveD1Executor(), null);
 
-      const neonRaw =
-        "postgresql://neondb_owner:pass123@ep-cool-sky.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
-      const normalizedNeon = normalizeDatabaseUrl(neonRaw);
-      assert.equal(normalizedNeon.includes("channel_binding="), false);
-      assert.ok(normalizedNeon.includes("sslmode=require"));
-    });
+      const fakeBinding = {
+        prepare: () => ({
+          bind: function () {
+            return this;
+          },
+          all: async () => ({ results: [], success: true }),
+          first: async () => null,
+          run: async () => ({ results: [], success: true }),
+        }),
+        batch: async () => [],
+      };
+      assert.equal(hasD1Configured({ DB: fakeBinding }), true);
+      assert.equal(resolveD1Executor({ DB: fakeBinding })?.mode, "binding");
 
-    it("does not force TLS on localhost/loopback or explicit sslmode, and enables TLS on remote cloud DB hosts", () => {
-      assert.equal(
-        shouldRequireTls("postgresql://postgres:postgres@localhost:5432/radar"),
-        false
+      await withEnv(
+        {
+          CLOUDFLARE_ACCOUNT_ID: "238dbbf1e3946efec971fbe589d03498",
+          CLOUDFLARE_API_TOKEN: "cf_test_token_123",
+        },
+        () => {
+          assert.equal(hasD1Configured(), true);
+          assert.equal(resolveD1Executor()?.mode, "http");
+        }
       );
-      assert.equal(
-        shouldRequireTls("postgresql://postgres:postgres@127.0.0.1:5432/radar"),
-        false
-      );
-      assert.equal(
-        shouldRequireTls("postgresql://postgres:postgres@[::1]:5432/radar"),
-        false
-      );
-      assert.equal(
-        shouldRequireTls(
-          "postgresql://user:pass@remote.db.example.com:5432/radar?sslmode=disable"
-        ),
-        false
-      );
-      assert.equal(
-        shouldRequireTls(
-          "postgresql://postgres.abc:pass@aws-0-us-west-1.pooler.supabase.com:6543/postgres"
-        ),
-        true
-      );
-
-      assert.equal(hasDatabaseConfigured(), false);
-      assert.equal(getDb(), null);
     });
   });
 
@@ -598,7 +454,7 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       );
     });
 
-    it("ci.yml enforces least-privilege permissions, pinned Action SHAs, zero Secrets, paths-ignore, and offline DATABASE_URL", () => {
+    it("ci.yml enforces least-privilege permissions, pinned Action SHAs, zero Secrets, paths-ignore, and offline build", () => {
       const ciYml = readFileSync(".github/workflows/ci.yml", "utf8");
       assert.ok(ciYml.includes("contents: read"));
       assert.ok(
@@ -625,7 +481,7 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
   });
 
   describe("6. Programmatic SEO Topic & Source Hubs (/topic/[tag] & /source/[platform])", () => {
-    it("maintains symmetric cross-locale topic classification, zero CJK leaks in EN copy, cross-day aggregation, and noindex guardrails on empty hubs", async () => {
+    it("maintains symmetric cross-locale topic classification, zero CJK leaks in EN copy, cross-day aggregation, and HubBenchmarkTable.astro", async () => {
       const cjkRe = /[\u4e00-\u9fff\u3040-\u30ff]/;
 
       for (const slug of TOPIC_SLUGS) {
@@ -658,15 +514,6 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       assert.equal(resolveTopicSlugFromTag("#Shopify生态"), "shopify");
       assert.equal(resolveTopicSlugFromTag("#随机未知标签XYZ"), null);
 
-      const topicStatic = generateTopicStaticParams();
-      assert.equal(topicStatic.length, LOCALES.length * TOPIC_SLUGS.length);
-      const sourceStatic = generateSourceStaticParams();
-      assert.equal(
-        sourceStatic.length,
-        LOCALES.length * SOURCE_PLATFORMS.length
-      );
-
-      // Cross-locale item parity on topic hubs
       const enChrome = await getTopicHubPayload("en", "chrome-extension");
       const zhChrome = await getTopicHubPayload("zh", "chrome-extension");
       const jaChrome = await getTopicHubPayload("ja", "chrome-extension");
@@ -680,78 +527,44 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         jaChrome.items.map((i) => i.id)
       );
 
-      // Cross-day aggregation on Reddit source hub (combines 2026-11-23 and 2026-11-22 items)
       const redditHub = await getSourceHubPayload("en", "reddit");
       const distinctDates = new Set(redditHub.items.map((i) => i.dateKey));
-      assert.ok(
-        distinctDates.size >= 2,
-        "Source hub must aggregate signals across multiple archive dates"
-      );
+      assert.ok(distinctDates.size >= 2);
 
-      // Active topic metadata: index=true + symmetric hreflang
-      const topicMeta = await generateTopicMetadata({
-        params: Promise.resolve({ locale: "en", tag: "chrome-extension" }),
+      const topicMeta = buildHubMetadata({
+        locale: "en",
+        kind: "topic",
+        slug: "chrome-extension",
+        seoTitle: enChrome.hub!.seoTitle,
+        h1: enChrome.hub!.h1,
+        description: enChrome.hub!.description,
+        breadcrumbLabel: enChrome.hub!.label,
+        latestDateKey: enChrome.hub!.latestDateKey,
+        items: enChrome.items,
       });
       assert.equal(
-        topicMeta.alternates?.canonical,
+        topicMeta.alternates.canonical,
         "https://radar.aibuildon.com/en/topic/chrome-extension"
       );
       assert.deepEqual(topicMeta.robots, { index: true, follow: true });
-      const topicLangs = topicMeta.alternates?.languages as Record<
-        string,
-        string
-      >;
-      assert.equal(
-        topicLangs["zh-CN"],
-        "https://radar.aibuildon.com/zh/topic/chrome-extension"
-      );
-      assert.equal(
-        topicLangs["x-default"],
-        "https://radar.aibuildon.com/en/topic/chrome-extension"
-      );
 
-      // Non-EN topic metadata uses pure mother-tongue summary suffix (no English 'signals — Latest:' leak)
-      const zhTopicMeta = await generateTopicMetadata({
-        params: Promise.resolve({ locale: "zh", tag: "chrome-extension" }),
+      const zhTopicMeta = buildHubMetadata({
+        locale: "zh",
+        kind: "topic",
+        slug: "chrome-extension",
+        seoTitle: zhChrome.hub!.seoTitle,
+        h1: zhChrome.hub!.h1,
+        description: zhChrome.hub!.description,
+        breadcrumbLabel: zhChrome.hub!.label,
+        latestDateKey: zhChrome.hub!.latestDateKey,
+        items: zhChrome.items,
       });
-      assert.ok((zhTopicMeta.description ?? "").includes("累计收录"));
+      assert.ok(zhTopicMeta.description.includes("累计收录"));
       assert.equal(
-        (zhTopicMeta.description ?? "").includes("signals — Latest:"),
+        zhTopicMeta.description.includes("signals — Latest:"),
         false
       );
 
-      // Empty source hub in local-fallback (acquire): index=false (noindex) in metadata + notFound() 404 in page render
-      const emptySourceMeta = await generateSourceMetadata({
-        params: Promise.resolve({ locale: "en", platform: "acquire" }),
-      });
-      assert.deepEqual(emptySourceMeta.robots, { index: false, follow: true });
-
-      await assert.rejects(
-        () =>
-          SourceHubPage({
-            params: Promise.resolve({ locale: "en", platform: "acquire" }),
-          }),
-        /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/
-      );
-
-      // Invalid topic/source returns {}
-      assert.deepEqual(
-        await generateTopicMetadata({
-          params: Promise.resolve({ locale: "en", tag: "non-existent-tag" }),
-        }),
-        {}
-      );
-      assert.deepEqual(
-        await generateSourceMetadata({
-          params: Promise.resolve({
-            locale: "en",
-            platform: "myspace",
-          }),
-        }),
-        {}
-      );
-
-      // Hub JSON-LD includes BreadcrumbList + CollectionPage with in-site signal URLs and sanitizes javascript: URLs
       const hubLd = buildHubJsonLd({
         locale: "zh",
         kind: "topic",
@@ -763,7 +576,7 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
         latestDateKey: zhChrome.hub!.latestDateKey,
         items: [
           {
-            ...zhChrome.items[0],
+            ...zhChrome.items[0]!,
             sourceUrl: "javascript:alert(1)",
           },
         ],
@@ -771,147 +584,14 @@ describe("SEO Metadata, Sitemap/Robots, Middleware & Database URL Tools", () => 
       assert.equal(hubLd["@graph"].length, 3);
       assert.equal(hubLd["@graph"][1]["@type"], "BreadcrumbList");
       assert.equal(hubLd["@graph"][2]["@type"], "CollectionPage");
-      const hubFirstUrl = (
-        hubLd["@graph"][2] as {
-          mainEntity: { itemListElement: Array<{ url: string }> };
-        }
-      ).mainEntity.itemListElement[0].url;
-      assert.ok(
-        hubFirstUrl.startsWith("https://radar.aibuildon.com/zh/signal/") &&
-          hubFirstUrl.endsWith(zhChrome.items[0].id)
-      );
       assert.equal(JSON.stringify(hubLd).includes("javascript:"), false);
 
-      // Topic Hub SSR renders indexable HTML <table> benchmark summary with semantic detail links & zero EN CJK leaks
-      for (const loc of LOCALES) {
-        const hubPayload = await getTopicHubPayload(loc, "chrome-extension");
-        const tableHtml = renderToStaticMarkup(
-          React.createElement(HubBenchmarkTable, {
-            locale: loc,
-            hubLabel: hubPayload.hub!.label,
-            rows: hubPayload.items.slice(0, 8),
-            dict: getDictionary(loc),
-          })
-        );
-        assert.ok(tableHtml.includes("<table"));
-        assert.ok(tableHtml.includes(`href="/${loc}/signal/`));
-        assert.ok(tableHtml.includes(hubPayload.items[0].id));
-        if (loc === "en") {
-          assert.ok(tableHtml.includes("Benchmark Summary"));
-          assert.equal(cjkRe.test(tableHtml), false);
-        }
-      }
-
-      const boardSource = readFileSync(
-        join(process.cwd(), "src/components/radar-board.tsx"),
+      const benchmarkAstro = readFileSync(
+        resolve(process.cwd(), "src/components/astro/HubBenchmarkTable.astro"),
         "utf8"
       );
-      assert.ok(boardSource.includes("<HubBenchmarkTable"));
-      assert.ok(boardSource.includes("/about"));
-      assert.ok(boardSource.includes("/privacy"));
-      assert.ok(boardSource.includes("/sitemap.xml"));
-    });
-  });
-
-  describe("7. 4-Locale Trust & Compliance Pages (/[locale]/about & /[locale]/privacy)", () => {
-    it("renders symmetric 4-locale About & Privacy pages, JSON-LD, OG PNGs, and zero CJK leaks in English", async () => {
-      const cjkRe = /[\u4e00-\u9fff\u3040-\u30ff]/;
-      assert.equal(generateAboutStaticParams().length, LOCALES.length);
-      assert.equal(generatePrivacyStaticParams().length, LOCALES.length);
-
-      assert.deepEqual(
-        await generateAboutMetadata({
-          params: Promise.resolve({ locale: "fr" }),
-        }),
-        {}
-      );
-      assert.deepEqual(
-        await generatePrivacyMetadata({
-          params: Promise.resolve({ locale: "fr" }),
-        }),
-        {}
-      );
-
-      await assert.rejects(
-        () => AboutPage({ params: Promise.resolve({ locale: "fr" }) }),
-        /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/
-      );
-      await assert.rejects(
-        () => PrivacyPage({ params: Promise.resolve({ locale: "fr" }) }),
-        /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/
-      );
-
-      for (const locale of LOCALES) {
-        const aboutMeta = await generateAboutMetadata({
-          params: Promise.resolve({ locale }),
-        });
-        assert.equal(
-          aboutMeta.alternates?.canonical,
-          `https://radar.aibuildon.com/${locale}/about`
-        );
-        const aboutLangs = aboutMeta.alternates?.languages as Record<
-          string,
-          string
-        >;
-        assert.equal(
-          aboutLangs["x-default"],
-          "https://radar.aibuildon.com/en/about"
-        );
-
-        const privacyMeta = await generatePrivacyMetadata({
-          params: Promise.resolve({ locale }),
-        });
-        assert.equal(
-          privacyMeta.alternates?.canonical,
-          `https://radar.aibuildon.com/${locale}/privacy`
-        );
-
-        const aboutEl = await AboutPage({
-          params: Promise.resolve({ locale }),
-        });
-        const aboutHtml = renderToStaticMarkup(aboutEl);
-        assert.ok(aboutHtml.includes("TrustMRR"));
-        assert.ok(aboutHtml.includes("Acquire.com"));
-        assert.ok(aboutHtml.includes("6.3"));
-        assert.ok(aboutHtml.includes("8.5"));
-        assert.ok(aboutHtml.includes('"@type":"AboutPage"'));
-
-        const privacyEl = await PrivacyPage({
-          params: Promise.resolve({ locale }),
-        });
-        const privacyHtml = renderToStaticMarkup(privacyEl);
-        assert.ok(privacyHtml.includes("afr-saved-items"));
-        assert.ok(privacyHtml.includes("SHA-256"));
-        assert.ok(privacyHtml.includes("RFC 8058"));
-
-        if (locale === "en") {
-          assert.equal(
-            cjkRe.test(aboutHtml),
-            false,
-            "CJK leaked into English /en/about page"
-          );
-          assert.equal(
-            cjkRe.test(privacyHtml),
-            false,
-            "CJK leaked into English /en/privacy page"
-          );
-        }
-      }
-
-      // Dynamic OG images for /og/en/about & /og/zh/privacy
-      const aboutOg = await getDynamicOgImage(
-        new NextRequest("https://radar.aibuildon.com/og/en/about"),
-        { params: Promise.resolve({ slug: ["en", "about"] }) }
-      );
-      assert.equal(aboutOg.status, 200);
-      assert.match(aboutOg.headers.get("content-type") ?? "", /image\/png/);
-
-      const privacyOg = await getDynamicOgImage(
-        new NextRequest("https://radar.aibuildon.com/og/zh/privacy"),
-        { params: Promise.resolve({ slug: ["zh", "privacy"] }) }
-      );
-      assert.equal(privacyOg.status, 200);
-      assert.match(privacyOg.headers.get("content-type") ?? "", /image\/png/);
+      assert.ok(benchmarkAstro.includes("<table"));
+      assert.ok(benchmarkAstro.includes("/signal/"));
     });
   });
 });

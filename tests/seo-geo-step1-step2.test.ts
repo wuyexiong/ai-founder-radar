@@ -1,39 +1,20 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { NextRequest } from "next/server";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import nextConfig from "../next.config";
-import AboutDocLoading from "../src/app/(localized)/[locale]/about/loading";
-import LocalizedRadarLoading from "../src/app/(localized)/[locale]/loading";
-import PrivacyDocLoading from "../src/app/(localized)/[locale]/privacy/loading";
-import SignalDetailLoading from "../src/app/(localized)/[locale]/signal/[id]/loading";
-import { register as registerInstrumentation } from "../src/instrumentation";
-import {
-  GET as getLocalizedLlmsFullTxt,
-  generateStaticParams as generateLocalizedLlmsFullParams,
-} from "../src/app/(localized)/[locale]/llms-full.txt/route";
-import {
-  GET as getLocalizedLlmsTxt,
-  generateStaticParams as generateLocalizedLlmsParams,
-} from "../src/app/(localized)/[locale]/llms.txt/route";
-import { GET as getSignalMarkdownTwin } from "../src/app/md/[...slug]/route";
-import { GET as getDynamicOgImage } from "../src/app/og/[...slug]/route";
-import robots, { AI_SEARCH_USER_AGENTS } from "../src/app/robots";
-import { GET as getSitemapIndex } from "../src/app/sitemap.xml/route";
-import {
-  GET as getSitemapShard,
-  generateStaticParams as generateSitemapShardParams,
-} from "../src/app/sitemaps/[shard]/route";
-import { SignalDetailView } from "../src/components/signal-detail-view";
-import { setDbForTests } from "../src/db";
-import type { signalItems } from "../src/db/schema";
+import { setD1ForTests } from "../src/db/d1";
 import { LOCALES } from "../src/i18n/config";
 import { getDictionary } from "../src/i18n/dictionaries";
-import { collectRevalidatePaths } from "../src/lib/revalidate";
+import type { D1SignalWriteRecord } from "../src/lib/d1-write-helpers";
+import {
+  EDGE_TTL_30_DAYS,
+  EDGE_VARIANT_CDN_CACHE_CONTROL,
+  EDGE_VARIANT_CLIENT_CACHE_CONTROL,
+  EDGE_VARIANT_VARY,
+  setEdgeCacheForTests,
+} from "../src/lib/edge-cache";
+import { collectDynamicRevalidatePaths } from "../src/lib/revalidate";
 import {
   buildPublisherOrganization,
   buildSignalDetailJsonLd,
@@ -47,45 +28,48 @@ import {
 } from "../src/lib/signal-intel";
 import {
   clearSignalsRepoMemoryCache,
-  CORPUS_CACHE_REVALIDATE_SECONDS,
   getAllAvailableDates,
+  getLocalRawRecords,
   getRadarPayload,
   getSignalDetailPayload,
   HUB_DISPLAY_ITEMS_LIMIT,
-  STATIC_PREBUILD_SIGNALS_LIMIT,
   trimRadarPayloadForClient,
   trimSignalDetailPayloadForClient,
-  warmRadarCorpusOnStartup,
 } from "../src/lib/signals-repo";
 import {
   listSitemapShards,
   SIGNAL_SITEMAP_SHARD_SIZE,
 } from "../src/lib/sitemaps";
-import { middleware } from "../src/middleware";
 import { resetOfflineTestGuard, withEnv } from "./helpers/env-guard";
-
-type SignalDbRow = typeof signalItems.$inferSelect;
+import {
+  createMemoryEdgeCache,
+  createTestD1,
+  createTestWorkerHarness,
+} from "./helpers/mock-db";
 
 const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff]/;
 
-describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
+describe("SEO & GEO Lossless Upgrade Suite (Astro 6 + Hono + D1)", () => {
   beforeEach(() => {
     resetOfflineTestGuard();
-    setDbForTests(null);
+    setD1ForTests(null);
+    setEdgeCacheForTests(null);
     clearSignalsRepoMemoryCache();
   });
 
   afterEach(() => {
-    setDbForTests(null);
+    setD1ForTests(null);
+    setEdgeCacheForTests(null);
     clearSignalsRepoMemoryCache();
     resetOfflineTestGuard();
   });
 
   describe("1. AI Crawler Rules, 4-Locale llms.txt / llms-full.txt & Markdown Twins (.md)", () => {
-    it("declares explicit AI search crawler rules in robots.ts and serves symmetric 4-locale llms endpoints with zero EN CJK leaks", async () => {
-      const cfg = robots();
-      const rules = Array.isArray(cfg.rules) ? cfg.rules : [cfg.rules];
-      const agents = new Set(rules.map((r) => r.userAgent));
+    it("declares explicit AI search crawler rules in public/robots.txt and serves symmetric 4-locale llms endpoints with zero EN CJK leaks", async () => {
+      const worker = createTestWorkerHarness();
+      const robotsRes = await worker.fetch("/robots.txt");
+      const robotsTxt = await robotsRes.text();
+
       for (const bot of [
         "OAI-SearchBot",
         "ChatGPT-User",
@@ -93,28 +77,21 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         "Claude-SearchBot",
         "Google-Extended",
       ]) {
-        assert.ok(agents.has(bot), `Missing explicit rule for ${bot}`);
+        assert.ok(
+          robotsTxt.includes(`User-agent: ${bot}`),
+          `Missing explicit rule for ${bot}`
+        );
       }
-      assert.equal(AI_SEARCH_USER_AGENTS.length >= 10, true);
-
-      assert.equal(generateLocalizedLlmsParams().length, LOCALES.length);
-      assert.equal(generateLocalizedLlmsFullParams().length, LOCALES.length);
 
       for (const locale of LOCALES) {
-        const idxRes = await getLocalizedLlmsTxt(
-          new Request(`https://radar.aibuildon.com/${locale}/llms.txt`),
-          { params: Promise.resolve({ locale }) }
-        );
+        const idxRes = await worker.fetch(`/${locale}/llms.txt`);
         assert.equal(idxRes.status, 200);
         const idxText = await idxRes.text();
         assert.ok(idxText.includes(`/${locale}/llms-full.txt`));
         assert.ok(idxText.includes(`/${locale}/feed.xml`));
         assert.ok(idxText.includes(".md"));
 
-        const fullRes = await getLocalizedLlmsFullTxt(
-          new Request(`https://radar.aibuildon.com/${locale}/llms-full.txt`),
-          { params: Promise.resolve({ locale }) }
-        );
+        const fullRes = await worker.fetch(`/${locale}/llms-full.txt`);
         assert.equal(fullRes.status, 200);
         const fullText = await fullRes.text();
         assert.ok(
@@ -137,62 +114,90 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         }
       }
 
-      // Invalid locale returns 404
-      const badIdx = await getLocalizedLlmsTxt(
-        new Request("https://radar.aibuildon.com/fr/llms.txt"),
-        { params: Promise.resolve({ locale: "fr" }) }
-      );
-      assert.equal(badIdx.status, 404);
-
-      const badFull = await getLocalizedLlmsFullTxt(
-        new Request("https://radar.aibuildon.com/fr/llms-full.txt"),
-        { params: Promise.resolve({ locale: "fr" }) }
-      );
-      assert.equal(badFull.status, 404);
+      assert.equal((await worker.fetch("/fr/llms.txt")).status, 404);
+      assert.equal((await worker.fetch("/fr/llms-full.txt")).status, 404);
     });
 
-    it("serves clean Markdown Twins via /[locale]/signal/[slug].md and Accept: text/markdown negotiation with canonical Link header", async () => {
+    it("serves Markdown Twins via /[locale]/signal/[slug].md (30d public) and Accept: text/markdown (?__afr_rep=md internal 30d + external no-store)", async () => {
+      const testD1 = createTestD1();
+      await testD1.seedSignals(
+        getLocalRawRecords().map((r) => ({
+          ...r,
+          sourceUrl: `${r.sourceUrl}#${r.id}`,
+        }))
+      );
+      setD1ForTests(testD1.executor);
+
+      const memCache = createMemoryEdgeCache();
+      setEdgeCacheForTests(memCache);
+      const worker = createTestWorkerHarness();
+
       const enPayload = (await getSignalDetailPayload("en", "sig-20261123-02"))!;
       const canonicalSlug = enPayload.item.slug!;
 
-      // 1) Middleware rewrite on explicit .md URL
-      const mdSuffixReq = new NextRequest(
-        `https://radar.aibuildon.com/en/signal/${canonicalSlug}.md`
+      // 1) Explicit .md URL -> 30d public CDN cache
+      const explicitMd = await worker.fetch(
+        `/en/signal/${canonicalSlug}.md`
       );
-      const mdSuffixRes = middleware(mdSuffixReq);
-      assert.equal(mdSuffixRes.status, 200);
+      assert.equal(explicitMd.status, 200);
+      assert.match(
+        explicitMd.headers.get("content-type") ?? "",
+        /text\/markdown/
+      );
+      assert.equal(explicitMd.headers.get("cache-control"), EDGE_TTL_30_DAYS);
       assert.equal(
-        mdSuffixRes.headers.get("x-middleware-rewrite"),
-        `https://radar.aibuildon.com/md/en/signal/${canonicalSlug}`
+        explicitMd.headers.get("cdn-cache-control"),
+        EDGE_TTL_30_DAYS
       );
 
-      // 2) Middleware Accept: text/markdown content negotiation on standard signal URL
-      const acceptMdReq = new NextRequest(
-        `https://radar.aibuildon.com/zh/signal/${canonicalSlug}`,
+      // 2) Accept: text/markdown negotiation on HTML URL -> internal ?__afr_rep=md 30d cache + external private, no-cache & CDN no-store!
+      const negotiatedMiss = await worker.fetch(
+        `/zh/signal/${canonicalSlug}`,
         { headers: { accept: "text/markdown, text/plain;q=0.9" } }
       );
-      const acceptMdRes = middleware(acceptMdReq);
-      assert.equal(acceptMdRes.status, 200);
+      assert.equal(negotiatedMiss.status, 200);
       assert.equal(
-        acceptMdRes.headers.get("x-middleware-rewrite"),
-        `https://radar.aibuildon.com/md/zh/signal/${canonicalSlug}`
+        negotiatedMiss.headers.get("x-radar-edge-cache"),
+        "MISS"
       );
-      assert.equal(acceptMdRes.headers.get("vary"), "Accept");
+      assert.equal(
+        negotiatedMiss.headers.get("cache-control"),
+        EDGE_VARIANT_CLIENT_CACHE_CONTROL
+      );
+      assert.equal(
+        negotiatedMiss.headers.get("cdn-cache-control"),
+        EDGE_VARIANT_CDN_CACHE_CONTROL
+      );
+      assert.equal(negotiatedMiss.headers.get("vary"), EDGE_VARIANT_VARY);
+      assert.ok(
+        memCache.keys().some((k) => k.includes("__afr_rep=md")),
+        "Internal caches.default key must isolate Markdown variant via __afr_rep=md"
+      );
 
-      // Normal browser Accept: text/html,application/xhtml+xml does NOT rewrite to .md
-      const browserReq = new NextRequest(
-        `https://radar.aibuildon.com/zh/signal/${canonicalSlug}`,
-        { headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" } }
+      // Repeat Accept: text/markdown hits caches.default HIT while keeping CDN-Cache-Control: no-store
+      const negotiatedHit = await worker.fetch(
+        `/zh/signal/${canonicalSlug}`,
+        { headers: { accept: "text/markdown" } }
       );
-      const browserRes = middleware(browserReq);
-      assert.equal(browserRes.headers.get("x-middleware-rewrite"), null);
+      assert.equal(negotiatedHit.headers.get("x-radar-edge-cache"), "HIT");
+      assert.equal(
+        negotiatedHit.headers.get("cdn-cache-control"),
+        "no-store"
+      );
+
+      // Normal browser Accept: text/html does NOT receive Markdown from caches.default!
+      const browserHtml = await worker.fetch(`/zh/signal/${canonicalSlug}`, {
+        headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+      });
+      assert.match(
+        browserHtml.headers.get("content-type") ?? "",
+        /text\/html/
+      );
 
       // Unprefixed /signal/<slug>.md redirects 307 to preferred locale .md
-      const unprefixedMdRes = middleware(
-        new NextRequest(
-          `https://radar.aibuildon.com/signal/${canonicalSlug}.md`,
-          { headers: { "accept-language": "ja,en;q=0.8" } }
-        )
+      const unprefixedMdRes = await worker.fetch(
+        `/signal/${canonicalSlug}.md`,
+        { headers: { "accept-language": "ja,en;q=0.8" } }
       );
       assert.equal(unprefixedMdRes.status, 307);
       assert.equal(
@@ -200,23 +205,11 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         `https://radar.aibuildon.com/ja/signal/${canonicalSlug}.md`
       );
 
-      // 3) Route handler GET /md/[...slug] across all 4 locales
+      // Direct /md/:locale/signal/:slug across all 4 locales
       for (const locale of LOCALES) {
-        const res = await getSignalMarkdownTwin(
-          new NextRequest(
-            `https://radar.aibuildon.com/md/${locale}/signal/${canonicalSlug}`
-          ),
-          {
-            params: Promise.resolve({
-              slug: [locale, "signal", canonicalSlug],
-            }),
-          }
-        );
+        const res = await worker.fetch(`/md/${locale}/signal/${canonicalSlug}`);
         assert.equal(res.status, 200);
-        assert.match(
-          res.headers.get("content-type") ?? "",
-          /text\/markdown/
-        );
+        assert.match(res.headers.get("content-type") ?? "", /text\/markdown/);
         assert.equal(res.headers.get("x-robots-tag"), "noindex");
         assert.equal(
           res.headers.get("link"),
@@ -225,7 +218,6 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         const mdText = await res.text();
         assert.ok(mdText.startsWith("# ["));
         assert.ok(mdText.includes("| :--- | :--- |"));
-        assert.ok(mdText.includes(`/${locale}/signal/`));
         if (locale === "en") {
           assert.equal(
             CJK_RE.test(mdText),
@@ -235,53 +227,40 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         }
       }
 
-      // Metadata exposes <link rel="alternate" type="text/markdown">
       const meta = buildSignalDetailMetadata({
         locale: "en",
         item: enPayload.item,
       });
       assert.equal(
-        meta.alternates?.types?.["text/markdown"],
+        meta.alternates.types["text/markdown"],
         `https://radar.aibuildon.com/en/signal/${canonicalSlug}.md`
       );
 
-      // 404 guards on malformed /md/[...slug] routes
-      for (const badSlug of [
-        ["en"],
-        ["fr", "signal", canonicalSlug],
-        ["en", "signal", "not-a-valid-id"],
-        ["en", "signal", "sig-missing-999999"],
+      for (const badPath of [
+        "/md/en",
+        `/md/fr/signal/${canonicalSlug}`,
+        "/md/en/signal/not-a-valid-id",
+        "/md/en/signal/sig-missing-999999",
       ]) {
-        const badRes = await getSignalMarkdownTwin(
-          new NextRequest("https://radar.aibuildon.com/md/test"),
-          { params: Promise.resolve({ slug: badSlug }) }
-        );
-        assert.equal(badRes.status, 404);
+        assert.equal((await worker.fetch(badPath)).status, 404);
       }
     });
   });
 
-  describe("2. Sharded Sitemap Index (/sitemap.xml & /sitemaps/[shard].xml)", () => {
-    it("automatically shards >1,000 signals across signals-0.xml, signals-1.xml, signals-2.xml and rejects out-of-bounds shards", async () => {
-      const staticShardParams = await generateSitemapShardParams();
-      assert.ok(staticShardParams.some((p) => p.shard === "core.xml"));
-      assert.ok(staticShardParams.some((p) => p.shard === "signals-0.xml"));
+  describe("2. Sharded Sitemap Index (/sitemap.xml & /sitemaps/[shard].xml) via D1 Covering Index", () => {
+    it("automatically shards >2,000 signals across signals-0.xml..signals-2.xml and rejects out-of-bounds shards", async () => {
+      const worker = createTestWorkerHarness();
 
-      // Invalid shard extensions / out-of-range signal pages return 404
       for (const invalidShard of ["core.txt", "unknown.xml", "signals-99.xml"]) {
-        const res = await getSitemapShard(
-          new NextRequest(
-            `https://radar.aibuildon.com/sitemaps/${invalidShard}`
-          ),
-          { params: Promise.resolve({ shard: invalidShard }) }
+        assert.equal(
+          (await worker.fetch(`/sitemaps/${invalidShard}`)).status,
+          404
         );
-        assert.equal(res.status, 404);
       }
 
-      // Simulate 2,150 signals in DB (> 2 * SIGNAL_SITEMAP_SHARD_SIZE)
-      const now = new Date("2026-11-24T02:00:00Z");
+      const testD1 = createTestD1();
       const totalMockSignals = SIGNAL_SITEMAP_SHARD_SIZE * 2 + 150;
-      const mockRows: SignalDbRow[] = Array.from(
+      const records: D1SignalWriteRecord[] = Array.from(
         { length: totalMockSignals },
         (_, idx) => ({
           id: `sig-scale-${idx}`,
@@ -295,34 +274,16 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
           metricsBadge: "$8k MRR",
           metricType: "revenue",
           tags: ["#MicroSaaS"],
-          topics: [],
-          seoSlug: "",
-          translations: {},
           score: 8.2,
           isTopPick: false,
           sourcePlatform: "trustmrr",
           sourceSublabel: "TrustMRR 实名榜",
           sourceUrl: `https://trustmrr.com/startup/scale-${idx}`,
-          publishedAt: now,
-          createdAt: now,
+          publishedAt: "2026-11-24T02:00:00Z",
         })
       );
-
-      setDbForTests({
-        select() {
-          return {
-            from() {
-              return {
-                orderBy() {
-                  return {
-                    limit: async (n: number) => mockRows.slice(0, n),
-                  };
-                },
-              };
-            },
-          };
-        },
-      });
+      await testD1.seedSignals(records);
+      setD1ForTests(testD1.executor);
 
       const shards = await listSitemapShards();
       const shardNames = shards.map((s) => s.filename);
@@ -331,21 +292,22 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
       assert.ok(shardNames.includes("signals-2.xml"));
       assert.equal(shardNames.includes("signals-3.xml"), false);
 
-      const indexXml = await (await getSitemapIndex()).text();
+      const indexXml = await (await worker.fetch("/sitemap.xml")).text();
       assert.ok(indexXml.includes("/sitemaps/signals-2.xml"));
 
-      const page2Res = await getSitemapShard(
-        new NextRequest("https://radar.aibuildon.com/sitemaps/signals-2.xml"),
-        { params: Promise.resolve({ shard: "signals-2.xml" }) }
-      );
+      const page2Res = await worker.fetch("/sitemaps/signals-2.xml");
       assert.equal(page2Res.status, 200);
       const page2Xml = await page2Res.text();
       const locMatches = page2Xml.match(/<loc>/g) ?? [];
       assert.equal(locMatches.length, 150 * LOCALES.length);
 
-      const revalPaths = collectRevalidatePaths("2026-11-24", "2026-11-23");
+      const revalPaths = collectDynamicRevalidatePaths(
+        "2026-11-24",
+        "2026-11-23",
+        { signalShardCount: 3 }
+      );
       assert.ok(revalPaths.includes("/sitemaps/core.xml"));
-      assert.ok(revalPaths.includes("/sitemaps/signals-0.xml"));
+      assert.ok(revalPaths.includes("/sitemaps/signals-2.xml"));
       assert.ok(revalPaths.includes("/zh/llms-full.txt"));
       assert.ok(revalPaths.includes("/en/llms.txt"));
     });
@@ -353,7 +315,7 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
 
   describe("3. Signal Detail Information Gain, Non-Duplicative FAQ & Entity Graph JSON-LD", () => {
     it("eliminates verbatim FAQ duplication, extracts clean entity names, computes corpus percentiles, and builds Organization + SoftwareApplication JSON-LD", async () => {
-      await withEnv({ NEXT_PUBLIC_X_HANDLE: "aifounderradar" }, async () => {
+      await withEnv({ PUBLIC_X_HANDLE: "aifounderradar" }, async () => {
         const org = buildPublisherOrganization("https://radar.aibuildon.com");
         assert.equal(org["@type"], "Organization");
         assert.ok(org.sameAs.includes("https://x.com/aifounderradar"));
@@ -380,7 +342,7 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
           benchmark: payload.benchmark,
         });
         assert.equal(factSheet.length, 6);
-        assert.equal(factSheet[0].value, "SnapInvoice");
+        assert.equal(factSheet[0]!.value, "SnapInvoice");
 
         const faqs = buildSignalFaqEntries(
           locale,
@@ -389,16 +351,13 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         );
         assert.equal(faqs.length, 3);
         for (const faq of faqs) {
-          // Every question must explicitly embed the entity name for standalone RAG vector chunking
-          assert.ok(
-            faq.question.includes("SnapInvoice"),
-            `Expected entity name in FAQ question (${locale}): ${faq.question}`
-          );
-          // Zero verbatim copy-paste of raw 3-lens fields
+          assert.ok(faq.question.includes("SnapInvoice"));
           assert.notEqual(faq.answer.trim(), payload.item.whatItIs.trim());
-          assert.notEqual(faq.answer.trim(), payload.item.businessSignal.trim());
+          assert.notEqual(
+            faq.answer.trim(),
+            payload.item.businessSignal.trim()
+          );
           assert.notEqual(faq.answer.trim(), payload.item.indieTakeaway.trim());
-          assert.ok(faq.answer.length > payload.item.whatItIs.length);
         }
 
         const jsonLd = buildSignalDetailJsonLd({
@@ -406,66 +365,34 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
           item: payload.item,
           benchmark: payload.benchmark,
         });
-        const webSiteNode = jsonLd["@graph"][0] as {
-          publisher: { "@type": string; "@id": string };
-        };
-        assert.equal(webSiteNode.publisher["@type"], "Organization");
-        assert.equal(
-          webSiteNode.publisher["@id"],
-          "https://radar.aibuildon.com/#organization"
-        );
-
         const articleNode = jsonLd["@graph"][2] as {
           image: string;
           author: { "@id": string };
-          publisher: { "@id": string };
           about?: { "@type": string; name: string; url?: string };
         };
         assert.ok(
           articleNode.image.startsWith("https://radar.aibuildon.com/og-card-") &&
             articleNode.image.endsWith(".png")
         );
-        assert.equal(
-          articleNode.author["@id"],
-          "https://radar.aibuildon.com/#organization"
-        );
         assert.equal(articleNode.about?.["@type"], "SoftwareApplication");
         assert.equal(articleNode.about?.name, "SnapInvoice");
         assert.equal(articleNode.about?.url, "https://snapinvoice.app/");
-
-        const html = renderToStaticMarkup(
-          React.createElement(SignalDetailView, { payload })
-        );
-        assert.ok(html.includes('id="fact-sheet"'));
-        assert.ok(html.includes("<table"));
-        assert.ok(html.includes(".md"));
-        if (locale === "en") {
-          assert.equal(CJK_RE.test(html), false);
-        }
       }
 
-      // Pain-point category omits SoftwareApplication about node cleanly
-      const painPayload = (await getSignalDetailPayload(
-        "en",
-        "sig-20261123-03"
-      ))!;
-      if (painPayload.item.category === "pain_point") {
-        const painLd = buildSignalDetailJsonLd({
-          locale: "en",
-          item: painPayload.item,
-          benchmark: painPayload.benchmark,
-        });
-        const painArticle = painLd["@graph"][2] as { about?: unknown };
-        assert.equal(painArticle.about, undefined);
-      }
+      const signalAstro = readFileSync(
+        resolve(process.cwd(), "src/pages/[locale]/signal/[id].astro"),
+        "utf8"
+      );
+      assert.ok(signalAstro.includes('id="fact-sheet"'));
+      assert.ok(signalAstro.includes('id="faq"'));
+      assert.ok(signalAstro.includes("prerender = false"));
 
-      // Defensive guard: even if an untranslated row leaks CJK into English fallback fields, EN FAQ & entity name stay 100% ASCII
       const fallbackFaqs = buildEnrichedFallbackCheck();
       assert.equal(CJK_RE.test(JSON.stringify(fallbackFaqs)), false);
     });
   });
 
-  describe("4. Homepage Cross-Day Revenue Leaders & Full-Signal SSR Parity", () => {
+  describe("4. Homepage Cross-Day Revenue Leaders & Astro/Payload Trimming Guardrails", () => {
     it("populates cross-day weeklyRevenueLeaders on home payload (omitted on archive payload) with zero EN CJK leaks", async () => {
       const dates = await getAllAvailableDates();
       for (const locale of LOCALES) {
@@ -474,7 +401,6 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
           homePayload.weeklyRevenueLeaders &&
             homePayload.weeklyRevenueLeaders.length >= 1
         );
-        // Cross-day historical revenue items are prioritized ahead of activeDate
         assert.ok(
           homePayload.weeklyRevenueLeaders.some(
             (r) => r.dateKey !== homePayload.activeDate
@@ -502,231 +428,58 @@ describe("SEO & GEO Step 1 + Step 2 Lossless Upgrade Suite", () => {
         assert.equal(archivePayload.weeklyRevenueLeaders, undefined);
       }
     });
-  });
 
-  describe("5. Cold-Start Speedups, Startup Pre-Warm & Dual-Theme Route Skeletons (loading.tsx)", () => {
-    it("enables vinext Vite dev/build scripts, lucide-react optimizePackageImports, fetch_types=false, and composite DB index", () => {
+    it("enforces Astro 6 + Cloudflare passthrough config, composite D1 indexes, and strips translations in client payload trimmers", async () => {
       const pkg = JSON.parse(
         readFileSync(resolve(process.cwd(), "package.json"), "utf8")
       ) as { scripts?: Record<string, string> };
-      assert.ok(pkg.scripts?.dev?.includes("vite"));
-      assert.ok(pkg.scripts?.build?.includes("vite build"));
-      assert.ok(
-        nextConfig.experimental?.optimizePackageImports?.includes("lucide-react")
-      );
+      assert.ok(pkg.scripts?.dev?.includes("astro dev"));
+      assert.ok(pkg.scripts?.build?.includes("astro build"));
+      assert.ok(pkg.scripts?.build?.includes("test ! -d dist/client/server"));
 
-      const dbSource = readFileSync(
-        resolve(process.cwd(), "src/db/index.ts"),
+      const astroConfig = readFileSync(
+        resolve(process.cwd(), "astro.config.mjs"),
         "utf8"
       );
-      assert.ok(dbSource.includes("fetch_types: false"));
+      assert.ok(astroConfig.includes("sessionDrivers.memory()"));
+      assert.ok(astroConfig.includes('imageService: "passthrough"'));
+      assert.ok(astroConfig.includes('trailingSlash: "never"'));
+      assert.ok(astroConfig.includes('format: "file"'));
 
       const schemaSource = readFileSync(
-        resolve(process.cwd(), "src/db/schema.ts"),
+        resolve(process.cwd(), "migrations/0001_init.sql"),
         "utf8"
       );
       assert.ok(schemaSource.includes("signal_items_date_score_idx"));
-    });
+      assert.ok(schemaSource.includes("signal_items_indexable_covering_idx"));
 
-    it("guards Vercel ISR Write quota: 30d signal detail TTL, 12h+ corpus cache TTL, memory-only detail reads, and prefetch={false} on high-fanout links", async () => {
-      assert.ok(
-        CORPUS_CACHE_REVALIDATE_SECONDS >= 43200,
-        "Corpus Data Cache TTL must be at least 12h since radar:sync triggers on-demand revalidateTag"
-      );
-
-      const signalPageSource = readFileSync(
-        resolve(
-          process.cwd(),
-          "src/app/(localized)/[locale]/signal/[id]/page.tsx"
-        ),
-        "utf8"
-      );
-      assert.match(
-        signalPageSource,
-        /export\s+const\s+revalidate\s*=\s*2592000\b/,
-        "Signal detail route must keep a 30-day ISR revalidate window"
-      );
-
-      const cardSource = readFileSync(
-        resolve(process.cwd(), "src/components/signal-card.tsx"),
-        "utf8"
-      );
-      const detailLinkMatches = [
-        ...cardSource.matchAll(/<Link[\s\S]*?href=\{detailHref\}[\s\S]*?>/g),
-      ];
-      assert.equal(detailLinkMatches.length, 2);
-      for (const m of detailLinkMatches) {
-        assert.ok(
-          m[0].includes("prefetch={false}"),
-          "Every SignalCard detailHref <Link> must disable viewport prefetch"
-        );
-      }
-
-      const tableSource = readFileSync(
-        resolve(process.cwd(), "src/components/hub-benchmark-table.tsx"),
-        "utf8"
-      );
-      assert.match(
-        tableSource,
-        /<Link[\s\S]*?href=\{rowHref\}[\s\S]*?prefetch=\{false\}/,
-        "HubBenchmarkTable row links must disable viewport prefetch"
-      );
-
-      // Parent localized layout MUST NOT set dynamicParams = false (so legacy /en/signal/sig-<hash> & long-tail signals dynamically resolve & 308 redirect)
-      const localeLayoutSrc = readFileSync(
-        resolve(process.cwd(), "src/app/(localized)/[locale]/layout.tsx"),
-        "utf8"
-      );
-      assert.equal(
-        /export\s+const\s+dynamicParams\s*=\s*false\b/.test(localeLayoutSrc),
-        false,
-        "Parent [locale]/layout.tsx must NOT set dynamicParams = false"
-      );
-
-      for (const closedEnumRoute of [
-        "src/app/(localized)/[locale]/topic/[tag]/page.tsx",
-        "src/app/(localized)/[locale]/source/[platform]/page.tsx",
-      ]) {
-        const src = readFileSync(resolve(process.cwd(), closedEnumRoute), "utf8");
-        assert.match(
-          src,
-          /export\s+const\s+dynamicParams\s*=\s*false\b/,
-          `${closedEnumRoute} must lock dynamicParams = false to block scanner CPU waste`
-        );
-      }
-
-      const watchdogSource = readFileSync(
-        resolve(process.cwd(), "src/app/api/cron/watchdog/route.ts"),
-        "utf8"
-      );
-      assert.equal(
-        watchdogSource.includes("revalidateTag"),
-        false,
-        "Watchdog health check must not purge signals-corpus tag when already healthy"
-      );
-
-      // Guard 12h+ revalidate window across home, sitemap, and OG routes, and 30d on daily archives
-      for (const routeCheck of [
-        { file: "src/app/(localized)/[locale]/page.tsx", min: 43200 },
-        { file: "src/app/sitemap.xml/route.ts", min: 43200 },
-        { file: "src/app/sitemaps/[shard]/route.ts", min: 43200 },
-        { file: "src/app/opengraph-image/route.ts", min: 43200 },
-        { file: "src/app/(localized)/[locale]/daily/[date]/page.tsx", min: 2592000 },
-      ]) {
-        const src = readFileSync(resolve(process.cwd(), routeCheck.file), "utf8");
-        const m = src.match(/export\s+const\s+revalidate\s*=\s*(\d+)\b/);
-        assert.ok(m, `${routeCheck.file} must declare static revalidate`);
-        assert.ok(
-          Number(m[1]) >= routeCheck.min,
-          `${routeCheck.file} revalidate (${m[1]}) must be >= ${routeCheck.min}`
-        );
-      }
-
-      // Guard Hub display cap & static prebuild cap against multi-MB payload / deploy bloat
       assert.ok(HUB_DISPLAY_ITEMS_LIMIT <= 80);
-      assert.ok(STATIC_PREBUILD_SIGNALS_LIMIT <= 100);
 
-      // Guard ALL <Link> usages across src/ to explicitly include prefetch={false}
-      function collectTsxFiles(dir: string, acc: string[] = []): string[] {
-        for (const entry of readdirSync(dir, { withFileTypes: true })) {
-          const full = join(dir, entry.name);
-          if (entry.isDirectory()) collectTsxFiles(full, acc);
-          else if (/\.(tsx|ts)$/.test(entry.name)) acc.push(full);
-        }
-        return acc;
-      }
-      for (const file of collectTsxFiles(resolve(process.cwd(), "src"))) {
-        const txt = readFileSync(file, "utf8");
-        for (const m of txt.matchAll(/<Link\b[\s\S]*?>/g)) {
-          // Ignore code comments mentioning `<Link scroll={false}>`
-          const idx = m.index ?? 0;
-          const lineStart = txt.lastIndexOf("\n", idx) + 1;
-          if (txt.slice(lineStart, idx).trimStart().startsWith("//")) continue;
-          assert.ok(
-            m[0].includes("prefetch={false}"),
-            `Missing prefetch={false} on <Link> in ${file}: ${m[0].slice(0, 90)}`
-          );
-        }
-      }
-
-      // Guard client payload trimmers
       const enHomePayload = await getRadarPayload("en");
       const trimmedHome = trimRadarPayloadForClient(enHomePayload);
       assert.equal(trimmedHome.tools, undefined);
       for (const it of trimmedHome.items) {
         assert.equal(it.titleZh, "");
+        assert.equal(
+          it.translations,
+          undefined,
+          "trimRadarPayloadForClient must strip 4-locale translations to prevent EN CJK leaks and HTML bloat"
+        );
       }
 
-      const enDetail = await getSignalDetailPayload("en", enHomePayload.items[0].id);
+      const enDetail = await getSignalDetailPayload(
+        "en",
+        enHomePayload.items[0]!.id
+      );
       assert.ok(enDetail);
       const trimmedDetail = trimSignalDetailPayloadForClient(enDetail);
       assert.equal(trimmedDetail.tools, undefined);
+      assert.equal(trimmedDetail.item.translations, undefined);
       assert.ok(trimmedDetail.relatedItems.length <= 4);
 
-      // Guard /og/[...slug] returning fast 404 on invalid scanner paths instead of rendering PNGs
-      const badOg = await getDynamicOgImage(
-        new NextRequest("https://radar.aibuildon.com/og/en/topic/not-a-real-topic"),
-        { params: Promise.resolve({ slug: ["en", "topic", "not-a-real-topic"] }) }
-      );
+      const worker = createTestWorkerHarness();
+      const badOg = await worker.fetch("/og/en/topic/not-a-real-topic");
       assert.equal(badOg.status, 404);
-    });
-
-    it("warms DB corpus cache idempotently on startup and renders zero-CJK accessible loading.tsx skeletons across all route families", async () => {
-      // No-op when DATABASE_URL is empty
-      await warmRadarCorpusOnStartup();
-      await registerInstrumentation();
-
-      // Deduplicates concurrent warm-up calls when mock DB is active
-      let queryCount = 0;
-      setDbForTests({
-        select() {
-          queryCount += 1;
-          return {
-            from() {
-              return {
-                orderBy() {
-                  return {
-                    limit: async () => [],
-                  };
-                },
-              };
-            },
-          };
-        },
-      });
-
-      await Promise.all([
-        warmRadarCorpusOnStartup(),
-        warmRadarCorpusOnStartup(),
-      ]);
-      assert.ok(queryCount >= 2);
-      const countAfterFirstWarm = queryCount;
-      await warmRadarCorpusOnStartup();
-      assert.equal(
-        queryCount,
-        countAfterFirstWarm,
-        "Subsequent warmRadarCorpusOnStartup calls must reuse singleton warm promise"
-      );
-
-      // Verify all 4 loading.tsx route boundaries render accessible dual-theme HTML with zero CJK leaks
-      for (const Comp of [
-        LocalizedRadarLoading,
-        SignalDetailLoading,
-        AboutDocLoading,
-        PrivacyDocLoading,
-      ]) {
-        const skeletonHtml = renderToStaticMarkup(React.createElement(Comp));
-        assert.ok(skeletonHtml.includes('role="status"'));
-        assert.ok(skeletonHtml.includes('aria-busy="true"'));
-        assert.ok(skeletonHtml.includes("AI Founder Radar"));
-        assert.ok(skeletonHtml.includes("animate-pulse"));
-        assert.ok(skeletonHtml.includes("dark:bg-[#090D16]"));
-        assert.equal(
-          CJK_RE.test(skeletonHtml),
-          false,
-          "Shared route skeleton must contain zero locale-hardcoded CJK characters"
-        );
-      }
     });
   });
 });

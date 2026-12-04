@@ -1,11 +1,15 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { PLATFORM_META, SignalCard } from "../src/components/signal-card";
+import { h } from "preact";
+import { renderToString } from "preact-render-to-string";
+import {
+  PLATFORM_META,
+  SignalCard,
+} from "../src/components/islands/SignalCard";
 import { LOCALES } from "../src/i18n/config";
 import { getCardLensLabels, getDictionary } from "../src/i18n/dictionaries";
+import { buildCardIslandCopy } from "../src/i18n/island-copy";
 import {
   resolveOriginalSubtitle,
   truncateAtWordBoundary,
@@ -66,7 +70,7 @@ function createSampleItem(overrides: Partial<SignalItem> = {}): SignalItem {
   };
 }
 
-describe("SignalCard P0+ UI & Taxonomy Guardrails", () => {
+describe("SignalCard P0+ Preact Island UI & Taxonomy Guardrails", () => {
   beforeEach(() => {
     resetOfflineTestGuard();
   });
@@ -145,7 +149,6 @@ describe("SignalCard P0+ UI & Taxonomy Guardrails", () => {
       null
     );
 
-    // Heals legacy 95-char mid-word hard slices (sentence boundary & word boundary)
     const legacyTwoSentences =
       "browser-use/browser-use — " +
       "Make websites accessible for AI agents. Automate tasks online with ease and build scalable wor";
@@ -170,7 +173,6 @@ describe("SignalCard P0+ UI & Taxonomy Guardrails", () => {
       "acme/mcp-gateway — Lightweight open-source Model Context Protocol proxy with built-in Stripe usage metering…"
     );
 
-    // truncateAtWordBoundary preserves <=220 char descriptions intact and cuts >maxChars cleanly on sentence/word boundaries
     const intactDesc =
       "Fast Rust gateway for LLM tool calling, rate limiting, and multi-tenant Stripe metering.";
     assert.equal(truncateAtWordBoundary(intactDesc, 220), intactDesc);
@@ -199,29 +201,26 @@ describe("SignalCard P0+ UI & Taxonomy Guardrails", () => {
       isTopPick: true,
       ageBadge: "上架 4 个月",
     });
-    const zhCardDict = getDictionary("zh").card;
+    const zhCardCopy = buildCardIslandCopy("zh");
 
-    const zhHtml = renderToStaticMarkup(
-      React.createElement(SignalCard, {
+    const zhHtml = renderToString(
+      h(SignalCard, {
         item: painItem,
         locale: "zh",
-        dict: zhCardDict,
+        copy: zhCardCopy,
         isBookmarked: true,
         onToggleBookmark: () => undefined,
       })
     );
 
-    // Preserves brand colored dot (Decision 3) & removes fake clock
     assert.ok(zhHtml.includes(PLATFORM_META.trustmrr.dotClass));
     assert.equal(zhHtml.includes("<time"), false);
     assert.equal(zhHtml.includes("07:35"), false);
 
-    // Renders ageBadge & Top Pick flame score
     assert.ok(zhHtml.includes("上架 4 个月"));
     assert.ok(zhHtml.includes('data-top-pick="true"'));
     assert.ok(zhHtml.includes("9.1"));
 
-    // Both card <h3> title AND top-right score badge carry the semantic /[locale]/signal/[slug] SEO internal link
     const h3Match = zhHtml.match(/<h3[^>]*>([\s\S]*?)<\/h3>/);
     assert.ok(h3Match, "Expected <h3> title in SignalCard");
     assert.ok(
@@ -240,33 +239,27 @@ describe("SignalCard P0+ UI & Taxonomy Guardrails", () => {
       "Top-right score badge must also link to standalone detail page /[locale]/signal/[slug]"
     );
     assert.ok(zhHtml.includes("sr-only"));
-    // SignalCard suppresses cross-language origSubtitle on list cards for clean single-language scanning
     assert.equal(zhHtml.includes(painItem.titleOrig), false);
 
-    // Pain-point adaptive lens labels
     assert.ok(zhHtml.includes("😤 谁在痛："));
     assert.ok(zhHtml.includes("🔥 付费点："));
     assert.ok(zhHtml.includes("🎯 破局点："));
 
-    // #tags MUST be static non-clickable <span> (NOT <button>) and capped at 3
-    assert.ok(zhHtml.includes("<span class=\"select-none"));
+    assert.ok(zhHtml.includes('<span class="select-none'));
     assert.ok(zhHtml.includes("#MicroSaaS</span>"));
     assert.ok(zhHtml.includes("#SEO获客</span>"));
     assert.ok(zhHtml.includes("#创作者工具</span>"));
     assert.equal(zhHtml.includes("#多余第4标签"), false);
     assert.equal(zhHtml.includes("#MicroSaaS</button>"), false);
 
-    // Topic Hub pills remain clickable rounded-full links
     assert.ok(zhHtml.includes('href="/zh/topic/micro-saas"'));
     assert.ok(zhHtml.includes("rounded-full"));
 
-    // Dual outbound links: both "看原帖" (discussionUrl) and "直达官网" (productUrl)
     assert.ok(zhHtml.includes('href="https://trustmrr.com/startup/podnotes"'));
     assert.ok(zhHtml.includes('href="https://podnotes.app/"'));
-    assert.ok(zhHtml.includes(zhCardDict.viewSource));
-    assert.ok(zhHtml.includes(zhCardDict.visitProduct));
+    assert.ok(zhHtml.includes(zhCardCopy.viewSource));
+    assert.ok(zhHtml.includes(zhCardCopy.visitProduct));
 
-    // English OSS card: hides duplicate English origSubtitle & zero CJK leaks
     const enOssItem = createSampleItem({
       id: "sig-oss-en",
       category: "ai_trend",
@@ -284,11 +277,11 @@ describe("SignalCard P0+ UI & Taxonomy Guardrails", () => {
       sourcePlatform: "github",
       sourceSublabel: "GitHub Trending",
     });
-    const enHtml = renderToStaticMarkup(
-      React.createElement(SignalCard, {
+    const enHtml = renderToString(
+      h(SignalCard, {
         item: enOssItem,
         locale: "en",
-        dict: getDictionary("en").card,
+        copy: buildCardIslandCopy("en"),
         isBookmarked: false,
         activeTopicSlug: "micro-saas",
         onToggleBookmark: () => undefined,

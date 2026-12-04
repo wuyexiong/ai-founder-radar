@@ -1,4 +1,4 @@
-import type { MetadataRoute } from "next";
+import type { D1Executor } from "@/db/d1";
 import { getSiteUrl, HREFLANG_MAP, LOCALES } from "@/i18n/config";
 import { escapeXml } from "@/lib/feeds";
 import {
@@ -14,10 +14,32 @@ import {
 
 export const SIGNAL_SITEMAP_SHARD_SIZE = 1000;
 
+export interface SitemapEntry {
+  url: string;
+  lastModified?: Date | string;
+  changeFrequency?:
+    | "always"
+    | "hourly"
+    | "daily"
+    | "weekly"
+    | "monthly"
+    | "yearly"
+    | "never";
+  priority?: number;
+  alternates?: {
+    languages?: Record<string, string>;
+  };
+}
+
 export interface SitemapShardDescriptor {
-  id: string; // e.g. "core", "hubs", "daily", "signals-0"
-  filename: string; // e.g. "core.xml"
+  id: string;
+  filename: string;
   lastModified: Date;
+}
+
+export interface SitemapQueryContext {
+  d1?: D1Executor | null;
+  env?: Record<string, unknown> | null;
 }
 
 function parseSafeLastMod(dateKey: string | undefined, fallback: Date): Date {
@@ -26,8 +48,8 @@ function parseSafeLastMod(dateKey: string | undefined, fallback: Date): Date {
   return Number.isNaN(parsed.getTime()) ? fallback : parsed;
 }
 
-function buildCoreEntries(siteUrl: string, latestMod: Date): MetadataRoute.Sitemap {
-  const entries: MetadataRoute.Sitemap = [];
+function buildCoreEntries(siteUrl: string, latestMod: Date): SitemapEntry[] {
+  const entries: SitemapEntry[] = [];
 
   const homeAlternates: Record<string, string> = {};
   for (const loc of LOCALES) {
@@ -74,8 +96,8 @@ function buildHubsEntries(
   siteUrl: string,
   hubIndex: HubDirectory,
   fallbackNow: Date
-): MetadataRoute.Sitemap {
-  const entries: MetadataRoute.Sitemap = [];
+): SitemapEntry[] {
+  const entries: SitemapEntry[] = [];
 
   for (const topic of hubIndex.topics) {
     const topicAlternates: Record<string, string> = {};
@@ -128,8 +150,8 @@ function buildDailyEntries(
   siteUrl: string,
   dates: readonly string[],
   fallbackNow: Date
-): MetadataRoute.Sitemap {
-  const entries: MetadataRoute.Sitemap = [];
+): SitemapEntry[] {
+  const entries: SitemapEntry[] = [];
 
   for (const dateKey of dates) {
     const dayAlternates: Record<string, string> = {};
@@ -159,8 +181,8 @@ function buildSignalSliceEntries(
   siteUrl: string,
   signalSlice: readonly IndexableSignalEntry[],
   fallbackNow: Date
-): MetadataRoute.Sitemap {
-  const entries: MetadataRoute.Sitemap = [];
+): SitemapEntry[] {
+  const entries: SitemapEntry[] = [];
 
   for (const sig of signalSlice) {
     const encodedSlug = encodeURIComponent(sig.slug || sig.id);
@@ -190,11 +212,13 @@ function buildSignalSliceEntries(
   return entries;
 }
 
-export async function listSitemapShards(): Promise<SitemapShardDescriptor[]> {
+export async function listSitemapShards(
+  ctx?: SitemapQueryContext
+): Promise<SitemapShardDescriptor[]> {
   const [dates, hubIndex, shardSummary] = await Promise.all([
-    getAllAvailableDates(),
-    getSeoHubIndex(),
-    getIndexableSignalShardSummary(SIGNAL_SITEMAP_SHARD_SIZE),
+    getAllAvailableDates(ctx),
+    getSeoHubIndex(ctx),
+    getIndexableSignalShardSummary(SIGNAL_SITEMAP_SHARD_SIZE, ctx),
   ]);
   const now = new Date();
   const latestDateMod = parseSafeLastMod(dates[0], now);
@@ -237,7 +261,10 @@ export async function listSitemapShards(): Promise<SitemapShardDescriptor[]> {
     return shards;
   }
 
-  const indexedSignals = await getIndexableSignalEntries();
+  const indexedSignals = await getIndexableSignalEntries(
+    SITEMAP_SIGNALS_LIMIT,
+    ctx
+  );
   const totalSignalPages = Math.ceil(
     indexedSignals.length / SIGNAL_SITEMAP_SHARD_SIZE
   );
@@ -254,19 +281,20 @@ export async function listSitemapShards(): Promise<SitemapShardDescriptor[]> {
 }
 
 export async function buildSitemapShardEntries(
-  rawShard: string
-): Promise<MetadataRoute.Sitemap | null> {
+  rawShard: string,
+  ctx?: SitemapQueryContext
+): Promise<SitemapEntry[] | null> {
   const shardId = rawShard.trim().replace(/\.xml$/i, "");
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(ctx?.env);
   const now = new Date();
 
   if (shardId === "core") {
-    const dates = await getAllAvailableDates();
+    const dates = await getAllAvailableDates(ctx);
     return buildCoreEntries(siteUrl, parseSafeLastMod(dates[0], now));
   }
 
   if (shardId === "hubs") {
-    const hubIndex = await getSeoHubIndex();
+    const hubIndex = await getSeoHubIndex(ctx);
     if (hubIndex.topics.length === 0 && hubIndex.sources.length === 0) {
       return null;
     }
@@ -274,19 +302,20 @@ export async function buildSitemapShardEntries(
   }
 
   if (shardId === "daily") {
-    const dates = await getAllAvailableDates();
+    const dates = await getAllAvailableDates(ctx);
     if (dates.length === 0) return null;
     return buildDailyEntries(siteUrl, dates, now);
   }
 
   const sigMatch = shardId.match(/^signals-(\d+)$/);
-  if (sigMatch) {
+  if (sigMatch && sigMatch[1]) {
     const pageIdx = Number.parseInt(sigMatch[1], 10);
     if (!Number.isSafeInteger(pageIdx) || pageIdx < 0) return null;
     const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
     const slice = await getIndexableSignalEntriesSlice(
       start,
-      SIGNAL_SITEMAP_SHARD_SIZE
+      SIGNAL_SITEMAP_SHARD_SIZE,
+      ctx
     );
     if (slice.length === 0) return null;
     return buildSignalSliceEntries(siteUrl, slice, now);
@@ -295,13 +324,12 @@ export async function buildSitemapShardEntries(
   return null;
 }
 
-/**
- * Aggregates all shard entries for parity assertions and offline full-graph verification.
- */
-export async function buildAllSitemapEntries(): Promise<MetadataRoute.Sitemap> {
-  const shards = await listSitemapShards();
+export async function buildAllSitemapEntries(
+  ctx?: SitemapQueryContext
+): Promise<SitemapEntry[]> {
+  const shards = await listSitemapShards(ctx);
   const groups = await Promise.all(
-    shards.map((s) => buildSitemapShardEntries(s.id))
+    shards.map((s) => buildSitemapShardEntries(s.id, ctx))
   );
   return groups.flatMap((g) => g ?? []);
 }
@@ -332,7 +360,7 @@ export function renderSitemapIndexXml(
 }
 
 export function renderSitemapUrlsetXml(
-  entries: readonly MetadataRoute.Sitemap[number][]
+  entries: readonly SitemapEntry[]
 ): string {
   const urlNodes = entries
     .map((entry) => {

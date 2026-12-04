@@ -1,7 +1,4 @@
-import { createHash } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
-import { getNativeFetch, type getDb } from "@/db";
-import { newsletterSubscribers } from "@/db/schema";
+import { type D1Executor, resolveEnvString } from "@/db/d1";
 import { getSiteUrl, isValidLocale, type Locale } from "@/i18n/config";
 import { toSafeHttpUrl } from "@/lib/utils";
 import {
@@ -29,6 +26,7 @@ export const SUBSCRIBE_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW = 6;
 
 const ipBuckets = new Map<string, { count: number; resetAt: number }>();
+const textEncoder = new TextEncoder();
 
 export function resetSubscribeRateLimitForTests(): void {
   ipBuckets.clear();
@@ -84,27 +82,50 @@ export function extractTrustedClientIp(headers: Headers): string {
   return "unknown";
 }
 
-export function hashClientIp(ip: string | undefined | null): string | null {
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i]!.toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+export function generateRandomHexToken(byteLength = 24): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return bytesToHex(bytes);
+}
+
+/**
+ * Pure Web Crypto SHA-256 salted IP hash (zero `node:crypto` / `Buffer` dependencies).
+ */
+export async function hashClientIp(
+  ip: string | undefined | null,
+  env?: Record<string, unknown> | null
+): Promise<string | null> {
   if (!ip) return null;
   const normalized = ip.trim().toLowerCase();
   if (!normalized || normalized === "unknown") return null;
   const salt =
-    process.env.REVALIDATE_SECRET?.trim() ||
-    process.env.RESEND_API_KEY?.trim() ||
+    resolveEnvString(env, "REVALIDATE_SECRET") ||
+    resolveEnvString(env, "RESEND_API_KEY") ||
     "afr-default-ip-salt";
-  return createHash("sha256")
-    .update(`afr-nl-ip-v1:${salt}:${normalized}`)
-    .digest("hex")
-    .slice(0, 32);
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    textEncoder.encode(`afr-nl-ip-v1:${salt}:${normalized}`)
+  );
+  return bytesToHex(new Uint8Array(digest)).slice(0, 32);
 }
 
-export function hasResendConfigured(): boolean {
-  const key = process.env.RESEND_API_KEY?.trim();
+export function hasResendConfigured(
+  env?: Record<string, unknown> | null
+): boolean {
+  const key = resolveEnvString(env, "RESEND_API_KEY");
   return Boolean(key && key.startsWith("re_"));
 }
 
-function getFromAddress(): string {
-  return process.env.RESEND_FROM_EMAIL?.trim() || DEFAULT_FROM;
+function getFromAddress(env?: Record<string, unknown> | null): string {
+  return resolveEnvString(env, "RESEND_FROM_EMAIL") || DEFAULT_FROM;
 }
 
 function escapeHtml(raw: string): string {
@@ -116,12 +137,18 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function buildUnsubscribeUrl(token: string): string {
-  return `${getSiteUrl()}/api/newsletter/unsubscribe?token=${encodeURIComponent(token)}`;
+export function buildUnsubscribeUrl(
+  token: string,
+  env?: Record<string, unknown> | null
+): string {
+  return `${getSiteUrl(env)}/api/newsletter/unsubscribe?token=${encodeURIComponent(token)}`;
 }
 
-export function buildConfirmUrl(token: string): string {
-  return `${getSiteUrl()}/api/newsletter/confirm?token=${encodeURIComponent(token)}`;
+export function buildConfirmUrl(
+  token: string,
+  env?: Record<string, unknown> | null
+): string {
+  return `${getSiteUrl(env)}/api/newsletter/confirm?token=${encodeURIComponent(token)}`;
 }
 
 interface ResendEmailPayload {
@@ -139,20 +166,22 @@ async function sendResendEmail(params: {
   html: string;
   text: string;
   unsubscribeUrl: string;
+  env?: Record<string, unknown> | null;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<boolean> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const apiKey = resolveEnvString(params.env, "RESEND_API_KEY");
   if (!apiKey) return false;
 
   try {
-    const nativeFetch = getNativeFetch();
-    const res = await nativeFetch("https://api.resend.com/emails", {
+    const fetchFn = params.fetchImpl ?? globalThis.fetch;
+    const res = await fetchFn("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: getFromAddress(),
+        from: getFromAddress(params.env),
         to: [params.to],
         subject: params.subject,
         html: params.html,
@@ -181,15 +210,19 @@ async function sendResendEmail(params: {
 }
 
 async function sendResendBatchEmails(
-  batchPayload: ResendEmailPayload[]
+  batchPayload: ResendEmailPayload[],
+  options?: {
+    env?: Record<string, unknown> | null;
+    fetchImpl?: typeof globalThis.fetch;
+  }
 ): Promise<boolean> {
   if (batchPayload.length === 0) return true;
-  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const apiKey = resolveEnvString(options?.env, "RESEND_API_KEY");
   if (!apiKey) return false;
 
   try {
-    const nativeFetch = getNativeFetch();
-    const res = await nativeFetch("https://api.resend.com/emails/batch", {
+    const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+    const res = await fetchFn("https://api.resend.com/emails/batch", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -272,12 +305,14 @@ export async function sendConfirmationEmail(params: {
   locale: Locale;
   confirmToken: string;
   unsubscribeToken: string;
+  env?: Record<string, unknown> | null;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<boolean> {
-  if (!hasResendConfigured()) return false;
+  if (!hasResendConfigured(params.env)) return false;
 
   const copy = CONFIRM_EMAIL_COPY[params.locale] ?? CONFIRM_EMAIL_COPY.en;
-  const confirmUrl = buildConfirmUrl(params.confirmToken);
-  const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken);
+  const confirmUrl = buildConfirmUrl(params.confirmToken, params.env);
+  const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken, params.env);
 
   const html = `<!DOCTYPE html>
 <html>
@@ -304,6 +339,8 @@ export async function sendConfirmationEmail(params: {
     html,
     text,
     unsubscribeUrl: unsubUrl,
+    env: params.env,
+    fetchImpl: params.fetchImpl,
   });
 }
 
@@ -355,13 +392,15 @@ export async function sendWelcomeEmail(params: {
   email: string;
   locale: Locale;
   unsubscribeToken: string;
+  env?: Record<string, unknown> | null;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<boolean> {
-  if (!hasResendConfigured()) return false;
+  if (!hasResendConfigured(params.env)) return false;
 
   const copy = WELCOME_COPY[params.locale] ?? WELCOME_COPY.en;
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(params.env);
   const boardUrl = `${siteUrl}/${params.locale}`;
-  const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken);
+  const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken, params.env);
 
   const html = `<!DOCTYPE html>
 <html>
@@ -387,6 +426,8 @@ export async function sendWelcomeEmail(params: {
     html,
     text,
     unsubscribeUrl: unsubUrl,
+    env: params.env,
+    fetchImpl: params.fetchImpl,
   });
 }
 
@@ -395,7 +436,7 @@ function localizeCardForDigest(
   locale: Locale
 ): LocalizedSignalFields {
   const base: LocalizedSignalFields = {
-    title: item.titleZh,
+    title: item.titleZh || item.title,
     whatItIs: item.whatItIs,
     businessSignal: item.businessSignal,
     indieTakeaway: item.indieTakeaway,
@@ -411,14 +452,14 @@ function localizeCardForDigest(
     return (
       item.translations?.en ?? {
         ...base,
-        title: item.titleOrig || item.titleZh,
+        title: item.titleOrig || item.titleZh || item.title,
       }
     );
   }
   return (
     item.translations?.ja ?? {
       ...base,
-      title: item.titleOrig || item.titleZh,
+      title: item.titleOrig || item.titleZh || item.title,
     }
   );
 }
@@ -508,12 +549,13 @@ export function buildDigestContent(params: {
   summaryZh: string;
   summaryTranslations?: SummaryTranslations;
   unsubscribeToken: string;
+  env?: Record<string, unknown> | null;
 }) {
   const { locale, dateKey, totalCount, topItems } = params;
   const labels = DIGEST_LABELS[locale] ?? DIGEST_LABELS.en;
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(params.env);
   const archiveUrl = `${siteUrl}/${locale}/daily/${dateKey}?utm_source=daily_digest&utm_medium=email`;
-  const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken);
+  const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken, params.env);
   const localizedCards = topItems.map((item) => ({
     raw: item,
     loc: localizeCardForDigest(item, locale),
@@ -594,8 +636,17 @@ export function buildDigestContent(params: {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+interface ActiveSubscriberRow {
+  id: string;
+  email: string;
+  locale: string;
+  unsubscribe_token: string;
+  last_sent_date: string | null;
+  created_at: string;
+}
+
 export async function sendDailyNewsletterDigests(params: {
-  db: NonNullable<ReturnType<typeof getDb>>;
+  d1: D1Executor;
   dateKey: string;
   allItems: SignalItem[];
   summaryNote: string;
@@ -603,8 +654,10 @@ export async function sendDailyNewsletterDigests(params: {
   rateLimitDelayMs?: number;
   batchSize?: number;
   dailyCap?: number;
+  env?: Record<string, unknown> | null;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<void> {
-  const { db, dateKey, allItems, summaryNote, summaryTranslations } = params;
+  const { d1, dateKey, allItems, summaryNote, summaryTranslations } = params;
   const rateLimitDelayMs = params.rateLimitDelayMs ?? 550;
   const batchSize = Math.min(
     RESEND_BATCH_SIZE,
@@ -618,7 +671,7 @@ export async function sendDailyNewsletterDigests(params: {
     )
   );
 
-  if (!hasResendConfigured()) {
+  if (!hasResendConfigured(params.env)) {
     console.log(
       "ℹ️ 未配置 RESEND_API_KEY，跳过每日邮件早报群发（订阅邮箱均已安全保存在 newsletter_subscribers 表）。"
     );
@@ -630,14 +683,15 @@ export async function sendDailyNewsletterDigests(params: {
     return;
   }
 
-  // 严格仅向已完成 Double Opt-in 激活 (status === 'active') 的订阅者推送，pending 与 unsubscribed 绝不触发群发
-  const activeSubscribers = await db
-    .select()
-    .from(newsletterSubscribers)
-    .where(eq(newsletterSubscribers.status, "active"));
+  const activeRes = await d1.query<ActiveSubscriberRow>(
+    `SELECT id, email, locale, unsubscribe_token, last_sent_date, created_at
+     FROM newsletter_subscribers
+     WHERE status = 'active'`
+  );
+  const activeSubscribers = activeRes.results;
 
   const unsent = activeSubscribers.filter(
-    (sub) => sub.lastSentDate !== dateKey
+    (sub) => sub.last_sent_date !== dateKey
   );
 
   if (unsent.length === 0) {
@@ -651,17 +705,14 @@ export async function sendDailyNewsletterDigests(params: {
     unsent.length > effectiveCap
       ? [...unsent]
           .sort((a, b) => {
-            const aDate = a.lastSentDate ?? "";
-            const bDate = b.lastSentDate ?? "";
+            const aDate = a.last_sent_date ?? "";
+            const bDate = b.last_sent_date ?? "";
             if (aDate !== bDate) return aDate.localeCompare(bDate);
-            const aCreated =
-              a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
-            const bCreated =
-              b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
-            return aCreated - bCreated;
+            return (a.created_at ?? "").localeCompare(b.created_at ?? "");
           })
           .slice(0, effectiveCap)
       : unsent;
+
   if (unsent.length > effectiveCap) {
     console.warn(
       `⚠️ 待发订阅者 ${unsent.length} 人已超过每日群发安全上限 (${effectiveCap} 封，为确认信预留 ${RESEND_FREE_DAILY_CAP - effectiveCap} 封缓冲)，本轮按最早未发日期公平轮发 ${pending.length} 封。`
@@ -669,7 +720,7 @@ export async function sendDailyNewsletterDigests(params: {
   }
 
   const topItems = [...allItems].sort((a, b) => b.score - a.score).slice(0, 5);
-  const fromAddress = getFromAddress();
+  const fromAddress = getFromAddress(params.env);
   let sentCount = 0;
 
   console.log(
@@ -687,7 +738,8 @@ export async function sendDailyNewsletterDigests(params: {
         topItems,
         summaryZh: summaryNote,
         summaryTranslations,
-        unsubscribeToken: sub.unsubscribeToken,
+        unsubscribeToken: sub.unsubscribe_token,
+        env: params.env,
       });
 
       return {
@@ -703,18 +755,20 @@ export async function sendDailyNewsletterDigests(params: {
       };
     });
 
-    const ok = await sendResendBatchEmails(batchPayload);
+    const ok = await sendResendBatchEmails(batchPayload, {
+      env: params.env,
+      fetchImpl: params.fetchImpl,
+    });
     if (ok) {
       sentCount += chunk.length;
-      await db
-        .update(newsletterSubscribers)
-        .set({ lastSentDate: dateKey, updatedAt: new Date() })
-        .where(
-          inArray(
-            newsletterSubscribers.id,
-            chunk.map((s) => s.id)
-          )
-        );
+      const nowIso = new Date().toISOString();
+      const idPlaceholders = chunk.map((_, idx) => `?${idx + 3}`).join(", ");
+      await d1.run(
+        `UPDATE newsletter_subscribers
+         SET last_sent_date = ?1, updated_at = ?2
+         WHERE id IN (${idPlaceholders})`,
+        [dateKey, nowIso, ...chunk.map((s) => s.id)]
+      );
     }
 
     if (offset + batchSize < pending.length && rateLimitDelayMs > 0) {

@@ -1,10 +1,11 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { SignalDetailView } from "../src/components/signal-detail-view";
+import { h } from "preact";
+import { renderToString } from "preact-render-to-string";
+import { SignalDetailActions } from "../src/components/islands/SignalDetailActions";
 import { LOCALES } from "../src/i18n/config";
+import { buildDetailActionsIslandCopy } from "../src/i18n/island-copy";
 import {
   buildRadarFilterUrl,
   clearDetailReturnContext,
@@ -25,12 +26,17 @@ import {
   updateRadarViewScroll,
   VIEW_SNAPSHOT_TTL_MS,
 } from "../src/lib/radar-view-state";
-import { getSignalDetailPayload } from "../src/lib/signals-repo";
+import {
+  getSignalDetailPayload,
+  trimSignalDetailPayloadForClient,
+} from "../src/lib/signals-repo";
 import { resetOfflineTestGuard } from "./helpers/env-guard";
 
 const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff]/;
 
-function createMemoryStorage(): StorageLike & { dump: () => Record<string, string> } {
+function createMemoryStorage(): StorageLike & {
+  dump: () => Record<string, string>;
+} {
   const store = new Map<string, string>();
   return {
     getItem: (key: string) => store.get(key) ?? null,
@@ -76,7 +82,6 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
       assert.equal(parsed.activeTag, "#开源商业化");
       assert.equal(parsed.searchQuery, "agent");
 
-      // Returning to default filters strips tab/source/tag/q cleanly while keeping utm_source
       const resetUrl = buildRadarFilterUrl(built, {
         activeTab: "top",
         defaultTab: "top",
@@ -140,13 +145,13 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
       const viewId = "rv_test_github_01";
       const routeKey = "zh:home:2026-11-24";
 
-      // Step 1: User selects 全部信号 + GitHub + #开源商业化, expands tags, scrolls to 1580px, clicks card sig-20261124-05
       saveRadarViewSnapshot(
         {
           viewId,
           routeKey,
           pathname: "/zh",
-          search: "?tab=all&source=github&tag=%23%E5%BC%80%E6%BA%90%E5%95%86%E4%B8%9A%E5%8C%96",
+          search:
+            "?tab=all&source=github&tag=%23%E5%BC%80%E6%BA%90%E5%95%86%E4%B8%9A%E5%8C%96",
           activeTab: "all",
           activePlatform: "github",
           activeTag: "#开源商业化",
@@ -159,7 +164,6 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
         now
       );
 
-      // Passive scroll updates scrollY to 1580px before click
       updateRadarViewScroll(viewId, routeKey, 1580.4, storage, now + 100);
 
       saveDetailReturnContext(
@@ -184,7 +188,6 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
 
       assert.equal(readDetailReturnContext(storage, now + 200)?.detailDepth, 1);
 
-      // Step 2: User clicks Browser Back (history.state carries __afrViewId)
       const restored = resolveRadarViewRestoration({
         routeKey,
         pathname: "/zh",
@@ -205,10 +208,8 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
       assert.equal(restored.tagsExpanded, true);
       assert.equal(restored.restoreScrollY, 1580);
       assert.equal(restored.focusSignalId, "sig-20261124-05");
-      // DetailReturnContext is cleaned up once back on the list
       assert.equal(readDetailReturnContext(storage, now + 5_000), null);
 
-      // Hash deep-link (#sig-20261124-09) yields scroll/focus control to hash locator
       const withHash = resolveRadarViewRestoration({
         routeKey,
         pathname: "/zh",
@@ -249,17 +250,14 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
         now
       );
 
-      // User clicks a related case on /signal/sig-20261123-01 -> /signal/sig-20261123-02
       incrementDetailReturnDepth("sig-20261123-02", storage, now + 1_000);
       const afterHop = readDetailReturnContext(storage, now + 1_000);
       assert.equal(afterHop?.detailDepth, 2);
       assert.equal(afterHop?.signalId, "sig-20261123-02");
 
-      // User clicks in-page "← 返回当期日报" button -> marks pendingForwardRestore
       const marked = markDetailForwardRestore(storage, now + 2_000);
       assert.equal(marked?.pendingForwardRestore, true);
 
-      // RadarBoard mounts on new history entry (no __afrViewId in historyState) -> still restores full state & scroll!
       const restored = resolveRadarViewRestoration({
         routeKey,
         pathname: "/zh",
@@ -279,7 +277,6 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
       assert.equal(restored.focusSignalId, "sig-20261123-02");
       assert.equal(readDetailReturnContext(storage, now + 2_100), null);
 
-      // Clicking Brand Logo clears DetailReturnContext so fresh home visit starts clean at top
       saveDetailReturnContext(
         {
           viewId: "rv_logo_clear",
@@ -317,7 +314,7 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
     });
   });
 
-  describe("3. Security Sanitization, TTL Expiration & Snapshot Cap Guardrails", () => {
+  describe("3. Security Sanitization, TTL Expiration & Preact Detail Actions Guardrails", () => {
     it("blocks open-redirect paths, prototype pollution, invalid IDs, expired snapshots, and caps stored entries at 16", () => {
       assert.equal(isSafeInternalPath("/zh?tab=all"), true);
       assert.equal(isSafeInternalPath("//evil.example.com"), false);
@@ -328,7 +325,6 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
       const storage = createMemoryStorage();
       const now = 1_760_000_000_000;
 
-      // Hostile JSON in sessionStorage must never pollute Object.prototype or return unsafe URLs
       storage.setItem(
         RADAR_VIEW_STORAGE_KEY,
         `{"__proto__":{"pollutedView":true},"rv_evil":{"viewId":"rv_evil","routeKey":"zh:home:2026-11-24","pathname":"//evil.com","activeTab":"all","updatedAt":${now}}}`
@@ -358,7 +354,6 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
         "Object.prototype must never be polluted"
       );
 
-      // TTL expiration (> 6h)
       saveRadarViewSnapshot(
         {
           viewId: "rv_expired_1",
@@ -386,7 +381,6 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
         null
       );
 
-      // LRU bound cap at 16 snapshots
       for (let i = 0; i < 22; i += 1) {
         saveRadarViewSnapshot(
           {
@@ -426,17 +420,37 @@ describe("Radar List Filter, Scroll Position & Back Navigation Restoration", () 
       );
     });
 
-    it("renders SignalDetailView cleanly across all 4 locales with mobile & desktop back links and zero EN CJK leaks", async () => {
+    it("renders SignalDetailActions Preact Island cleanly across all 4 locales with stripped translations and zero EN CJK leaks", async () => {
       for (const locale of LOCALES) {
         const payload = await getSignalDetailPayload(locale, "sig-20261123-02");
         assert.ok(payload);
-        const html = renderToStaticMarkup(
-          React.createElement(SignalDetailView, { payload })
+        const trimmed = trimSignalDetailPayloadForClient(payload);
+        assert.equal(trimmed.item.translations, undefined);
+
+        const copy = buildDetailActionsIslandCopy(locale);
+        const actionsHtml = renderToString(
+          h(SignalDetailActions, {
+            section: "actions",
+            locale,
+            item: trimmed.item,
+            copy,
+          })
         );
-        assert.ok(html.includes("sm:hidden"));
-        assert.ok(html.includes("sm:inline-flex"));
+        const relatedHtml = renderToString(
+          h(SignalDetailActions, {
+            section: "related",
+            locale,
+            item: trimmed.item,
+            relatedItems: trimmed.relatedItems,
+            latestDateKey: trimmed.latestDateKey,
+            copy,
+          })
+        );
+        assert.ok(actionsHtml.includes("https://snapinvoice.app/"));
+        assert.ok(relatedHtml.includes(copy.relatedHeading));
         if (locale === "en") {
-          assert.equal(CJK_RE.test(html), false);
+          assert.equal(CJK_RE.test(actionsHtml), false);
+          assert.equal(CJK_RE.test(relatedHtml), false);
         }
       }
     });

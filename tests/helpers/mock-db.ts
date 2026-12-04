@@ -1,391 +1,513 @@
-import { Column, is, Param, SQL } from "drizzle-orm";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type {
-  newsletterSubscribers,
-  userFeedback,
-} from "../../src/db/schema";
+  D1Executor,
+  D1QueryResult,
+  D1ScalarParam,
+  D1StatementSpec,
+} from "../../src/db/d1";
+import { createSqliteD1Executor } from "../../src/db/d1-cli";
+import {
+  buildHubStatsRefreshStatements,
+  buildSignalUpsertStatements,
+  type D1SignalWriteRecord,
+  executeGroupedStatementsInBatches,
+  toUtcIsoString,
+} from "../../src/lib/d1-write-helpers";
+import type { EdgeCacheLike } from "../../src/lib/edge-cache";
+import {
+  createRadarWorkerGateway,
+  type ExecutionContextLike,
+  type FallbackSsrFetch,
+} from "../../src/worker/gateway";
+import type { WorkerEnv } from "../../src/worker/types";
 
-export type SubscriberRow = typeof newsletterSubscribers.$inferSelect;
-export type NewSubscriberRow = typeof newsletterSubscribers.$inferInsert;
-export type FeedbackRow = typeof userFeedback.$inferSelect;
-export type NewFeedbackRow = typeof userFeedback.$inferInsert;
+const CACHED_MIGRATION_SQL = readFileSync(
+  resolve(process.cwd(), "migrations/0001_init.sql"),
+  "utf8"
+);
 
-export type SeedSubscriberInput = Omit<
-  SubscriberRow,
-  "confirmToken" | "confirmSentAt" | "confirmedAt" | "signupIpHash"
-> &
-  Partial<
-    Pick<
-      SubscriberRow,
-      "confirmToken" | "confirmSentAt" | "confirmedAt" | "signupIpHash"
-    >
-  >;
-
-const DB_COLUMN_TO_PROP: Record<string, keyof SubscriberRow> = {
-  id: "id",
-  email: "email",
-  locale: "locale",
-  status: "status",
-  unsubscribe_token: "unsubscribeToken",
-  confirm_token: "confirmToken",
-  confirm_sent_at: "confirmSentAt",
-  confirmed_at: "confirmedAt",
-  signup_ip_hash: "signupIpHash",
-  last_sent_date: "lastSentDate",
-  created_at: "createdAt",
-  updated_at: "updatedAt",
-};
-
-function isStringChunk(chunk: unknown): chunk is { value: string[] } {
-  return (
-    typeof chunk === "object" &&
-    chunk !== null &&
-    "value" in chunk &&
-    Array.isArray((chunk as { value: unknown }).value)
-  );
+export interface SeedSubscriberInput {
+  id: string;
+  email: string;
+  locale: string;
+  status: string;
+  unsubscribeToken: string;
+  confirmToken?: string | null;
+  confirmSentAt?: Date | string | null;
+  confirmedAt?: Date | string | null;
+  signupIpHash?: string | null;
+  lastSentDate?: string | null;
+  createdAt?: Date | string;
+  updatedAt?: Date | string;
 }
 
-function toComparableMillis(val: unknown): number {
-  if (val instanceof Date) return val.getTime();
-  if (typeof val === "number") return val;
-  if (typeof val === "string") return new Date(val).getTime();
-  return Number.NaN;
+export interface SubscriberViewRow {
+  id: string;
+  email: string;
+  locale: string;
+  status: string;
+  unsubscribeToken: string;
+  confirmToken: string | null;
+  confirmSentAt: string | null;
+  confirmedAt: string | null;
+  signupIpHash: string | null;
+  lastSentDate: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
-function evaluateLeafSql(row: SubscriberRow, sqlNode: SQL): boolean {
-  let colName: string | undefined;
-  const opParts: string[] = [];
-  const params: unknown[] = [];
+export interface SeedFeedbackInput {
+  id: string;
+  type?: string;
+  message: string;
+  contact?: string | null;
+  pagePath?: string;
+  locale?: string;
+  status?: string;
+  submitterIpHash?: string | null;
+  createdAt?: Date | string;
+}
 
-  const visit = (chunks: readonly unknown[]) => {
-    for (const chunk of chunks) {
-      if (is(chunk, SQL)) {
-        visit(chunk.queryChunks);
-      } else if (is(chunk, Column)) {
-        colName = chunk.name;
-      } else if (is(chunk, Param)) {
-        if (Array.isArray(chunk.value)) {
-          params.push(...chunk.value);
-        } else {
-          params.push(chunk.value);
-        }
-      } else if (isStringChunk(chunk)) {
-        opParts.push(chunk.value.join(""));
-      } else if (Array.isArray(chunk)) {
-        visit(chunk);
-      } else if (
-        typeof chunk === "string" ||
-        typeof chunk === "number" ||
-        typeof chunk === "boolean" ||
-        chunk instanceof Date
-      ) {
-        params.push(chunk);
-      }
+export interface FeedbackViewRow {
+  id: string;
+  type: string;
+  message: string;
+  contact: string | null;
+  pagePath: string;
+  locale: string;
+  status: string;
+  submitterIpHash: string | null;
+  createdAt: string;
+}
+
+export interface TestD1Stats {
+  queryCount: number;
+  firstCount: number;
+  runCount: number;
+  batchCount: number;
+  sqlLog: string[];
+}
+
+export interface TestD1Harness {
+  sqlite: DatabaseSync;
+  executor: D1Executor;
+  stats: TestD1Stats;
+  resetStats: () => void;
+  setThrowOnQuery: (shouldThrow: boolean) => void;
+  seedSignals: (
+    records: readonly D1SignalWriteRecord[],
+    options?: {
+      conflictTarget?: "id" | "source_url";
+      refreshHubs?: boolean;
+      dailySummary?: {
+        dateKey: string;
+        scannedCount?: number;
+        summaryZh?: string;
+        summaryTranslations?: Record<string, string>;
+        usNightCheckedAt?: string | null;
+        staticDeployedAt?: string | null;
+        updatedAt?: string;
+      };
     }
-  };
-
-  visit(sqlNode.queryChunks);
-
-  if (!colName) return true;
-  const prop = DB_COLUMN_TO_PROP[colName];
-  if (!prop) return true;
-
-  const rowVal = row[prop];
-  const opText = opParts.join("").toLowerCase();
-
-  if (opText.includes(">=")) {
-    const lhs = toComparableMillis(rowVal);
-    const rhs = toComparableMillis(params[0]);
-    if (Number.isNaN(lhs) || Number.isNaN(rhs)) return false;
-    return lhs >= rhs;
-  }
-
-  if (/\bin\s*\(/.test(opText) || opText.includes(" in ")) {
-    return params.includes(rowVal);
-  }
-
-  if (params.length === 0) return false;
-  return rowVal === params[0];
+  ) => Promise<void>;
+  seedSubscribers: (rows: readonly SeedSubscriberInput[]) => Promise<void>;
+  listSubscribers: () => SubscriberViewRow[];
+  findSubscriberByEmail: (email: string) => SubscriberViewRow | undefined;
+  findSubscriberById: (id: string) => SubscriberViewRow | undefined;
+  updateSubscriberConfirmSentAt: (email: string, sentAt: Date | string) => void;
+  seedFeedback: (rows: readonly SeedFeedbackInput[]) => Promise<void>;
+  listFeedback: () => FeedbackViewRow[];
 }
 
-function sqlContainsColumn(sqlNode: SQL): boolean {
-  for (const chunk of sqlNode.queryChunks) {
-    if (is(chunk, Column)) return true;
-    if (is(chunk, SQL) && sqlContainsColumn(chunk)) return true;
-  }
-  return false;
-}
-
-function matchesCondition(row: SubscriberRow, condition: unknown): boolean {
-  if (!condition) return true;
-  if (!is(condition, SQL)) return true;
-
-  const hasDirectColumn = condition.queryChunks.some((c) => is(c, Column));
-  if (!hasDirectColumn) {
-    const childConditions = condition.queryChunks.filter(
-      (c): c is SQL => is(c, SQL) && sqlContainsColumn(c)
-    );
-    if (childConditions.length > 0) {
-      return childConditions.every((sub) => matchesCondition(row, sub));
-    }
-  }
-
-  return evaluateLeafSql(row, condition);
-}
-
-function normalizeSeedRow(input: SeedSubscriberInput): SubscriberRow {
+function mapSubscriberRow(raw: Record<string, unknown>): SubscriberViewRow {
   return {
-    ...input,
-    confirmToken: input.confirmToken ?? null,
-    confirmSentAt: input.confirmSentAt ?? null,
-    confirmedAt: input.confirmedAt ?? null,
-    signupIpHash: input.signupIpHash ?? null,
+    id: String(raw.id),
+    email: String(raw.email),
+    locale: String(raw.locale),
+    status: String(raw.status),
+    unsubscribeToken: String(raw.unsubscribe_token),
+    confirmToken:
+      typeof raw.confirm_token === "string" ? raw.confirm_token : null,
+    confirmSentAt:
+      typeof raw.confirm_sent_at === "string" ? raw.confirm_sent_at : null,
+    confirmedAt:
+      typeof raw.confirmed_at === "string" ? raw.confirmed_at : null,
+    signupIpHash:
+      typeof raw.signup_ip_hash === "string" ? raw.signup_ip_hash : null,
+    lastSentDate:
+      typeof raw.last_sent_date === "string" ? raw.last_sent_date : null,
+    createdAt: String(raw.created_at),
+    updatedAt: String(raw.updated_at),
   };
 }
 
-export function createMockNewsletterDb(
-  initialRows: SeedSubscriberInput[] = [],
+function mapFeedbackRow(raw: Record<string, unknown>): FeedbackViewRow {
+  return {
+    id: String(raw.id),
+    type: String(raw.type),
+    message: String(raw.message),
+    contact: typeof raw.contact === "string" ? raw.contact : null,
+    pagePath: String(raw.page_path),
+    locale: String(raw.locale),
+    status: String(raw.status),
+    submitterIpHash:
+      typeof raw.submitter_ip_hash === "string" ? raw.submitter_ip_hash : null,
+    createdAt: String(raw.created_at),
+  };
+}
+
+export function createTestD1(
   options: { throwOnQuery?: boolean } = {}
-) {
-  const rows: SubscriberRow[] = initialRows.map(normalizeSeedRow);
+): TestD1Harness {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(CACHED_MIGRATION_SQL);
+  const rawExecutor = createSqliteD1Executor(sqlite);
+
+  let throwOnQuery = Boolean(options.throwOnQuery);
+  const stats: TestD1Stats = {
+    queryCount: 0,
+    firstCount: 0,
+    runCount: 0,
+    batchCount: 0,
+    sqlLog: [],
+  };
 
   const guardThrow = () => {
-    if (options.throwOnQuery) {
+    if (throwOnQuery) {
       throw new Error(
-        "postgresql://postgres:secret_pass@db.supabase.co:5432/postgres connection refused"
+        "D1_ERROR: transient SQLite network timeout on secret_token_xyz"
       );
     }
   };
 
-  const makeSelectResult = (filtered: SubscriberRow[]) => {
-    const cloned = () => filtered.map((r) => ({ ...r }));
-    return {
-      limit: async (n: number) => {
-        guardThrow();
-        return cloned().slice(0, n);
-      },
-      // biome-ignore lint/suspicious/noThenProperty: Drizzle query builder is PromiseLike
-      then<TResult1 = SubscriberRow[], TResult2 = never>(
-        onfulfilled?:
-          | ((value: SubscriberRow[]) => TResult1 | PromiseLike<TResult1>)
-          | null,
-        onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
-      ): Promise<TResult1 | TResult2> {
-        return Promise.resolve()
-          .then(() => {
-            guardThrow();
-            return cloned();
-          })
-          .then(onfulfilled, onrejected);
-      },
-    };
-  };
-
-  const mockDb = {
-    rows,
-    select() {
-      return {
-        from(_table: unknown) {
-          return {
-            where(condition: unknown) {
-              const matched = rows.filter((r) => matchesCondition(r, condition));
-              return makeSelectResult(matched);
-            },
-            limit: async (n: number) => {
-              guardThrow();
-              return rows.slice(0, n).map((r) => ({ ...r }));
-            },
-          };
-        },
-      };
+  const executor: D1Executor = {
+    mode: "sqlite",
+    async query<T = Record<string, unknown>>(
+      sql: string,
+      params?: readonly D1ScalarParam[]
+    ): Promise<D1QueryResult<T>> {
+      stats.queryCount += 1;
+      stats.sqlLog.push(sql);
+      guardThrow();
+      return rawExecutor.query<T>(sql, params);
     },
-    insert(_table: unknown) {
-      return {
-        async values(input: NewSubscriberRow | NewSubscriberRow[]) {
-          guardThrow();
-          const list = Array.isArray(input) ? input : [input];
-          for (const item of list) {
-            if (rows.some((r) => r.email === item.email)) {
-              throw new Error(
-                "duplicate key value violates unique constraint newsletter_subscribers_email_idx"
-              );
-            }
-            const now = new Date();
-            rows.push({
-              id: item.id,
-              email: item.email,
-              locale: item.locale ?? "en",
-              status: item.status ?? "pending",
-              unsubscribeToken: item.unsubscribeToken,
-              confirmToken: item.confirmToken ?? null,
-              confirmSentAt: item.confirmSentAt ?? null,
-              confirmedAt: item.confirmedAt ?? null,
-              signupIpHash: item.signupIpHash ?? null,
-              lastSentDate: item.lastSentDate ?? null,
-              createdAt: item.createdAt ?? now,
-              updatedAt: item.updatedAt ?? now,
-            });
-          }
-        },
-      };
+    async first<T = Record<string, unknown>>(
+      sql: string,
+      params?: readonly D1ScalarParam[]
+    ): Promise<T | null> {
+      stats.firstCount += 1;
+      stats.sqlLog.push(sql);
+      guardThrow();
+      return rawExecutor.first<T>(sql, params);
     },
-    update(_table: unknown) {
-      return {
-        set(patch: Partial<SubscriberRow>) {
-          return {
-            async where(condition: unknown) {
-              guardThrow();
-              for (const row of rows) {
-                if (matchesCondition(row, condition)) {
-                  Object.assign(row, patch);
-                }
-              }
-            },
-          };
-        },
-      };
+    async run(
+      sql: string,
+      params?: readonly D1ScalarParam[]
+    ): Promise<D1QueryResult<Record<string, unknown>>> {
+      stats.runCount += 1;
+      stats.sqlLog.push(sql);
+      guardThrow();
+      return rawExecutor.run(sql, params);
     },
-  };
-
-  return mockDb;
-}
-
-const FEEDBACK_COLUMN_TO_PROP: Record<string, keyof FeedbackRow> = {
-  id: "id",
-  type: "type",
-  message: "message",
-  contact: "contact",
-  page_path: "pagePath",
-  locale: "locale",
-  status: "status",
-  submitter_ip_hash: "submitterIpHash",
-  created_at: "createdAt",
-};
-
-function matchesFeedbackCondition(
-  row: FeedbackRow,
-  condition: unknown
-): boolean {
-  if (!condition) return true;
-  if (!is(condition, SQL)) return true;
-
-  const hasDirectColumn = condition.queryChunks.some((c) => is(c, Column));
-  if (!hasDirectColumn) {
-    const childConditions = condition.queryChunks.filter(
-      (c): c is SQL => is(c, SQL) && sqlContainsColumn(c)
-    );
-    if (childConditions.length > 0) {
-      return childConditions.every((sub) =>
-        matchesFeedbackCondition(row, sub)
-      );
-    }
-  }
-
-  let colName: string | undefined;
-  const opParts: string[] = [];
-  const params: unknown[] = [];
-
-  const visit = (chunks: readonly unknown[]) => {
-    for (const chunk of chunks) {
-      if (is(chunk, SQL)) {
-        visit(chunk.queryChunks);
-      } else if (is(chunk, Column)) {
-        colName = chunk.name;
-      } else if (is(chunk, Param)) {
-        if (Array.isArray(chunk.value)) {
-          params.push(...chunk.value);
-        } else {
-          params.push(chunk.value);
-        }
-      } else if (isStringChunk(chunk)) {
-        opParts.push(chunk.value.join(""));
-      } else if (Array.isArray(chunk)) {
-        visit(chunk);
-      } else if (
-        typeof chunk === "string" ||
-        typeof chunk === "number" ||
-        typeof chunk === "boolean" ||
-        chunk instanceof Date
-      ) {
-        params.push(chunk);
+    async batch<T = Record<string, unknown>>(
+      statements: readonly D1StatementSpec[]
+    ): Promise<D1QueryResult<T>[]> {
+      stats.batchCount += 1;
+      for (const s of statements) {
+        stats.sqlLog.push(s.sql);
       }
-    }
-  };
-
-  visit(condition.queryChunks);
-  if (!colName) return true;
-  const prop = FEEDBACK_COLUMN_TO_PROP[colName];
-  if (!prop) return true;
-
-  const rowVal = row[prop];
-  const opText = opParts.join("").toLowerCase();
-
-  if (opText.includes(">=")) {
-    const lhs = toComparableMillis(rowVal);
-    const rhs = toComparableMillis(params[0]);
-    if (Number.isNaN(lhs) || Number.isNaN(rhs)) return false;
-    return lhs >= rhs;
-  }
-
-  if (params.length === 0) return false;
-  return rowVal === params[0];
-}
-
-export function createMockFeedbackDb(
-  initialRows: FeedbackRow[] = [],
-  options: { throwOnQuery?: boolean } = {}
-) {
-  const rows: FeedbackRow[] = initialRows.map((r) => ({ ...r }));
-
-  const guardThrow = () => {
-    if (options.throwOnQuery) {
-      throw new Error(
-        "postgresql://postgres:secret_pass@db.supabase.co:5432/postgres connection refused"
-      );
-    }
+      guardThrow();
+      return rawExecutor.batch<T>(statements);
+    },
   };
 
   return {
-    rows,
-    select() {
-      return {
-        from(_table: unknown) {
-          return {
-            where(condition: unknown) {
-              const matched = rows.filter((r) =>
-                matchesFeedbackCondition(r, condition)
-              );
-              return {
-                limit: async (n: number) => {
-                  guardThrow();
-                  return matched.slice(0, n).map((r) => ({ ...r }));
-                },
-              };
-            },
-          };
-        },
-      };
+    sqlite,
+    executor,
+    stats,
+    resetStats() {
+      stats.queryCount = 0;
+      stats.firstCount = 0;
+      stats.runCount = 0;
+      stats.batchCount = 0;
+      stats.sqlLog = [];
     },
-    insert(_table: unknown) {
-      return {
-        async values(input: NewFeedbackRow | NewFeedbackRow[]) {
-          guardThrow();
-          const list = Array.isArray(input) ? input : [input];
-          const now = new Date();
-          for (const item of list) {
-            rows.push({
-              id: item.id,
-              type: item.type ?? "suggestion",
-              message: item.message,
-              contact: item.contact ?? null,
-              pagePath: item.pagePath ?? "/",
-              locale: item.locale ?? "en",
-              status: item.status ?? "open",
-              submitterIpHash: item.submitterIpHash ?? null,
-              createdAt: item.createdAt ?? now,
-            });
-          }
-        },
+    setThrowOnQuery(shouldThrow: boolean) {
+      throwOnQuery = shouldThrow;
+    },
+    async seedSignals(records, seedOpts) {
+      const conflictTarget = seedOpts?.conflictTarget ?? "id";
+      const groups = records.map((r) =>
+        buildSignalUpsertStatements(r, conflictTarget)
+      );
+      await executeGroupedStatementsInBatches(rawExecutor, groups);
+
+      // Group records by dateKey and upsert daily_stats automatically
+      const byDate = new Map<string, D1SignalWriteRecord[]>();
+      for (const rec of records) {
+        const list = byDate.get(rec.dateKey) ?? [];
+        list.push(rec);
+        byDate.set(rec.dateKey, list);
+      }
+
+      for (const [dateKey, dayList] of byDate.entries()) {
+        const custom =
+          seedOpts?.dailySummary?.dateKey === dateKey
+            ? seedOpts.dailySummary
+            : undefined;
+        const scannedCount = custom?.scannedCount ?? dayList.length * 4;
+        const selectedCount = dayList.length;
+        const summaryZh = custom?.summaryZh ?? `精选 ${selectedCount} 条商业信号。`;
+        const summaryJson = JSON.stringify(custom?.summaryTranslations ?? {});
+        const updatedAt = custom?.updatedAt ?? new Date().toISOString();
+
+        await rawExecutor.run(
+          `INSERT INTO daily_stats (
+             date_key, scanned_count, selected_count, estimated_read_minutes,
+             summary_note, summary_translations_json, updated_at, us_night_checked_at, static_deployed_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+           ON CONFLICT(date_key) DO UPDATE SET
+             scanned_count = excluded.scanned_count,
+             selected_count = excluded.selected_count,
+             estimated_read_minutes = excluded.estimated_read_minutes,
+             summary_note = excluded.summary_note,
+             summary_translations_json = excluded.summary_translations_json,
+             updated_at = excluded.updated_at,
+             us_night_checked_at = COALESCE(excluded.us_night_checked_at, daily_stats.us_night_checked_at),
+             static_deployed_at = COALESCE(excluded.static_deployed_at, daily_stats.static_deployed_at)`,
+          [
+            dateKey,
+            scannedCount,
+            selectedCount,
+            Math.max(2, Math.ceil(selectedCount * 0.45)),
+            summaryZh,
+            summaryJson,
+            updatedAt,
+            custom?.usNightCheckedAt ?? null,
+            custom?.staticDeployedAt ?? null,
+          ]
+        );
+      }
+
+      if (seedOpts?.refreshHubs !== false) {
+        await rawExecutor.batch(buildHubStatsRefreshStatements());
+      }
+    },
+    async seedSubscribers(rows) {
+      for (const r of rows) {
+        const nowIso = new Date().toISOString();
+        await rawExecutor.run(
+          `INSERT INTO newsletter_subscribers (
+             id, email, locale, status, unsubscribe_token, confirm_token,
+             confirm_sent_at, confirmed_at, signup_ip_hash, last_sent_date,
+             created_at, updated_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+          [
+            r.id,
+            r.email.toLowerCase(),
+            r.locale,
+            r.status,
+            r.unsubscribeToken,
+            r.confirmToken ?? null,
+            toUtcIsoString(r.confirmSentAt, false),
+            toUtcIsoString(r.confirmedAt, false),
+            r.signupIpHash ?? null,
+            r.lastSentDate ?? null,
+            toUtcIsoString(r.createdAt, true) ?? nowIso,
+            toUtcIsoString(r.updatedAt, true) ?? nowIso,
+          ]
+        );
+      }
+    },
+    listSubscribers() {
+      const raw = sqlite
+        .prepare("SELECT * FROM newsletter_subscribers ORDER BY rowid ASC")
+        .all() as Record<string, unknown>[];
+      return raw.map(mapSubscriberRow);
+    },
+    findSubscriberByEmail(email: string) {
+      const raw = sqlite
+        .prepare("SELECT * FROM newsletter_subscribers WHERE email = ? LIMIT 1")
+        .get(email.toLowerCase()) as Record<string, unknown> | undefined;
+      return raw ? mapSubscriberRow(raw) : undefined;
+    },
+    findSubscriberById(id: string) {
+      const raw = sqlite
+        .prepare("SELECT * FROM newsletter_subscribers WHERE id = ? LIMIT 1")
+        .get(id) as Record<string, unknown> | undefined;
+      return raw ? mapSubscriberRow(raw) : undefined;
+    },
+    updateSubscriberConfirmSentAt(email: string, sentAt: Date | string) {
+      sqlite
+        .prepare(
+          "UPDATE newsletter_subscribers SET confirm_sent_at = ? WHERE email = ?"
+        )
+        .run(toUtcIsoString(sentAt, true), email.toLowerCase());
+    },
+    async seedFeedback(rows) {
+      for (const r of rows) {
+        const nowIso = new Date().toISOString();
+        await rawExecutor.run(
+          `INSERT INTO user_feedback (
+             id, type, message, contact, page_path, locale, status,
+             submitter_ip_hash, created_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+          [
+            r.id,
+            r.type ?? "suggestion",
+            r.message,
+            r.contact ?? null,
+            r.pagePath ?? "/",
+            r.locale ?? "en",
+            r.status ?? "open",
+            r.submitterIpHash ?? null,
+            toUtcIsoString(r.createdAt, true) ?? nowIso,
+          ]
+        );
+      }
+    },
+    listFeedback() {
+      const raw = sqlite
+        .prepare("SELECT * FROM user_feedback ORDER BY rowid ASC")
+        .all() as Record<string, unknown>[];
+      return raw.map(mapFeedbackRow);
+    },
+  };
+}
+
+export interface MemoryEdgeCache extends EdgeCacheLike {
+  stats: {
+    matches: number;
+    puts: number;
+    deletes: number;
+  };
+  keys: () => string[];
+  clear: () => void;
+}
+
+export function createMemoryEdgeCache(): MemoryEdgeCache {
+  const store = new Map<
+    string,
+    { status: number; statusText: string; headers: [string, string][]; body: Uint8Array }
+  >();
+  const stats = { matches: 0, puts: 0, deletes: 0 };
+
+  const resolveKey = (req: Request | string): string =>
+    typeof req === "string" ? req : req.url;
+
+  return {
+    stats,
+    keys: () => Array.from(store.keys()),
+    clear: () => {
+      store.clear();
+      stats.matches = 0;
+      stats.puts = 0;
+      stats.deletes = 0;
+    },
+    async match(req: Request | string): Promise<Response | undefined> {
+      stats.matches += 1;
+      const entry = store.get(resolveKey(req));
+      if (!entry) return undefined;
+      return new Response(entry.body.slice(), {
+        status: entry.status,
+        statusText: entry.statusText,
+        headers: entry.headers,
+      });
+    },
+    async put(req: Request | string, response: Response): Promise<void> {
+      stats.puts += 1;
+      const buf = new Uint8Array(await response.clone().arrayBuffer());
+      const headers: [string, string][] = [];
+      response.headers.forEach((v, k) => headers.push([k, v]));
+      store.set(resolveKey(req), {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+        body: buf,
+      });
+    },
+    async delete(req: Request | string): Promise<boolean> {
+      stats.deletes += 1;
+      return store.delete(resolveKey(req));
+    },
+  };
+}
+
+export function createTestWorkerHarness(options?: {
+  env?: WorkerEnv;
+  isDev?: boolean;
+  fallbackFetch?: FallbackSsrFetch;
+}) {
+  const pendingWaitUntil: Promise<unknown>[] = [];
+  const ctx: ExecutionContextLike = {
+    waitUntil(promise: Promise<unknown>) {
+      pendingWaitUntil.push(promise);
+    },
+  };
+
+  const defaultFallback: FallbackSsrFetch = async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname.length > 1 && !pathname.includes("..")) {
+      const candidate = resolve(process.cwd(), "public", pathname.slice(1));
+      if (existsSync(candidate)) {
+        const bytes = readFileSync(candidate);
+        const contentType = pathname.endsWith(".txt")
+          ? "text/plain; charset=utf-8"
+          : pathname.endsWith(".webmanifest") || pathname.endsWith(".json")
+            ? "application/manifest+json; charset=utf-8"
+            : pathname.endsWith(".svg")
+              ? "image/svg+xml"
+              : pathname.endsWith(".png")
+                ? "image/png"
+                : "application/octet-stream";
+        return new Response(new Uint8Array(bytes), {
+          status: 200,
+          headers: { "Content-Type": contentType },
+        });
+      }
+    }
+    return new Response(`SSR:${pathname}`, {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+  };
+
+  const gateway = createRadarWorkerGateway({
+    fallbackFetch: options?.fallbackFetch ?? defaultFallback,
+    isDev: options?.isDev ?? false,
+  });
+
+  return {
+    ctx,
+    async fetch(
+      input: string | URL | Request,
+      init?: RequestInit,
+      envOverride?: WorkerEnv
+    ): Promise<Response> {
+      const req =
+        input instanceof Request
+          ? input
+          : new Request(
+              typeof input === "string" && input.startsWith("/")
+                ? `https://radar.aibuildon.com${input}`
+                : String(input),
+              init
+            );
+      const mergedEnv: WorkerEnv = {
+        ...(options?.env ?? {}),
+        ...(envOverride ?? {}),
       };
+      const res = await gateway.fetch(req, mergedEnv, ctx);
+      await this.flushWaitUntil();
+      return res;
+    },
+    async flushWaitUntil(): Promise<void> {
+      while (pendingWaitUntil.length > 0) {
+        const batch = pendingWaitUntil.splice(0, pendingWaitUntil.length);
+        await Promise.allSettled(batch);
+      }
     },
   };
 }

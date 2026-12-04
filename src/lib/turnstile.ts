@@ -1,4 +1,4 @@
-import { getNativeFetch } from "@/db";
+import { resolveEnvString } from "@/db/d1";
 
 const TURNSTILE_SITEVERIFY_URL =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -12,8 +12,10 @@ export type TurnstileVerifyResult =
       status: 403;
     };
 
-export function hasTurnstileConfigured(): boolean {
-  return Boolean(process.env.TURNSTILE_SECRET_KEY?.trim());
+export function hasTurnstileConfigured(
+  env?: Record<string, unknown> | null
+): boolean {
+  return Boolean(resolveEnvString(env, "TURNSTILE_SECRET_KEY"));
 }
 
 function extractCandidateToken(
@@ -30,18 +32,15 @@ function extractCandidateToken(
   return trimmed;
 }
 
-/**
- * 可选的 Cloudflare Turnstile 服务端校验（防刷保护）：
- * - 未配置 `TURNSTILE_SECRET_KEY` 时自动放行（`{ ok: true, skipped: true }`），平滑兼容无感部署与离线单测；
- * - 配置 `TURNSTILE_SECRET_KEY` 后强制走官方 Siteverify 接口（带 8s 超时与 Fail-Closed 保护），防止恶意脚本刷爆 Resend 每日 100 封免费发信额度或污染数据库。
- */
 export async function verifyOptionalTurnstileToken(params: {
   payload: Record<string, unknown>;
   headers: Headers;
   clientIp?: string | null;
   expectedAction?: string;
+  env?: Record<string, unknown> | null;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<TurnstileVerifyResult> {
-  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  const secret = resolveEnvString(params.env, "TURNSTILE_SECRET_KEY");
   if (!secret) {
     return { ok: true, skipped: true };
   }
@@ -66,8 +65,8 @@ export async function verifyOptionalTurnstileToken(params: {
   } | null = null;
 
   try {
-    const nativeFetch = getNativeFetch();
-    const res = await nativeFetch(TURNSTILE_SITEVERIFY_URL, {
+    const fetchFn = params.fetchImpl ?? globalThis.fetch;
+    const res = await fetchFn(TURNSTILE_SITEVERIFY_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -84,7 +83,6 @@ export async function verifyOptionalTurnstileToken(params: {
       hostname?: string;
     };
   } catch {
-    // 网络故障或非 JSON 响应一律 Fail-Closed
     return { ok: false, code: "TURNSTILE_FAILED", status: 403 };
   }
 
@@ -101,7 +99,10 @@ export async function verifyOptionalTurnstileToken(params: {
     return { ok: false, code: "TURNSTILE_FAILED", status: 403 };
   }
 
-  const expectedHostnamesRaw = process.env.TURNSTILE_EXPECTED_HOSTNAMES?.trim();
+  const expectedHostnamesRaw = resolveEnvString(
+    params.env,
+    "TURNSTILE_EXPECTED_HOSTNAMES"
+  );
   if (expectedHostnamesRaw) {
     const allowlist = new Set(
       expectedHostnamesRaw

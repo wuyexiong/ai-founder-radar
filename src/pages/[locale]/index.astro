@@ -1,0 +1,47 @@
+---
+import prerenderSnapshot from "virtual:afr-build-snapshot";
+import RadarBoardPage from "@/components/astro/RadarBoardPage.astro";
+import { isValidLocale, LOCALES } from "@/i18n/config";
+import {
+  getSnapshotHomePayload,
+  setInjectedBuildSnapshot,
+} from "@/lib/build-snapshot";
+import { resolveAstroServerEnv } from "@/lib/runtime-env";
+import { buildRadarJsonLd, buildRadarMetadata } from "@/lib/seo";
+
+export function getStaticPaths() {
+  return LOCALES.map((locale) => ({ params: { locale } }));
+}
+
+const { locale } = Astro.params;
+if (!isValidLocale(locale)) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+setInjectedBuildSnapshot(prerenderSnapshot);
+const env = await resolveAstroServerEnv();
+const payload = getSnapshotHomePayload(locale);
+
+const seo = buildRadarMetadata({
+  locale,
+  dateKey: payload.activeDate,
+  isArchiveRoute: false,
+  overview: payload.overview,
+  items: payload.items,
+  env,
+});
+
+const jsonLd = buildRadarJsonLd({
+  locale,
+  dateKey: payload.activeDate,
+  isArchiveRoute: false,
+  overview: payload.overview,
+  items: payload.items,
+  env,
+});
+---
+
+<RadarBoardPage payload={payload} seo={seo} jsonLd={jsonLd} env={env} />

@@ -1,53 +1,19 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { config } from "dotenv";
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
-import { getDb, hasDatabaseConfigured } from "../src/db";
-import {
-  dailyStats,
-  hubStats,
-  newsletterSubscribers,
-  signalItems,
-} from "../src/db/schema";
+import postgres from "postgres";
+import type { D1Executor, D1StatementSpec } from "../src/db/d1";
+import { resolveCliD1Executor } from "../src/db/d1-cli";
 import {
   distillRawItem,
   generateDailyEditorialSummary,
   translateExistingSignalRow,
 } from "../src/lib/ai-distiller";
-import { sendDailyNewsletterDigests } from "../src/lib/newsletter";
-import { sendOpsAlert } from "../src/lib/ops-alert";
 import {
-  expandEdgePurgeUrls,
-  purgeCloudflareZoneUrls,
-} from "../src/lib/edge-cache";
-import {
-  buildEdgeWarmupUrls,
-  buildIndexNowUrlList,
-  collectRevalidatePaths,
-  collectTouchedHubSlugs,
-  type TargetedHubSlugs,
-  warmEdgeCacheUrls,
-} from "../src/lib/revalidate";
-import {
-  isValidSourcePlatform,
-  isValidTopicSlug,
-  matchCanonicalTopics,
-  SOURCE_PLATFORMS,
-  TOPIC_SLUGS,
-  type TopicMatchCandidate,
-  type TopicSlug,
-} from "../src/lib/seo-taxonomy";
-import { buildSignalSeoSlug } from "../src/lib/utils";
-import {
-  buildIncrementalSyncPlan,
-  computeMergedScannedCount,
-  evaluateScheduleGate,
-  getShanghaiDateKey,
-  hasCompletedUsNightSupplement,
-  interleaveCandidateStreams,
-  MIN_HEALTHY_DAILY_SIGNALS,
-} from "../src/lib/sync-schedule";
+  SYNC_OUTCOME_PATH,
+  type SyncOutcomeFile,
+} from "../src/lib/build-snapshot";
 import {
   fetchAppStoreTopGrossing,
   fetchGitHubTrending,
@@ -64,12 +30,36 @@ import {
   getScannedCandidatesCount,
   resetScannedCandidatesCount,
 } from "../src/lib/collectors/sources";
+import {
+  buildHubStatsRefreshStatements,
+  buildSignalUpsertStatements,
+  executeGroupedStatementsInBatches,
+  normalizeSignalWriteMetadata,
+} from "../src/lib/d1-write-helpers";
+import { sendOpsAlert } from "../src/lib/ops-alert";
+import {
+  matchCanonicalTopics,
+  type TopicMatchCandidate,
+  type TopicSlug,
+} from "../src/lib/seo-taxonomy";
+import {
+  buildIncrementalSyncPlan,
+  computeMergedScannedCount,
+  evaluateScheduleGate,
+  getShanghaiDateKey,
+  hasCompletedUsNightSupplement,
+  interleaveCandidateStreams,
+  MIN_HEALTHY_DAILY_SIGNALS,
+} from "../src/lib/sync-schedule";
+import { buildSignalSeoSlug } from "../src/lib/utils";
 import type {
   MetricType,
   RadarDataset,
   SignalCategory,
   SignalItem,
+  SignalTranslations,
   SourcePlatform,
+  SummaryTranslations,
 } from "../src/types/signal";
 
 // Node --use-env-proxy 需在进程启动前存在 HTTPS_PROXY 环境变量才会初始化代理连接池
@@ -108,6 +98,42 @@ if (
 
 config({ path: ".env.local" });
 
+interface D1SignalRow {
+  id: string;
+  date_key: string;
+  title_zh: string;
+  title_orig: string;
+  category: string;
+  what_it_is: string;
+  business_signal: string;
+  indie_takeaway: string;
+  metrics_badge: string;
+  metric_type: string;
+  tags_json: string;
+  topics_json: string;
+  seo_slug: string;
+  translations_json: string;
+  score: number;
+  is_top_pick: number;
+  source_platform: string;
+  source_sublabel: string;
+  source_url: string;
+  published_at: string;
+  created_at: string;
+}
+
+interface D1DailyStatRow {
+  date_key: string;
+  scanned_count: number;
+  selected_count: number;
+  estimated_read_minutes: number;
+  summary_note: string;
+  summary_translations_json: string;
+  updated_at: string;
+  us_night_checked_at: string | null;
+  static_deployed_at: string | null;
+}
+
 function redactUrlCredentials(raw: string): string {
   try {
     const u = new URL(raw);
@@ -123,10 +149,47 @@ function redactUrlCredentials(raw: string): string {
 
 function formatSafeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
-  return msg.replace(
-    /(postgres(?:ql)?:\/\/)([^@\s]+)@/gi,
-    "$1***@"
-  );
+  return msg.replace(/(postgres(?:ql)?:\/\/)([^@\s]+)@/gi, "$1***@");
+}
+
+function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function mapD1RowToSignalItem(row: D1SignalRow): SignalItem {
+  return {
+    id: row.id,
+    slug: row.seo_slug || undefined,
+    dateKey: row.date_key,
+    title: row.title_zh,
+    titleZh: row.title_zh,
+    titleOrig: row.title_orig,
+    category: row.category as SignalCategory,
+    whatItIs: row.what_it_is,
+    businessSignal: row.business_signal,
+    indieTakeaway: row.indie_takeaway,
+    metricsBadge: row.metrics_badge,
+    metricType: row.metric_type as MetricType,
+    tags: parseJsonSafe<string[]>(row.tags_json, []),
+    translations: parseJsonSafe<SignalTranslations>(row.translations_json, {}),
+    score: Number(row.score),
+    isTopPick: Number(row.is_top_pick) !== 0,
+    sourcePlatform: row.source_platform as SourcePlatform,
+    sourceSublabel: row.source_sublabel,
+    sourceUrl: row.source_url,
+    publishedAt: row.published_at,
+  };
+}
+
+function writeSyncOutcome(outcome: SyncOutcomeFile): void {
+  const targetPath = resolve(process.cwd(), SYNC_OUTCOME_PATH);
+  mkdirSync(dirname(targetPath), { recursive: true });
+  writeFileSync(targetPath, `${JSON.stringify(outcome, null, 2)}\n`, "utf8");
 }
 
 async function enrichLocalDatasetFile() {
@@ -143,7 +206,7 @@ async function enrichLocalDatasetFile() {
       `📦 正在为本地降级样本 (local-signals.json) 补全 ${pendingItems.length} 条四语种翻译...`
     );
     for (let i = 0; i < dataset.items.length; i++) {
-      const item = dataset.items[i];
+      const item = dataset.items[i]!;
       const t = item.translations ?? {};
       if (t.en?.title && t.ja?.title && t["zh-TW"]?.title) continue;
 
@@ -205,47 +268,81 @@ function computePersistedMetadata(
 }
 
 async function backfillSignalMetadataAndHubStats(
-  db: NonNullable<ReturnType<typeof getDb>>,
+  d1: D1Executor,
   options?: { fullScan?: boolean }
-) {
+): Promise<number> {
   const fullScan = Boolean(options?.fullScan);
   let updatedMetaCount = 0;
   let scannedMetaCount = 0;
+  const statementGroups: D1StatementSpec[][] = [];
 
-  // 1. 离线回填 signal_items.topics 与 signal_items.seo_slug（零 LLM 消耗）
   if (fullScan) {
     const batchSize = 200;
     for (let offset = 0; ; offset += batchSize) {
-      const batch = await db
-        .select()
-        .from(signalItems)
-        .orderBy(desc(signalItems.dateKey), asc(signalItems.id))
-        .limit(batchSize)
-        .offset(offset);
+      const batchRes = await d1.query<D1SignalRow>(
+        `SELECT * FROM signal_items
+         ORDER BY date_key DESC, id ASC
+         LIMIT ?1 OFFSET ?2`,
+        [batchSize, offset]
+      );
+      const batch = batchRes.results;
       if (batch.length === 0) break;
 
       for (const row of batch) {
         scannedMetaCount += 1;
+        const tags = parseJsonSafe<string[]>(row.tags_json, []);
+        const prevTopics = parseJsonSafe<string[]>(row.topics_json, []);
+        const translations = parseJsonSafe<SignalTranslations>(
+          row.translations_json,
+          {}
+        );
         const meta = computePersistedMetadata({
           id: row.id,
-          titleZh: row.titleZh,
-          titleOrig: row.titleOrig,
-          whatItIs: row.whatItIs,
-          businessSignal: row.businessSignal,
-          indieTakeaway: row.indieTakeaway,
-          metricsBadge: row.metricsBadge,
-          tags: row.tags ?? [],
-          sourcePlatform: row.sourcePlatform as SourcePlatform,
-          sourceSublabel: row.sourceSublabel,
-          translations: row.translations,
+          titleZh: row.title_zh,
+          titleOrig: row.title_orig,
+          whatItIs: row.what_it_is,
+          businessSignal: row.business_signal,
+          indieTakeaway: row.indie_takeaway,
+          metricsBadge: row.metrics_badge,
+          tags,
+          sourcePlatform: row.source_platform as SourcePlatform,
+          sourceSublabel: row.source_sublabel,
+          translations,
         });
-        const prevTopicsSorted = [...(row.topics ?? [])].sort().join(",");
+        const prevTopicsSorted = [...prevTopics].sort().join(",");
         const nextTopicsSorted = [...meta.topics].sort().join(",");
-        if (row.seoSlug !== meta.seoSlug || prevTopicsSorted !== nextTopicsSorted) {
-          await db
-            .update(signalItems)
-            .set({ topics: meta.topics, seoSlug: meta.seoSlug })
-            .where(eq(signalItems.id, row.id));
+        if (
+          row.seo_slug !== meta.seoSlug ||
+          prevTopicsSorted !== nextTopicsSorted
+        ) {
+          statementGroups.push(
+            buildSignalUpsertStatements(
+              {
+                id: row.id,
+                dateKey: row.date_key,
+                titleZh: row.title_zh,
+                titleOrig: row.title_orig,
+                category: row.category,
+                whatItIs: row.what_it_is,
+                businessSignal: row.business_signal,
+                indieTakeaway: row.indie_takeaway,
+                metricsBadge: row.metrics_badge,
+                metricType: row.metric_type,
+                tags,
+                topics: meta.topics,
+                seoSlug: meta.seoSlug,
+                translations,
+                score: Number(row.score),
+                isTopPick: Number(row.is_top_pick) !== 0,
+                sourcePlatform: row.source_platform,
+                sourceSublabel: row.source_sublabel,
+                sourceUrl: row.source_url,
+                publishedAt: row.published_at,
+                createdAt: row.created_at,
+              },
+              "id"
+            )
+          );
           updatedMetaCount += 1;
         }
       }
@@ -253,162 +350,114 @@ async function backfillSignalMetadataAndHubStats(
       if (batch.length < batchSize) break;
     }
   } else {
-    const missingRows = await db
-      .select()
-      .from(signalItems)
-      .where(sql`${signalItems.seoSlug} = ''`)
-      .limit(200);
-    for (const row of missingRows) {
+    const missingRes = await d1.query<D1SignalRow>(
+      `SELECT * FROM signal_items WHERE seo_slug = '' LIMIT 200`
+    );
+    for (const row of missingRes.results) {
       scannedMetaCount += 1;
+      const tags = parseJsonSafe<string[]>(row.tags_json, []);
+      const translations = parseJsonSafe<SignalTranslations>(
+        row.translations_json,
+        {}
+      );
       const meta = computePersistedMetadata({
         id: row.id,
-        titleZh: row.titleZh,
-        titleOrig: row.titleOrig,
-        whatItIs: row.whatItIs,
-        businessSignal: row.businessSignal,
-        indieTakeaway: row.indieTakeaway,
-        metricsBadge: row.metricsBadge,
-        tags: row.tags ?? [],
-        sourcePlatform: row.sourcePlatform as SourcePlatform,
-        sourceSublabel: row.sourceSublabel,
-        translations: row.translations,
+        titleZh: row.title_zh,
+        titleOrig: row.title_orig,
+        whatItIs: row.what_it_is,
+        businessSignal: row.business_signal,
+        indieTakeaway: row.indie_takeaway,
+        metricsBadge: row.metrics_badge,
+        tags,
+        sourcePlatform: row.source_platform as SourcePlatform,
+        sourceSublabel: row.source_sublabel,
+        translations,
       });
-      await db
-        .update(signalItems)
-        .set({ topics: meta.topics, seoSlug: meta.seoSlug })
-        .where(eq(signalItems.id, row.id));
+      statementGroups.push(
+        buildSignalUpsertStatements(
+          {
+            id: row.id,
+            dateKey: row.date_key,
+            titleZh: row.title_zh,
+            titleOrig: row.title_orig,
+            category: row.category,
+            whatItIs: row.what_it_is,
+            businessSignal: row.business_signal,
+            indieTakeaway: row.indie_takeaway,
+            metricsBadge: row.metrics_badge,
+            metricType: row.metric_type,
+            tags,
+            topics: meta.topics,
+            seoSlug: meta.seoSlug,
+            translations,
+            score: Number(row.score),
+            isTopPick: Number(row.is_top_pick) !== 0,
+            sourcePlatform: row.source_platform,
+            sourceSublabel: row.source_sublabel,
+            sourceUrl: row.source_url,
+            publishedAt: row.published_at,
+            createdAt: row.created_at,
+          },
+          "id"
+        )
+      );
       updatedMetaCount += 1;
     }
   }
 
-  // 2. 窄列扫描并离线预聚合 hub_stats（至多 20 行专题与信源汇总）
-  const narrowRows = await db
-    .select({
-      dateKey: signalItems.dateKey,
-      category: signalItems.category,
-      metricType: signalItems.metricType,
-      sourcePlatform: signalItems.sourcePlatform,
-      topics: signalItems.topics,
-    })
-    .from(signalItems);
-
-  const topicStats = new Map<
-    TopicSlug,
-    { count: number; revenueCount: number; lastModifiedDate: string }
-  >();
-  for (const slug of TOPIC_SLUGS) {
-    topicStats.set(slug, { count: 0, revenueCount: 0, lastModifiedDate: "" });
+  if (statementGroups.length > 0) {
+    await executeGroupedStatementsInBatches(d1, statementGroups);
   }
 
-  const sourceStats = new Map<
-    SourcePlatform,
-    { count: number; revenueCount: number; lastModifiedDate: string }
-  >();
-  for (const platform of SOURCE_PLATFORMS) {
-    sourceStats.set(platform, { count: 0, revenueCount: 0, lastModifiedDate: "" });
-  }
-
-  for (const row of narrowRows) {
-    const isRevenue =
-      row.category === "revenue" || row.metricType === "revenue";
-
-    if (isValidSourcePlatform(row.sourcePlatform)) {
-      const s = sourceStats.get(row.sourcePlatform)!;
-      s.count += 1;
-      if (isRevenue) s.revenueCount += 1;
-      if (row.dateKey > s.lastModifiedDate) {
-        s.lastModifiedDate = row.dateKey;
-      }
-    }
-
-    for (const rawTopic of row.topics ?? []) {
-      if (!isValidTopicSlug(rawTopic)) continue;
-      const t = topicStats.get(rawTopic)!;
-      t.count += 1;
-      if (isRevenue) t.revenueCount += 1;
-      if (row.dateKey > t.lastModifiedDate) {
-        t.lastModifiedDate = row.dateKey;
-      }
-    }
-  }
-
-  const now = new Date();
-  const hubUpsertRows = [
-    ...TOPIC_SLUGS.map((slug) => {
-      const stat = topicStats.get(slug)!;
-      return {
-        hubKey: `topic:${slug}`,
-        kind: "topic",
-        slug,
-        signalCount: stat.count,
-        revenueCount: stat.revenueCount,
-        lastModifiedDate: stat.lastModifiedDate,
-        updatedAt: now,
-      };
-    }),
-    ...SOURCE_PLATFORMS.map((platform) => {
-      const stat = sourceStats.get(platform)!;
-      return {
-        hubKey: `source:${platform}`,
-        kind: "source",
-        slug: platform,
-        signalCount: stat.count,
-        revenueCount: stat.revenueCount,
-        lastModifiedDate: stat.lastModifiedDate,
-        updatedAt: now,
-      };
-    }),
-  ];
-
-  await db
-    .insert(hubStats)
-    .values(hubUpsertRows)
-    .onConflictDoUpdate({
-      target: hubStats.hubKey,
-      set: {
-        kind: sql`excluded.kind`,
-        slug: sql`excluded.slug`,
-        signalCount: sql`excluded.signal_count`,
-        revenueCount: sql`excluded.revenue_count`,
-        lastModifiedDate: sql`excluded.last_modified_date`,
-        updatedAt: sql`excluded.updated_at`,
-      },
-    });
+  const hubRefreshStmts = buildHubStatsRefreshStatements();
+  await d1.batch(hubRefreshStmts);
 
   console.log(
-    `🧭 已完成离线元数据与 Hub 预聚合（检查 ${scannedMetaCount} 行 / 更新 ${updatedMetaCount} 行 topics+seo_slug，刷新 ${hubUpsertRows.length} 条 hub_stats）`
+    `🧭 已完成离线元数据与 Hub 预聚合（检查 ${scannedMetaCount} 行 / 更新 ${updatedMetaCount} 行 topics+seo_slug+FTS5，SQL 原地刷新 hub_stats）`
   );
+
+  return updatedMetaCount;
 }
 
-async function backfillMissingTranslations(
-  db: NonNullable<ReturnType<typeof getDb>>
-) {
-  const missingRows = await db
-    .select()
-    .from(signalItems)
-    .where(
-      sql`NOT (${signalItems.translations} ? 'en' AND ${signalItems.translations} ? 'ja' AND ${signalItems.translations} ? 'zh-TW')`
-    )
-    .orderBy(desc(signalItems.dateKey))
-    .limit(200);
+async function backfillMissingTranslations(d1: D1Executor): Promise<number> {
+  let updatedCount = 0;
+
+  const missingRes = await d1.query<D1SignalRow>(
+    `SELECT * FROM signal_items
+     WHERE NOT (
+       json_type(translations_json, '$.en.title') IS NOT NULL
+       AND json_type(translations_json, '$.ja.title') IS NOT NULL
+       AND json_type(translations_json, '$."zh-TW".title') IS NOT NULL
+     )
+     ORDER BY date_key DESC
+     LIMIT 200`
+  );
+  const missingRows = missingRes.results;
 
   if (missingRows.length > 0) {
     console.log(
       `🌐 检测到库内有 ${missingRows.length} 条历史记录缺少完整英/繁/日多语字段，正在自动补全...`
     );
+    const updateGroups: D1StatementSpec[][] = [];
+
     for (let i = 0; i < missingRows.length; i++) {
-      const row = missingRows[i];
+      const row = missingRows[i]!;
+      const tags = parseJsonSafe<string[]>(row.tags_json, []);
+      const existingTranslations = parseJsonSafe<SignalTranslations>(
+        row.translations_json,
+        {}
+      );
       const result = await translateExistingSignalRow(
         {
-          titleZh: row.titleZh,
-          titleOrig: row.titleOrig,
-          whatItIs: row.whatItIs,
-          businessSignal: row.businessSignal,
-          indieTakeaway: row.indieTakeaway,
-          metricsBadge: row.metricsBadge,
-          tags: row.tags ?? [],
-          sourcePlatform: row.sourcePlatform,
-          existingTranslations: row.translations,
+          titleZh: row.title_zh,
+          titleOrig: row.title_orig,
+          whatItIs: row.what_it_is,
+          businessSignal: row.business_signal,
+          indieTakeaway: row.indie_takeaway,
+          metricsBadge: row.metrics_badge,
+          tags,
+          sourcePlatform: row.source_platform,
+          existingTranslations,
         },
         i
       );
@@ -416,98 +465,362 @@ async function backfillMissingTranslations(
       if (result.changed) {
         const meta = computePersistedMetadata({
           id: row.id,
-          titleZh: row.titleZh,
-          titleOrig: row.titleOrig,
-          whatItIs: row.whatItIs,
-          businessSignal: row.businessSignal,
-          indieTakeaway: row.indieTakeaway,
-          metricsBadge: row.metricsBadge,
-          tags: row.tags ?? [],
-          sourcePlatform: row.sourcePlatform as SourcePlatform,
-          sourceSublabel: row.sourceSublabel,
+          titleZh: row.title_zh,
+          titleOrig: row.title_orig,
+          whatItIs: row.what_it_is,
+          businessSignal: row.business_signal,
+          indieTakeaway: row.indie_takeaway,
+          metricsBadge: row.metrics_badge,
+          tags,
+          sourcePlatform: row.source_platform as SourcePlatform,
+          sourceSublabel: row.source_sublabel,
           translations: result.translations,
         });
-        await db
-          .update(signalItems)
-          .set({
-            translations: result.translations,
-            topics: meta.topics,
-            seoSlug: meta.seoSlug,
-          })
-          .where(eq(signalItems.id, row.id));
+        updateGroups.push(
+          buildSignalUpsertStatements(
+            {
+              id: row.id,
+              dateKey: row.date_key,
+              titleZh: row.title_zh,
+              titleOrig: row.title_orig,
+              category: row.category,
+              whatItIs: row.what_it_is,
+              businessSignal: row.business_signal,
+              indieTakeaway: row.indie_takeaway,
+              metricsBadge: row.metrics_badge,
+              metricType: row.metric_type,
+              tags,
+              topics: meta.topics,
+              seoSlug: meta.seoSlug,
+              translations: result.translations,
+              score: Number(row.score),
+              isTopPick: Number(row.is_top_pick) !== 0,
+              sourcePlatform: row.source_platform,
+              sourceSublabel: row.source_sublabel,
+              sourceUrl: row.source_url,
+              publishedAt: row.published_at,
+              createdAt: row.created_at,
+            },
+            "id"
+          )
+        );
+        updatedCount += 1;
       }
 
       if (result.translatedByLlm) {
         console.log(
-          `  ✓ [多语补全 ${i + 1}/${missingRows.length}] ${row.titleZh.slice(0, 28)} -> EN: ${(result.translations.en?.title ?? "").slice(0, 36)}`
+          `  ✓ [多语补全 ${i + 1}/${missingRows.length}] ${row.title_zh.slice(0, 28)} -> EN: ${(result.translations.en?.title ?? "").slice(0, 36)}`
         );
       } else {
         console.warn(
-          `  ⚠️ [多语补全跳过 ${i + 1}/${missingRows.length}] LLM 未返回有效英/日翻译，保留原状态待下次重试: ${row.titleZh.slice(0, 28)}`
+          `  ⚠️ [多语补全跳过 ${i + 1}/${missingRows.length}] LLM 未返回有效英/日翻译，保留原状态待下次重试: ${row.title_zh.slice(0, 28)}`
         );
       }
     }
+
+    if (updateGroups.length > 0) {
+      await executeGroupedStatementsInBatches(d1, updateGroups);
+    }
   }
 
-  // 检查 daily_stats 表是否缺少多语种风向总结
-  const statsList = await db
-    .select()
-    .from(dailyStats)
-    .orderBy(desc(dailyStats.dateKey))
-    .limit(30);
+  // 检查近期 daily_stats 是否缺少多语种风向总结
+  const statsRes = await d1.query<D1DailyStatRow>(
+    `SELECT * FROM daily_stats ORDER BY date_key DESC LIMIT 30`
+  );
 
-  for (const stat of statsList) {
-    const st = stat.summaryTranslations ?? {};
+  for (const stat of statsRes.results) {
+    const st = parseJsonSafe<SummaryTranslations>(
+      stat.summary_translations_json,
+      {}
+    );
     if (!st.en || !st.ja || !st["zh-TW"]) {
-      const dayRows = await db
-        .select()
-        .from(signalItems)
-        .where(eq(signalItems.dateKey, stat.dateKey))
-        .orderBy(desc(signalItems.score));
-
-      const dayItems: SignalItem[] = dayRows.map((row) => ({
-        id: row.id,
-        dateKey: row.dateKey,
-        title: row.titleZh,
-        titleZh: row.titleZh,
-        titleOrig: row.titleOrig,
-        category: row.category as SignalCategory,
-        whatItIs: row.whatItIs,
-        businessSignal: row.businessSignal,
-        indieTakeaway: row.indieTakeaway,
-        metricsBadge: row.metricsBadge,
-        metricType: row.metricType as MetricType,
-        tags: row.tags ?? [],
-        translations: row.translations,
-        score: row.score,
-        isTopPick: row.isTopPick,
-        sourcePlatform: row.sourcePlatform as SourcePlatform,
-        sourceSublabel: row.sourceSublabel,
-        sourceUrl: row.sourceUrl,
-        publishedAt: row.publishedAt.toISOString(),
-      }));
+      const dayRowsRes = await d1.query<D1SignalRow>(
+        `SELECT * FROM signal_items WHERE date_key = ?1 ORDER BY score DESC`,
+        [stat.date_key]
+      );
+      const dayItems = dayRowsRes.results.map(mapD1RowToSignalItem);
+      if (dayItems.length === 0) continue;
 
       const { summaryNote, summaryTranslations } =
         await generateDailyEditorialSummary(dayItems);
+      const nowIso = new Date().toISOString();
 
-      await db
-        .update(dailyStats)
-        .set({
-          summaryNote: stat.summaryNote || summaryNote,
-          summaryTranslations,
-          updatedAt: new Date(),
-        })
-        .where(eq(dailyStats.dateKey, stat.dateKey));
-
-      console.log(`  ✓ [总评多语补全] ${stat.dateKey} 四语种主编速览已更新`);
+      await d1.run(
+        `UPDATE daily_stats
+         SET summary_note = ?1,
+             summary_translations_json = ?2,
+             updated_at = ?3
+         WHERE date_key = ?4`,
+        [
+          stat.summary_note || summaryNote,
+          JSON.stringify(summaryTranslations ?? {}),
+          nowIso,
+          stat.date_key,
+        ]
+      );
+      updatedCount += 1;
+      console.log(`  ✓ [总评多语补全] ${stat.date_key} 四语种主编速览已更新`);
     }
   }
+
+  return updatedCount;
+}
+
+function normalizePgUrl(rawUrl: string): string {
+  const unbracketed = rawUrl
+    .trim()
+    .replace(/^(postgresql:\/\/[^:]+:)\[([^\]]+)\](@.+)$/, "$1$2$3");
+  try {
+    const parsed = new URL(unbracketed);
+    parsed.searchParams.delete("channel_binding");
+    parsed.searchParams.delete("pgbouncer");
+    return parsed.toString();
+  } catch {
+    return unbracketed;
+  }
+}
+
+function shouldUsePgTls(cleanUrl: string): boolean {
+  try {
+    const parsed = new URL(cleanUrl);
+    if (parsed.searchParams.has("sslmode")) return false;
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Isolated 7-day canary rollback backup to Supabase PostgreSQL when `DATABASE_URL` is configured.
+ * Failures never block or affect Cloudflare D1 primary writes.
+ */
+async function backupToSupabaseCanary(params: {
+  d1: D1Executor;
+  dateKey: string;
+  newlyDistilled: readonly SignalItem[];
+  scannedCount: number;
+  selectedCount: number;
+  estimatedReadMinutes: number;
+  summaryNote: string;
+  summaryTranslations: SummaryTranslations;
+  updatedAtIso: string;
+}): Promise<void> {
+  const rawPgUrl = process.env.DATABASE_URL?.trim();
+  if (!rawPgUrl || process.env.DISABLE_SUPABASE_BACKUP === "1") {
+    return;
+  }
+
+  const cleanUrl = normalizePgUrl(rawPgUrl);
+  const pgSql = postgres(cleanUrl, {
+    max: 1,
+    connect_timeout: 8,
+    idle_timeout: 5,
+    prepare: false,
+    ...(shouldUsePgTls(cleanUrl) ? { ssl: "require" as const } : {}),
+  });
+
+  try {
+    for (const item of params.newlyDistilled) {
+      const meta = normalizeSignalWriteMetadata({
+        id: item.id,
+        dateKey: item.dateKey,
+        titleZh: item.titleZh,
+        titleOrig: item.titleOrig,
+        category: item.category,
+        whatItIs: item.whatItIs,
+        businessSignal: item.businessSignal,
+        indieTakeaway: item.indieTakeaway,
+        metricsBadge: item.metricsBadge,
+        metricType: item.metricType,
+        tags: item.tags,
+        translations: item.translations ?? {},
+        score: item.score,
+        isTopPick: item.isTopPick,
+        sourcePlatform: item.sourcePlatform,
+        sourceSublabel: item.sourceSublabel,
+        sourceUrl: item.sourceUrl,
+        publishedAt: item.publishedAt,
+      });
+
+      await pgSql`
+        INSERT INTO signal_items (
+          id, date_key, title_zh, title_orig, category, what_it_is, business_signal,
+          indie_takeaway, metrics_badge, metric_type, tags, topics, seo_slug,
+          translations, score, is_top_pick, source_platform, source_sublabel,
+          source_url, published_at
+        ) VALUES (
+          ${item.id},
+          ${item.dateKey},
+          ${item.titleZh},
+          ${item.titleOrig},
+          ${item.category},
+          ${item.whatItIs},
+          ${item.businessSignal},
+          ${item.indieTakeaway},
+          ${item.metricsBadge},
+          ${item.metricType},
+          ${pgSql.json(meta.tags)},
+          ${pgSql.json(meta.topics)},
+          ${meta.seoSlug},
+          ${pgSql.json(meta.translations as unknown as postgres.JSONValue)},
+          ${item.score},
+          ${item.isTopPick},
+          ${item.sourcePlatform},
+          ${item.sourceSublabel || ""},
+          ${item.sourceUrl},
+          ${meta.publishedAtIso}
+        )
+        ON CONFLICT (source_url) DO UPDATE SET
+          title_zh = EXCLUDED.title_zh,
+          category = EXCLUDED.category,
+          what_it_is = EXCLUDED.what_it_is,
+          business_signal = EXCLUDED.business_signal,
+          indie_takeaway = EXCLUDED.indie_takeaway,
+          metrics_badge = EXCLUDED.metrics_badge,
+          metric_type = EXCLUDED.metric_type,
+          tags = EXCLUDED.tags,
+          topics = EXCLUDED.topics,
+          seo_slug = EXCLUDED.seo_slug,
+          translations = EXCLUDED.translations,
+          score = EXCLUDED.score,
+          is_top_pick = EXCLUDED.is_top_pick
+      `;
+    }
+
+    await pgSql`
+      INSERT INTO daily_stats (
+        date_key, scanned_count, selected_count, estimated_read_minutes,
+        summary_note, summary_translations, updated_at
+      ) VALUES (
+        ${params.dateKey},
+        ${params.scannedCount},
+        ${params.selectedCount},
+        ${params.estimatedReadMinutes},
+        ${params.summaryNote},
+        ${pgSql.json(params.summaryTranslations ?? {})},
+        ${params.updatedAtIso}
+      )
+      ON CONFLICT (date_key) DO UPDATE SET
+        scanned_count = EXCLUDED.scanned_count,
+        selected_count = EXCLUDED.selected_count,
+        estimated_read_minutes = EXCLUDED.estimated_read_minutes,
+        summary_note = EXCLUDED.summary_note,
+        summary_translations = EXCLUDED.summary_translations,
+        updated_at = EXCLUDED.updated_at
+    `;
+
+    // Also mirror D1 newsletter_subscribers & user_feedback for lossless 7-day rollback safety
+    const [subsRes, fbRes] = await Promise.all([
+      params.d1.query<{
+        id: string;
+        email: string;
+        locale: string;
+        status: string;
+        unsubscribe_token: string;
+        confirm_token: string | null;
+        confirm_sent_at: string | null;
+        confirmed_at: string | null;
+        signup_ip_hash: string | null;
+        last_sent_date: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(`SELECT * FROM newsletter_subscribers`),
+      params.d1.query<{
+        id: string;
+        type: string;
+        message: string;
+        contact: string | null;
+        page_path: string;
+        locale: string;
+        status: string;
+        submitter_ip_hash: string | null;
+        created_at: string;
+      }>(`SELECT * FROM user_feedback`),
+    ]);
+
+    for (const s of subsRes.results) {
+      await pgSql`
+        INSERT INTO newsletter_subscribers (
+          id, email, locale, status, unsubscribe_token, confirm_token,
+          confirm_sent_at, confirmed_at, signup_ip_hash, last_sent_date,
+          created_at, updated_at
+        ) VALUES (
+          ${s.id},
+          ${s.email},
+          ${s.locale},
+          ${s.status},
+          ${s.unsubscribe_token},
+          ${s.confirm_token},
+          ${s.confirm_sent_at ? new Date(s.confirm_sent_at) : null},
+          ${s.confirmed_at ? new Date(s.confirmed_at) : null},
+          ${s.signup_ip_hash},
+          ${s.last_sent_date},
+          ${new Date(s.created_at)},
+          ${new Date(s.updated_at)}
+        )
+        ON CONFLICT (email) DO UPDATE SET
+          locale = EXCLUDED.locale,
+          status = CASE
+            WHEN newsletter_subscribers.status = 'unsubscribed' OR EXCLUDED.status = 'unsubscribed'
+              THEN 'unsubscribed'
+            WHEN EXCLUDED.updated_at >= newsletter_subscribers.updated_at
+              THEN EXCLUDED.status
+            ELSE newsletter_subscribers.status
+          END,
+          unsubscribe_token = EXCLUDED.unsubscribe_token,
+          confirm_token = EXCLUDED.confirm_token,
+          confirm_sent_at = COALESCE(EXCLUDED.confirm_sent_at, newsletter_subscribers.confirm_sent_at),
+          confirmed_at = COALESCE(EXCLUDED.confirmed_at, newsletter_subscribers.confirmed_at),
+          signup_ip_hash = COALESCE(EXCLUDED.signup_ip_hash, newsletter_subscribers.signup_ip_hash),
+          last_sent_date = GREATEST(newsletter_subscribers.last_sent_date, EXCLUDED.last_sent_date),
+          updated_at = GREATEST(newsletter_subscribers.updated_at, EXCLUDED.updated_at)
+      `;
+    }
+
+    for (const f of fbRes.results) {
+      await pgSql`
+        INSERT INTO user_feedback (
+          id, type, message, contact, page_path, locale, status, submitter_ip_hash, created_at
+        ) VALUES (
+          ${f.id},
+          ${f.type},
+          ${f.message},
+          ${f.contact},
+          ${f.page_path},
+          ${f.locale},
+          ${f.status},
+          ${f.submitter_ip_hash},
+          ${new Date(f.created_at)}
+        )
+        ON CONFLICT (id) DO UPDATE SET
+          status = EXCLUDED.status
+      `;
+    }
+
+    console.log("🛡️ 已完成 Supabase 7 天灰度容灾备份双写（信号 + 订阅 + 反馈）。");
+  } catch (err) {
+    console.warn(
+      "⚠️ Supabase 灰度备份双写跳过（不影响 Cloudflare D1 主库）:",
+      formatSafeError(err)
+    );
+  } finally {
+    await pgSql.end({ timeout: 5 }).catch(() => {});
+  }
+}
+
+function acquireOrEmpty<T>(arr: T[]): T[] {
+  return Array.isArray(arr) ? arr : [];
 }
 
 async function main() {
   const backfillOnly = process.argv.includes("--backfill-only");
   const backfillMetadataOnly = process.argv.includes("--backfill-metadata");
   const enrichLocal = process.argv.includes("--enrich-local");
+  const useLocal = process.argv.includes("--local");
+  const dryRunNoDb = process.argv.includes("--dry-run-no-db");
+  const today = getShanghaiDateKey();
+
   const scheduleGate = evaluateScheduleGate({
     eventName: process.env.GITHUB_EVENT_NAME,
     scheduleCron: process.env.GITHUB_SCHEDULE_CRON,
@@ -522,6 +835,15 @@ async function main() {
     !scheduleGate.shouldRun
   ) {
     console.log(`⏭️ [AI Founder Radar] ${scheduleGate.reason}`);
+    writeSyncOutcome({
+      dateKey: today,
+      contentChanged: false,
+      needsDeploy: false,
+      newlyDistilledCount: 0,
+      selectedCount: 0,
+      updatedAt: null,
+      staticDeployedAt: null,
+    });
     process.exit(0);
   }
 
@@ -531,64 +853,88 @@ async function main() {
   const skipIfUsNightSynced =
     process.argv.includes("--skip-if-us-night-synced") ||
     process.env.SKIP_IF_US_NIGHT_SYNCED?.trim().toLowerCase() === "true";
-  const today = getShanghaiDateKey();
 
-  const db = hasDatabaseConfigured() ? getDb() : null;
+  const d1 = dryRunNoDb
+    ? null
+    : resolveCliD1Executor({
+        remote: useLocal ? false : true,
+      });
 
   if (enrichLocal) {
     await enrichLocalDatasetFile();
   }
 
   if (backfillMetadataOnly) {
-    if (!db) {
-      console.log("ℹ️ 未配置 DATABASE_URL，跳过离线元数据回填。");
+    if (!d1) {
+      console.log("ℹ️ 未检测到 Cloudflare D1 执行器，跳过离线元数据回填。");
       process.exit(0);
     }
-    console.log("🧭 [AI Founder Radar] 启动离线 topics / seo_slug / hub_stats 全量回填（0 LLM / 0 抓取）...");
-    await backfillSignalMetadataAndHubStats(db, { fullScan: true });
-    console.log("✅ 离线元数据与 Hub 聚合回填全部完成！");
+    console.log(
+      "🧭 [AI Founder Radar] 启动 D1 离线 topics / seo_slug / FTS5 / hub_stats 全量回填（0 LLM / 0 抓取）..."
+    );
+    await backfillSignalMetadataAndHubStats(d1, { fullScan: true });
+    console.log("✅ D1 离线元数据与 Hub 聚合回填全部完成！");
     process.exit(0);
   }
 
   if (backfillOnly) {
-    if (!db) {
-      console.log("ℹ️ 未配置 DATABASE_URL，跳过云端回填。");
+    if (!d1) {
+      console.log("ℹ️ 未检测到 Cloudflare D1 执行器，跳过云端回填。");
       process.exit(0);
     }
-    console.log("🌐 [AI Founder Radar] 启动云端历史记录四语种（简/繁/英/日）补全...");
-    await backfillMissingTranslations(db);
-    await backfillSignalMetadataAndHubStats(db, { fullScan: true });
-    console.log("✅ 云端多语言数据与 Hub 聚合回填全部完成！");
+    console.log(
+      "🌐 [AI Founder Radar] 启动 D1 历史记录四语种（简/繁/英/日）补全..."
+    );
+    await backfillMissingTranslations(d1);
+    await backfillSignalMetadataAndHubStats(d1, { fullScan: true });
+    console.log("✅ D1 多语言数据与 Hub 聚合回填全部完成！");
     process.exit(0);
   }
 
-  if ((skipIfTodaySynced || skipIfUsNightSynced) && db) {
+  if ((skipIfTodaySynced || skipIfUsNightSynced) && d1) {
     try {
-      const existingDaily = await db
-        .select({
-          selectedCount: dailyStats.selectedCount,
-          updatedAt: dailyStats.updatedAt,
-        })
-        .from(dailyStats)
-        .where(eq(dailyStats.dateKey, today))
-        .limit(1);
+      const recentStats = await d1.query<{
+        date_key: string;
+        selected_count: number;
+        updated_at: string | null;
+        us_night_checked_at: string | null;
+        static_deployed_at: string | null;
+      }>(
+        `SELECT date_key, selected_count, updated_at, us_night_checked_at, static_deployed_at
+         FROM daily_stats
+         ORDER BY date_key DESC
+         LIMIT 3`
+      );
+      const existingToday = recentStats.results.find(
+        (r) => r.date_key === today
+      );
+      const previousDateKey = recentStats.results.find(
+        (r) => r.date_key !== today
+      )?.date_key;
 
-      const count = existingDaily[0]?.selectedCount ?? 0;
-      const updatedAt = existingDaily[0]?.updatedAt ?? null;
+      const count = Number(existingToday?.selected_count ?? 0);
+      const updatedAt = existingToday?.updated_at ?? null;
+      const usNightCheckedAt = existingToday?.us_night_checked_at ?? null;
+      const staticDeployedAt = existingToday?.static_deployed_at ?? null;
+      const staticCaughtUp = Boolean(
+        staticDeployedAt && updatedAt && staticDeployedAt >= updatedAt
+      );
 
       if (skipIfTodaySynced && count >= MIN_HEALTHY_DAILY_SIGNALS) {
+        const needsDeploy = !staticCaughtUp;
         console.log(
-          `⏭️ [AI Founder Radar] 幂等锁检测到今日 (${today}) 已成功同步 ${count} 条商业信号，核验并按需补刷线上缓存后直接跳过（0 抓取 / 0 LLM 消耗）。`
+          `⏭️ [AI Founder Radar] 幂等锁检测到今日 (${today}) 已在 D1 收录 ${count} 条商业信号（0 抓取 / 0 LLM 消耗，needsDeploy=${needsDeploy}）。`
         );
-        const recentDateRows = await db
-          .select({ dateKey: dailyStats.dateKey })
-          .from(dailyStats)
-          .orderBy(desc(dailyStats.dateKey))
-          .limit(2);
-        const previousDateKey = recentDateRows.find(
-          (r) => r.dateKey !== today
-        )?.dateKey;
-        await triggerOnDemandRevalidate(today, previousDateKey);
+        writeSyncOutcome({
+          dateKey: today,
+          previousDateKey,
+          contentChanged: false,
+          needsDeploy,
+          newlyDistilledCount: 0,
+          selectedCount: count,
+          updatedAt,
+          staticDeployedAt,
+        });
         process.exit(0);
       }
 
@@ -597,30 +943,41 @@ async function main() {
         hasCompletedUsNightSupplement({
           dateKey: today,
           selectedCount: count,
-          updatedAt,
+          updatedAt: usNightCheckedAt,
         })
       ) {
+        const needsDeploy = !staticCaughtUp;
         console.log(
-          `⏭️ [AI Founder Radar] 美西深夜补采幂等锁检测到今日 (${today}) 已于美西晚间完成补采（共 ${count} 条），0 抓取 / 0 LLM 消耗直接跳过。`
+          `⏭️ [AI Founder Radar] 美西深夜补采幂等锁检测到今日 (${today}) 已完成补采核验（共 ${count} 条，0 抓取 / 0 LLM 消耗，needsDeploy=${needsDeploy}）。`
         );
+        writeSyncOutcome({
+          dateKey: today,
+          previousDateKey,
+          contentChanged: false,
+          needsDeploy,
+          newlyDistilledCount: 0,
+          selectedCount: count,
+          updatedAt,
+          staticDeployedAt,
+        });
         process.exit(0);
       }
 
       if (skipIfTodaySynced) {
         console.log(
-          `🔄 [AI Founder Radar] 兜底调度检测到今日 (${today}) 尚未完成同步（当前 ${count} 条），自动触发补跑...`
+          `🔄 [AI Founder Radar] 兜底调度检测到今日 (${today}) 尚未达到健康发刊线（当前 ${count} 条），自动触发补跑...`
         );
       }
     } catch (err) {
       console.warn(
-        "⚠️ 检查今日同步状态失败，继续执行完整同步:",
+        "⚠️ 检查 D1 今日同步状态失败，继续执行完整同步:",
         formatSafeError(err)
       );
     }
   }
 
   console.log(
-    `🚀 [AI Founder Radar] 开始同步 ${today} 海外商业信号（简/繁/英/日四语种）${
+    `🚀 [AI Founder Radar] 开始同步 ${today} 海外商业信号至 Cloudflare D1（简/繁/英/日四语种）${
       process.env.HTTPS_PROXY
         ? ` (代理: ${redactUrlCredentials(process.env.HTTPS_PROXY)})`
         : ""
@@ -629,66 +986,43 @@ async function main() {
 
   const historicalUrls = new Set<string>();
   const todayExistingByUrl = new Map<string, SignalItem>();
-  let existingTodayStat: typeof dailyStats.$inferSelect | undefined;
+  let existingTodayStat: D1DailyStatRow | undefined;
 
-  if (db) {
+  if (d1) {
     try {
-      // 抓取前仅拉取近 90 天轻量 URL 池（节省 Supabase Egress），>90 天历史 URL 在入库前通过 IN 精确索引查重拦截
       const ninetyDaysAgoDateKey = getShanghaiDateKey(
         new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
       );
-      const [recentUrlRows, todayRows, todayStatRows] = await Promise.all([
-        db
-          .select({
-            sourceUrl: signalItems.sourceUrl,
-            dateKey: signalItems.dateKey,
-          })
-          .from(signalItems)
-          .where(gte(signalItems.dateKey, ninetyDaysAgoDateKey)),
-        db
-          .select()
-          .from(signalItems)
-          .where(eq(signalItems.dateKey, today)),
-        db
-          .select()
-          .from(dailyStats)
-          .where(eq(dailyStats.dateKey, today))
-          .limit(1),
+      const [recentUrlRes, todayRowsRes, todayStatRow] = await Promise.all([
+        d1.query<{ source_url: string; date_key: string }>(
+          `SELECT source_url, date_key
+           FROM signal_items
+           WHERE date_key >= ?1`,
+          [ninetyDaysAgoDateKey]
+        ),
+        d1.query<D1SignalRow>(
+          `SELECT * FROM signal_items WHERE date_key = ?1`,
+          [today]
+        ),
+        d1.first<D1DailyStatRow>(
+          `SELECT * FROM daily_stats WHERE date_key = ?1 LIMIT 1`,
+          [today]
+        ),
       ]);
 
-      existingTodayStat = todayStatRows[0];
+      existingTodayStat = todayStatRow ?? undefined;
 
-      for (const row of recentUrlRows) {
-        if (row.dateKey !== today) {
-          historicalUrls.add(row.sourceUrl);
+      for (const row of recentUrlRes.results) {
+        if (row.date_key !== today) {
+          historicalUrls.add(row.source_url);
         }
       }
 
-      for (const row of todayRows) {
-        todayExistingByUrl.set(row.sourceUrl, {
-          id: row.id,
-          dateKey: row.dateKey,
-          title: row.titleZh,
-          titleZh: row.titleZh,
-          titleOrig: row.titleOrig,
-          category: row.category as SignalCategory,
-          whatItIs: row.whatItIs,
-          businessSignal: row.businessSignal,
-          indieTakeaway: row.indieTakeaway,
-          metricsBadge: row.metricsBadge,
-          metricType: row.metricType as MetricType,
-          tags: row.tags ?? [],
-          translations: row.translations,
-          score: row.score,
-          isTopPick: row.isTopPick,
-          sourcePlatform: row.sourcePlatform as SourcePlatform,
-          sourceSublabel: row.sourceSublabel,
-          sourceUrl: row.sourceUrl,
-          publishedAt: row.publishedAt.toISOString(),
-        });
+      for (const row of todayRowsRes.results) {
+        todayExistingByUrl.set(row.source_url, mapD1RowToSignalItem(row));
       }
     } catch (err) {
-      console.warn("⚠️ 读取已存在 URL 缓存时跳过:", formatSafeError(err));
+      console.warn("⚠️ 读取 D1 已存在 URL 缓存时跳过:", formatSafeError(err));
     }
   }
 
@@ -766,9 +1100,8 @@ async function main() {
       `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditItems.length})`
   );
 
-  // 按各信源内部排序执行轮询交错合并（Round-Robin Interleave），杜绝尾部痛点源被切片误伤
   const deduped = interleaveCandidateStreams(rawStreams, 84);
-  if (db && deduped.length > 0) {
+  if (d1 && deduped.length > 0) {
     const uncheckedUrls = Array.from(
       new Set(
         deduped
@@ -776,17 +1109,21 @@ async function main() {
           .filter((u) => !todayExistingByUrl.has(u) && !historicalUrls.has(u))
       )
     );
-    if (uncheckedUrls.length > 0) {
+    // Chunk IN queries strictly <= 80 bound params to honor D1's <= 100 parameter limit
+    const chunkSize = 80;
+    for (let offset = 0; offset < uncheckedUrls.length; offset += chunkSize) {
+      const slice = uncheckedUrls.slice(offset, offset + chunkSize);
+      const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
       try {
-        const olderMatches = await db
-          .select({ sourceUrl: signalItems.sourceUrl })
-          .from(signalItems)
-          .where(inArray(signalItems.sourceUrl, uncheckedUrls));
-        for (const row of olderMatches) {
-          historicalUrls.add(row.sourceUrl);
+        const olderRes = await d1.query<{ source_url: string }>(
+          `SELECT source_url FROM signal_items WHERE source_url IN (${placeholders})`,
+          slice
+        );
+        for (const row of olderRes.results) {
+          historicalUrls.add(row.source_url);
         }
       } catch (err) {
-        console.warn("⚠️ 历史 URL 精确查重跳过:", formatSafeError(err));
+        console.warn("⚠️ D1 历史 URL 精确查重跳过:", formatSafeError(err));
       }
     }
   }
@@ -810,7 +1147,7 @@ async function main() {
   }
 
   for (let i = 0; i < deduped.length; i++) {
-    const raw = deduped[i];
+    const raw = deduped[i]!;
     const cachedToday = todayExistingByUrl.get(raw.url);
     if (cachedToday) {
       console.log(
@@ -848,7 +1185,11 @@ async function main() {
     );
   }
 
-  if (llmAttempted > 0 && llmFailed === llmAttempted && newlyDistilled.length === 0) {
+  if (
+    llmAttempted > 0 &&
+    llmFailed === llmAttempted &&
+    newlyDistilled.length === 0
+  ) {
     console.error(
       `❌ 本次共尝试提炼 ${llmAttempted} 条候选信号，全部遭遇 LLM 失败（密钥失效、配额耗尽或接口超时），终止入库以防脏数据！`
     );
@@ -864,25 +1205,26 @@ async function main() {
     process.exit(1);
   }
 
-  if (db) {
-    const upsertBatchSize = 50;
-    for (let offset = 0; offset < newlyDistilled.length; offset += upsertBatchSize) {
-      const chunk = newlyDistilled.slice(offset, offset + upsertBatchSize);
-      const values = chunk.map((item) => {
-        const meta = computePersistedMetadata({
-          id: item.id,
-          titleZh: item.titleZh,
-          titleOrig: item.titleOrig,
-          whatItIs: item.whatItIs,
-          businessSignal: item.businessSignal,
-          indieTakeaway: item.indieTakeaway,
-          metricsBadge: item.metricsBadge,
-          tags: item.tags,
-          sourcePlatform: item.sourcePlatform,
-          sourceSublabel: item.sourceSublabel,
-          translations: item.translations,
-        });
-        return {
+  if (!d1) {
+    console.log(
+      `ℹ️ 当前以无库校验模式运行，本次抓取已完成验证（新增四语种提炼 ${newlyDistilled.length} 条）。`
+    );
+    writeSyncOutcome({
+      dateKey: today,
+      contentChanged: newlyDistilled.length > 0,
+      needsDeploy: false,
+      newlyDistilledCount: newlyDistilled.length,
+      selectedCount: newlyDistilled.length,
+      updatedAt: null,
+      staticDeployedAt: null,
+    });
+    process.exit(0);
+  }
+
+  if (newlyDistilled.length > 0) {
+    const upsertGroups = newlyDistilled.map((item) =>
+      buildSignalUpsertStatements(
+        {
           id: item.id,
           dateKey: item.dateKey,
           titleZh: item.titleZh,
@@ -894,439 +1236,165 @@ async function main() {
           metricsBadge: item.metricsBadge,
           metricType: item.metricType,
           tags: item.tags,
-          topics: meta.topics,
-          seoSlug: meta.seoSlug,
           translations: item.translations ?? {},
           score: item.score,
           isTopPick: item.isTopPick,
           sourcePlatform: item.sourcePlatform,
           sourceSublabel: item.sourceSublabel,
           sourceUrl: item.sourceUrl,
-          publishedAt: new Date(item.publishedAt),
-        };
-      });
-
-      await db
-        .insert(signalItems)
-        .values(values)
-        .onConflictDoUpdate({
-          target: signalItems.sourceUrl,
-          set: {
-            titleZh: sql`excluded.title_zh`,
-            category: sql`excluded.category`,
-            whatItIs: sql`excluded.what_it_is`,
-            businessSignal: sql`excluded.business_signal`,
-            indieTakeaway: sql`excluded.indie_takeaway`,
-            metricsBadge: sql`excluded.metrics_badge`,
-            metricType: sql`excluded.metric_type`,
-            tags: sql`excluded.tags`,
-            topics: sql`excluded.topics`,
-            seoSlug: sql`excluded.seo_slug`,
-            translations: sql`excluded.translations`,
-            score: sql`excluded.score`,
-            isTopPick: sql`excluded.is_top_pick`,
-          },
-        });
-    }
-
-    // 顺手补全库内早期缺少多语种字段的历史记录
-    await backfillMissingTranslations(db);
-
-    const todayAllRows = await db
-      .select()
-      .from(signalItems)
-      .where(eq(signalItems.dateKey, today))
-      .orderBy(desc(signalItems.score));
-
-    const todayAllItems: SignalItem[] = todayAllRows.map((row) => ({
-      id: row.id,
-      dateKey: row.dateKey,
-      title: row.titleZh,
-      titleZh: row.titleZh,
-      titleOrig: row.titleOrig,
-      category: row.category as SignalCategory,
-      whatItIs: row.whatItIs,
-      businessSignal: row.businessSignal,
-      indieTakeaway: row.indieTakeaway,
-      metricsBadge: row.metricsBadge,
-      metricType: row.metricType as MetricType,
-      tags: row.tags ?? [],
-      translations: row.translations,
-      score: row.score,
-      isTopPick: row.isTopPick,
-      sourcePlatform: row.sourcePlatform as SourcePlatform,
-      sourceSublabel: row.sourceSublabel,
-      sourceUrl: row.sourceUrl,
-      publishedAt: row.publishedAt.toISOString(),
-    }));
-
-    if (todayAllItems.length === 0) {
-      console.warn(
-        `⚠️ 今日 (${today}) 尚无达到精选分数线 (>= 6.3) 的商业信号，跳过 daily_stats 看板更新。`
-      );
-      process.exit(0);
-    }
-
-    const hasCompleteExistingSummary = Boolean(
-      existingTodayStat?.summaryNote &&
-        existingTodayStat.summaryTranslations?.en &&
-        existingTodayStat.summaryTranslations?.ja &&
-        existingTodayStat.summaryTranslations?.["zh-TW"]
-    );
-
-    const { summaryNote, summaryTranslations } =
-      newlyDistilled.length === 0 && hasCompleteExistingSummary
-        ? {
-            summaryNote: existingTodayStat!.summaryNote,
-            summaryTranslations: existingTodayStat!.summaryTranslations!,
-          }
-        : await generateDailyEditorialSummary(todayAllItems);
-
-    const mergedScannedCount = computeMergedScannedCount({
-      previousScannedCount: existingTodayStat?.scannedCount,
-      currentScannedCount: rawScannedTotal,
-      newlyDistilledCount: newlyDistilled.length,
-    });
-
-    await db
-      .insert(dailyStats)
-      .values({
-        dateKey: today,
-        scannedCount: mergedScannedCount,
-        selectedCount: todayAllItems.length,
-        estimatedReadMinutes: Math.max(4, Math.ceil(todayAllItems.length / 3.5)),
-        summaryNote,
-        summaryTranslations,
-      })
-      .onConflictDoUpdate({
-        target: dailyStats.dateKey,
-        set: {
-          scannedCount: mergedScannedCount,
-          selectedCount: todayAllItems.length,
-          estimatedReadMinutes: Math.max(
-            4,
-            Math.ceil(todayAllItems.length / 3.5)
-          ),
-          summaryNote,
-          summaryTranslations,
-          updatedAt: new Date(),
+          publishedAt: item.publishedAt,
         },
-      });
-
-    console.log(
-      `✅ 已成功同步至 Supabase PostgreSQL！（今日累计扫描 ${mergedScannedCount} 条、精选 ${todayAllItems.length} 条，本次新增 ${newlyDistilled.length} 条，四语种齐全）`
+        "source_url"
+      )
     );
+    await executeGroupedStatementsInBatches(d1, upsertGroups);
+  }
 
-    const shouldRefreshWebAndSearch =
-      newlyDistilled.length > 0 || !existingTodayStat;
+  // 顺手补全库内缺少多语种字段的历史记录
+  const backfilledCount = await backfillMissingTranslations(d1);
 
-    if (shouldRefreshWebAndSearch) {
-      await backfillSignalMetadataAndHubStats(db, { fullScan: false });
-      const recentDateRows = await db
-        .select({ dateKey: dailyStats.dateKey })
-        .from(dailyStats)
-        .orderBy(desc(dailyStats.dateKey))
-        .limit(2);
-      const previousDateKey = recentDateRows.find(
-        (r) => r.dateKey !== today
-      )?.dateKey;
+  const todayAllRes = await d1.query<D1SignalRow>(
+    `SELECT * FROM signal_items WHERE date_key = ?1 ORDER BY score DESC`,
+    [today]
+  );
+  const todayAllItems = todayAllRes.results.map(mapD1RowToSignalItem);
 
-      // 主动触发 Cloudflare Worker /api/revalidate：精准清理受影响的首页、当日/前日归档及命中的专题/信源边缘缓存
-      const warmupItems =
-        newlyDistilled.length > 0 ? newlyDistilled : todayAllItems;
-      const touchedHubs = collectTouchedHubSlugs(warmupItems);
-      await triggerOnDemandRevalidate(
-        today,
-        previousDateKey,
-        touchedHubs,
-        warmupItems
-      );
-    } else {
-      console.log(
-        "ℹ️ 本次补采无新增入库条目，保留现有线上缓存与 IndexNow 状态。"
-      );
-    }
-
-    // 每日早报邮件推送（配置 RESEND_API_KEY 后自动生效；按 lastSentDate 防重，下午补采不会向已发订阅者重复群发）
-    await sendDailyNewsletterDigests({
-      db,
+  if (todayAllItems.length === 0) {
+    console.warn(
+      `⚠️ 今日 (${today}) 尚无达到精选分数线 (>= 6.3) 的商业信号，跳过 daily_stats 看板更新。`
+    );
+    writeSyncOutcome({
       dateKey: today,
-      allItems: todayAllItems,
+      contentChanged: false,
+      needsDeploy: false,
+      newlyDistilledCount: 0,
+      selectedCount: 0,
+      updatedAt: null,
+      staticDeployedAt: null,
+    });
+    process.exit(0);
+  }
+
+  const existingSummaryTranslations = parseJsonSafe<SummaryTranslations>(
+    existingTodayStat?.summary_translations_json,
+    {}
+  );
+  const hasCompleteExistingSummary = Boolean(
+    existingTodayStat?.summary_note &&
+      existingSummaryTranslations.en &&
+      existingSummaryTranslations.ja &&
+      existingSummaryTranslations["zh-TW"]
+  );
+
+  const { summaryNote, summaryTranslations } =
+    newlyDistilled.length === 0 && hasCompleteExistingSummary
+      ? {
+          summaryNote: existingTodayStat!.summary_note,
+          summaryTranslations: existingSummaryTranslations,
+        }
+      : await generateDailyEditorialSummary(todayAllItems);
+
+  const mergedScannedCount = computeMergedScannedCount({
+    previousScannedCount: existingTodayStat?.scanned_count,
+    currentScannedCount: rawScannedTotal,
+    newlyDistilledCount: newlyDistilled.length,
+  });
+  const estimatedReadMinutes = Math.max(
+    4,
+    Math.ceil(todayAllItems.length / 3.5)
+  );
+
+  const contentChanged =
+    newlyDistilled.length > 0 || !existingTodayStat || backfilledCount > 0;
+  const nowIso = new Date().toISOString();
+  const nextUpdatedAt = contentChanged
+    ? nowIso
+    : existingTodayStat?.updated_at || nowIso;
+  const isUsNightWindow = Boolean(
+    scheduleGate.isUsNightSupplement || skipIfUsNightSynced
+  );
+  const nextUsNightCheckedAt = isUsNightWindow
+    ? nowIso
+    : (existingTodayStat?.us_night_checked_at ?? null);
+  const existingStaticDeployedAt =
+    existingTodayStat?.static_deployed_at ?? null;
+
+  if (contentChanged) {
+    await backfillSignalMetadataAndHubStats(d1, { fullScan: false });
+  }
+
+  // Orthogonal timestamps:
+  // - `updated_at` advances ONLY when actual signal/summary content changes;
+  // - `us_night_checked_at` advances whenever 23:23 PT supplement completes (even if 0 new items);
+  // - `static_deployed_at` is NEVER touched here (written only by `mark-static-deployed.ts` after `wrangler deploy`).
+  await d1.run(
+    `INSERT INTO daily_stats (
+       date_key, scanned_count, selected_count, estimated_read_minutes,
+       summary_note, summary_translations_json, updated_at, us_night_checked_at, static_deployed_at
+     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+     ON CONFLICT(date_key) DO UPDATE SET
+       scanned_count = excluded.scanned_count,
+       selected_count = excluded.selected_count,
+       estimated_read_minutes = excluded.estimated_read_minutes,
+       summary_note = excluded.summary_note,
+       summary_translations_json = excluded.summary_translations_json,
+       updated_at = excluded.updated_at,
+       us_night_checked_at = COALESCE(excluded.us_night_checked_at, daily_stats.us_night_checked_at)`,
+    [
+      today,
+      mergedScannedCount,
+      todayAllItems.length,
+      estimatedReadMinutes,
+      summaryNote,
+      JSON.stringify(summaryTranslations ?? {}),
+      nextUpdatedAt,
+      nextUsNightCheckedAt,
+      existingStaticDeployedAt,
+    ]
+  );
+
+  const recentDatesRes = await d1.query<{ date_key: string }>(
+    `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 2`
+  );
+  const previousDateKey = recentDatesRes.results.find(
+    (r) => r.date_key !== today
+  )?.date_key;
+
+  const staticCaughtUp = Boolean(
+    existingStaticDeployedAt && existingStaticDeployedAt >= nextUpdatedAt
+  );
+  const needsDeploy = contentChanged || !staticCaughtUp;
+
+  writeSyncOutcome({
+    dateKey: today,
+    previousDateKey,
+    contentChanged,
+    needsDeploy,
+    newlyDistilledCount: newlyDistilled.length,
+    selectedCount: todayAllItems.length,
+    updatedAt: nextUpdatedAt,
+    staticDeployedAt: existingStaticDeployedAt,
+  });
+
+  console.log(
+    `✅ 已成功同步至 Cloudflare D1！（今日累计扫描 ${mergedScannedCount} 条、精选 ${todayAllItems.length} 条，本次新增 ${newlyDistilled.length} 条，contentChanged=${contentChanged}，needsDeploy=${needsDeploy}）`
+  );
+
+  if (!useLocal) {
+    await backupToSupabaseCanary({
+      d1,
+      dateKey: today,
+      newlyDistilled,
+      scannedCount: mergedScannedCount,
+      selectedCount: todayAllItems.length,
+      estimatedReadMinutes,
       summaryNote,
       summaryTranslations,
+      updatedAtIso: nextUpdatedAt,
     });
-
-    if (shouldRefreshWebAndSearch) {
-      // 自动向 IndexNow (Bing / Yandex / Naver / Seznam) 主动推送今日四语种首页、归档页及命中的常青专题/信源页
-      await pingIndexNow(
-        today,
-        newlyDistilled.length > 0 ? newlyDistilled : todayAllItems
-      );
-    }
-
-    await cleanupExpiredPendingSubscribers(db);
-  } else {
-    console.log(
-      `ℹ️ 当前未配置 DATABASE_URL，本次抓取已完成验证（新增四语种提炼 ${newlyDistilled.length} 条）。`
-    );
   }
 
   process.exit(0);
-}
-
-const INDEXNOW_KEY = "8f4c2e91b7d34a60c5e81239fa047b6d";
-
-async function verifyLiveEdgeDate(
-  siteUrl: string,
-  dateKey: string
-): Promise<boolean> {
-  try {
-    const res = await fetch(`${siteUrl}/llms.txt`, {
-      method: "GET",
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return false;
-    const text = await res.text();
-    return text.includes(`daily/${dateKey}`);
-  } catch {
-    return false;
-  }
-}
-
-async function triggerOnDemandRevalidate(
-  dateKey: string,
-  previousDateKey?: string,
-  hubTargets?: TargetedHubSlugs,
-  warmupItems: ReadonlyArray<SignalItem> = []
-) {
-  const siteUrl = (
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://radar.aibuildon.com"
-  ).replace(/\/$/, "");
-  const affectedPaths = collectRevalidatePaths(
-    dateKey,
-    previousDateKey,
-    hubTargets
-  );
-  const affectedUrls = expandEdgePurgeUrls(siteUrl, affectedPaths);
-  let workerZonePurgeSucceeded = false;
-
-  const secret = process.env.REVALIDATE_SECRET?.trim();
-  if (!secret) {
-    console.log(
-      "ℹ️ 未配置 REVALIDATE_SECRET，跳过 Worker /api/revalidate 调用（将按边缘缓存 TTL 自动更新）。"
-    );
-  } else {
-    try {
-      const res = await fetch(`${siteUrl}/api/revalidate`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${secret}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          dateKey,
-          previousDateKey,
-          ...(hubTargets?.topics ? { topics: hubTargets.topics } : {}),
-          ...(hubTargets?.sources ? { sources: hubTargets.sources } : {}),
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
-
-      if (res.ok) {
-        const json = (await res.json().catch(() => null)) as {
-          edgeCachePurged?: number;
-          zonePurge?: {
-            attempted?: boolean;
-            ok?: boolean;
-            purgedCount?: number;
-            batches?: number;
-            failedBatches?: number;
-            errorCode?: string;
-            errorDetail?: string;
-          };
-        } | null;
-        const zp = json?.zonePurge;
-        workerZonePurgeSucceeded = Boolean(zp?.attempted && zp?.ok);
-        if (zp?.attempted && !zp?.ok) {
-          console.warn(
-            `⚠️ Worker /api/revalidate 的 Zone Purge 未完全成功 (error=${zp.errorCode ?? "UNKNOWN"}, purged=${zp.purgedCount ?? 0}, failedBatches=${zp.failedBatches ?? "?"})，将触发 Actions 侧兜底清理！`
-          );
-        } else {
-          console.log(
-            `⚡ 已触发线上边缘缓存刷新 (${siteUrl}/api/revalidate；Zone Purge=${zp?.attempted ? `ok(${zp.purgedCount ?? 0} URLs / ${zp.batches ?? 0} 批)` : "skipped"}，localPurged=${json?.edgeCachePurged ?? 0})！`
-          );
-        }
-      } else {
-        console.warn(
-          `⚠️ 主动缓存刷新返回 HTTP ${res.status}，将尝试 Actions 侧 Zone Purge 兜底。`
-        );
-      }
-    } catch (err) {
-      console.warn(
-        "⚠️ 主动缓存刷新请求失败（将尝试 Actions 侧 Zone Purge 兜底）:",
-        formatSafeError(err)
-      );
-    }
-  }
-
-  // 若 Worker 未执行 Zone Purge 或执行失败，则由 GitHub Actions 侧直接调用 Cloudflare Zone Purge API 兜底
-  if (!workerZonePurgeSucceeded) {
-    const purgeOut = await purgeCloudflareZoneUrls({ urls: affectedUrls });
-    if (purgeOut.attempted) {
-      if (purgeOut.ok) {
-        console.log(
-          `🌍 已通过 Actions 侧 Cloudflare Zone Purge API 刷新全球边缘节点缓存（${purgeOut.purgedCount} 条 URL / ${purgeOut.batches} 批）！`
-        );
-      } else {
-        console.warn(
-          `⚠️ Actions 侧 Cloudflare Zone Purge API 未完全成功 (${purgeOut.errorCode ?? "UNKNOWN"}, purged=${purgeOut.purgedCount}, failedBatches=${purgeOut.failedBatches ?? "?"})`
-        );
-      }
-    }
-  }
-
-  // 等待 Cloudflare 全球边缘清除生效（典型 1~2s），再核验 /llms.txt 是否已展示今日归档，异常时自动对核心路径重试 1 次
-  await new Promise((r) => setTimeout(r, 2500));
-  let edgeLive = await verifyLiveEdgeDate(siteUrl, dateKey);
-  if (!edgeLive) {
-    console.warn(
-      `⚠️ 边缘缓存核验发现 ${siteUrl}/llms.txt 尚未呈现 daily/${dateKey}，正在对核心首页与索引路径执行 1 次自愈重刷...`
-    );
-    const corePaths = collectRevalidatePaths(dateKey, previousDateKey);
-    const coreUrls = expandEdgePurgeUrls(siteUrl, corePaths);
-    const retryOut = await purgeCloudflareZoneUrls({ urls: coreUrls });
-    if (retryOut.attempted) {
-      console.log(
-        `🔄 核心路径 Zone Purge 重试结果: ok=${retryOut.ok}, purged=${retryOut.purgedCount}, batches=${retryOut.batches}${retryOut.errorCode ? `, error=${retryOut.errorCode}` : ""}`
-      );
-    }
-    await new Promise((r) => setTimeout(r, 2500));
-    edgeLive = await verifyLiveEdgeDate(siteUrl, dateKey);
-  }
-  console.log(
-    edgeLive
-      ? `✅ 边缘缓存实测核验通过：${siteUrl}/llms.txt 已实时生效 daily/${dateKey}！`
-      : `⚠️ 边缘缓存实测核验仍未在当前节点看到 daily/${dateKey}（可能处于全球传播尾声或需检查 CF_CACHE_PURGE_TOKEN 权限）。`
-  );
-  if (!edgeLive) {
-    await sendOpsAlert({
-      severity: "warning",
-      source: "github-sync",
-      code: "EDGE_CACHE_VERIFY_FAILED",
-      title: "边缘缓存刷新核验未通过",
-      summary: `数据库已完成 ${dateKey} 同步，但自愈重刷后 ${siteUrl}/llms.txt 仍未展示 daily/${dateKey}，请检查 CF_CACHE_PURGE_TOKEN 与 REVALIDATE_SECRET。`,
-      dateKey,
-      actionUrl: `${siteUrl}/llms.txt`,
-    });
-  }
-
-  const host = (() => {
-    try {
-      return new URL(siteUrl).hostname;
-    } catch {
-      return "";
-    }
-  })();
-  const isWarmupEligibleHost =
-    Boolean(host) &&
-    host !== "localhost" &&
-    host !== "127.0.0.1" &&
-    !host.endsWith(".workers.dev") &&
-    !host.endsWith(".vercel.app");
-
-  if (
-    isWarmupEligibleHost &&
-    (secret || workerZonePurgeSucceeded || Boolean(process.env.CF_CACHE_PURGE_TOKEN?.trim()))
-  ) {
-    // 清除传播完成后低并发限流预热（并发 2、单请求超时 12s、总预算 90s，失败仅 warn 不阻断 sync）
-    const warmupUrls = buildEdgeWarmupUrls({
-      siteUrl,
-      dateKey,
-      hubTargets,
-      items: warmupItems,
-    });
-    const warmupOut = await warmEdgeCacheUrls({
-      urls: warmupUrls,
-      concurrency: 2,
-      requestTimeoutMs: 12_000,
-      totalBudgetMs: 90_000,
-      delayBetweenRequestsMs: 120,
-    });
-    if (warmupOut.failed > 0 || warmupOut.skippedByBudget > 0) {
-      console.warn(
-        `⚠️ 边缘缓存预热完成（存在部分降级）: ok=${warmupOut.succeeded}/${warmupOut.attempted}, failed=${warmupOut.failed}, skippedByBudget=${warmupOut.skippedByBudget}, elapsed=${warmupOut.elapsedMs}ms`
-      );
-    } else {
-      console.log(
-        `🔥 已完成低并发边缘缓存预热: ${warmupOut.succeeded}/${warmupOut.attempted} URLs (${warmupOut.elapsedMs}ms)`
-      );
-    }
-  }
-}
-
-async function pingIndexNow(dateKey: string, syncedItems: SignalItem[] = []) {
-  const siteUrl = (
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://radar.aibuildon.com"
-  ).replace(/\/$/, "");
-
-  try {
-    const host = new URL(siteUrl).hostname;
-    if (
-      host === "localhost" ||
-      host.endsWith(".workers.dev") ||
-      host.endsWith(".vercel.app")
-    ) {
-      return;
-    }
-
-    const urlList = buildIndexNowUrlList({
-      siteUrl,
-      dateKey,
-      items: syncedItems,
-    });
-
-    const res = await fetch("https://api.indexnow.org/indexnow", {
-      method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-      body: JSON.stringify({
-        host,
-        key: INDEXNOW_KEY,
-        keyLocation: `${siteUrl}/${INDEXNOW_KEY}.txt`,
-        urlList,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-
-    if (res.ok || res.status === 202) {
-      console.log(
-        `🔍 已通过 IndexNow 自动向 Bing 等搜索引擎推送 ${urlList.length} 条最新多语种 URL！`
-      );
-    }
-  } catch {
-    // IndexNow 推送失败不影响主流程
-  }
-}
-
-async function cleanupExpiredPendingSubscribers(
-  db: NonNullable<ReturnType<typeof getDb>>
-) {
-  try {
-    const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
-    await db
-      .delete(newsletterSubscribers)
-      .where(
-        and(
-          eq(newsletterSubscribers.status, "pending"),
-          lt(newsletterSubscribers.updatedAt, cutoff)
-        )
-      );
-  } catch (err) {
-    console.warn("⚠️ 清理超时未确认订阅行跳过:", formatSafeError(err));
-  }
-}
-
-function acquireOrEmpty<T>(arr: T[]): T[] {
-  return Array.isArray(arr) ? arr : [];
 }
 
 main().catch(async (err) => {

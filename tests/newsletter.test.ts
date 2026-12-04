@@ -1,14 +1,7 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { GET as confirmGet } from "../src/app/api/newsletter/confirm/route";
-import { POST as subscribePost } from "../src/app/api/newsletter/subscribe/route";
-import {
-  GET as unsubscribeGet,
-  POST as unsubscribePost,
-} from "../src/app/api/newsletter/unsubscribe/route";
-import { setDbForTests } from "../src/db";
+import { setD1ForTests } from "../src/db/d1";
 import { LOCALES } from "../src/i18n/config";
 import {
   buildDigestContent,
@@ -30,7 +23,8 @@ import {
   withEnv,
 } from "./helpers/env-guard";
 import {
-  createMockNewsletterDb,
+  createTestD1,
+  createTestWorkerHarness,
   type SeedSubscriberInput,
 } from "./helpers/mock-db";
 
@@ -81,20 +75,20 @@ function makeSampleSignal(overrides: Partial<SignalItem> = {}): SignalItem {
   };
 }
 
-describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Routes", () => {
+describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API Routes", () => {
   beforeEach(() => {
     resetOfflineTestGuard();
     resetSubscribeRateLimitForTests();
-    setDbForTests(null);
+    setD1ForTests(null);
   });
 
   afterEach(() => {
-    setDbForTests(null);
+    setD1ForTests(null);
     resetSubscribeRateLimitForTests();
     resetOfflineTestGuard();
   });
 
-  describe("1. Confirmation, Welcome & Digest Email Rendering + Security", () => {
+  describe("1. Confirmation, Welcome & Digest Email Rendering + Web Crypto Security", () => {
     it("renders 4-locale Double Opt-in confirmation emails with confirm URL, RFC 8058 headers, and zero EN CJK leaks", async () => {
       await withEnv({ RESEND_API_KEY: "re_test_mock_confirm" }, async () => {
         for (const locale of LOCALES) {
@@ -217,9 +211,7 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
           assert.equal(digest.html.includes("今日精选"), false);
         }
         if (locale === "ja") {
-          assert.ok(
-            digest.html.includes("厳選した 12 件をお届けします")
-          );
+          assert.ok(digest.html.includes("厳選した 12 件をお届けします"));
           assert.equal(digest.html.includes("今日精选"), false);
         }
         if (locale === "zh-TW") {
@@ -228,23 +220,23 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
       }
     });
 
-    it("prioritizes x-vercel-forwarded-for over spoofed x-forwarded-for and hashes IPs without storing PII", () => {
-      const headers = new Headers({
+    it("prioritizes cf-connecting-ip / x-vercel-forwarded-for over spoofed x-forwarded-for and hashes IPs asynchronously via Web Crypto", async () => {
+      const cfHeaders = new Headers({
         "x-forwarded-for": "1.1.1.1, 2.2.2.2",
-        "x-vercel-forwarded-for": "198.51.100.77",
+        "cf-connecting-ip": "198.51.100.77",
       });
-      const ip = extractTrustedClientIp(headers);
+      const ip = extractTrustedClientIp(cfHeaders);
       assert.equal(ip, "198.51.100.77");
 
-      const hashed = hashClientIp(ip);
+      const hashed = await hashClientIp(ip);
       assert.ok(hashed && /^[a-f0-9]{32}$/.test(hashed));
       assert.equal(hashed.includes("198.51.100.77"), false);
-      assert.equal(hashClientIp("unknown"), null);
+      assert.equal(await hashClientIp("unknown"), null);
     });
   });
 
-  describe("2. Resend Batch API Broadcast & Strict Active-Only Filtering (sendDailyNewsletterDigests)", () => {
-    it("skips pending, unsubscribed & already-sent rows, sends via /emails/batch in chunks, and updates lastSentDate per successful batch", async () => {
+  describe("2. Resend Batch API Broadcast & Strict Active-Only Filtering on D1 (sendDailyNewsletterDigests)", () => {
+    it("skips pending, unsubscribed & already-sent rows, sends via /emails/batch in chunks, and updates last_sent_date per successful batch", async () => {
       const now = new Date("2026-11-24T00:00:00.000Z");
       const initialSubscribers: SeedSubscriberInput[] = [
         {
@@ -311,7 +303,8 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
         },
       ];
 
-      const mockDb = createMockNewsletterDb(initialSubscribers);
+      const testD1 = createTestD1();
+      await testD1.seedSubscribers(initialSubscribers);
 
       await withEnv({ RESEND_API_KEY: "re_test_digest_key" }, async () => {
         const mock = installFetchMock((url, _init, call) => {
@@ -331,9 +324,7 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
 
         try {
           await sendDailyNewsletterDigests({
-            db: mockDb as unknown as Parameters<
-              typeof sendDailyNewsletterDigests
-            >[0]["db"],
+            d1: testD1.executor,
             dateKey: "2026-11-24",
             allItems: [makeSampleSignal()],
             summaryNote: "今日精选商业信号。",
@@ -341,7 +332,6 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
             batchSize: 2,
           });
 
-          // 3 eligible active subscribers split into 2 batch requests (chunk 1: 2 emails, chunk 2: 1 email)
           assert.equal(mock.calls.length, 2);
           const firstBatch = JSON.parse(
             mock.calls[0].bodyText ?? "[]"
@@ -363,24 +353,20 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
             ["batch2-fail@example.com"]
           );
 
-          // Chunk 1 recipients marked as sent today via batch inArray update
           assert.equal(
-            mockDb.rows.find((r) => r.id === "sub_batch1_a")?.lastSentDate,
+            testD1.findSubscriberById("sub_batch1_a")?.lastSentDate,
             "2026-11-24"
           );
           assert.equal(
-            mockDb.rows.find((r) => r.id === "sub_batch1_b")?.lastSentDate,
+            testD1.findSubscriberById("sub_batch1_b")?.lastSentDate,
             "2026-11-24"
           );
-
-          // Pending unconfirmed & failed chunk 2 remain untouched
           assert.equal(
-            mockDb.rows.find((r) => r.id === "sub_pending_unconfirmed")
-              ?.lastSentDate,
+            testD1.findSubscriberById("sub_pending_unconfirmed")?.lastSentDate,
             null
           );
           assert.equal(
-            mockDb.rows.find((r) => r.id === "sub_batch2_fail")?.lastSentDate,
+            testD1.findSubscriberById("sub_batch2_fail")?.lastSentDate,
             null
           );
         } finally {
@@ -390,18 +376,18 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
     });
   });
 
-  describe("3. Subscribe & Confirm APIs (Double Opt-in + Persistent DB Rate Limit + Cooldown)", () => {
-    it("validates JSON, email & CRLF injection, honeypot trap, and missing DB", async () => {
-      const badJsonRes = await subscribePost(
-        new NextRequest("https://radar.aibuildon.com/api/newsletter/subscribe", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-vercel-forwarded-for": "203.0.113.1",
-          },
-          body: "{bad-json",
-        })
-      );
+  describe("3. Subscribe & Confirm Hono APIs (Double Opt-in + Persistent D1 Rate Limit + Cooldown)", () => {
+    it("validates JSON, email & CRLF injection, honeypot trap, and missing D1", async () => {
+      const worker = createTestWorkerHarness();
+
+      const badJsonRes = await worker.fetch("/api/newsletter/subscribe", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.1",
+        },
+        body: "{bad-json",
+      });
       assert.equal(badJsonRes.status, 400);
       assert.deepEqual(await badJsonRes.json(), {
         ok: false,
@@ -413,19 +399,14 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
         "victim@example.com\r\nBcc:attacker@evil.com",
         "missing-tld@localhost",
       ]) {
-        const res = await subscribePost(
-          new NextRequest(
-            "https://radar.aibuildon.com/api/newsletter/subscribe",
-            {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                "x-vercel-forwarded-for": "203.0.113.2",
-              },
-              body: JSON.stringify({ email: badEmail, locale: "en" }),
-            }
-          )
-        );
+        const res = await worker.fetch("/api/newsletter/subscribe", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "cf-connecting-ip": "203.0.113.2",
+          },
+          body: JSON.stringify({ email: badEmail, locale: "en" }),
+        });
         assert.equal(res.status, 400);
         assert.deepEqual(await res.json(), {
           ok: false,
@@ -433,42 +414,36 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
         });
       }
 
-      // Honeypot returns 200 confirmation_required with 0 DB writes
-      const mockDb = createMockNewsletterDb();
-      setDbForTests(mockDb);
-      const hpRes = await subscribePost(
-        new NextRequest("https://radar.aibuildon.com/api/newsletter/subscribe", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-vercel-forwarded-for": "203.0.113.3",
-          },
-          body: JSON.stringify({
-            email: "bot@spammer.com",
-            locale: "en",
-            website: "https://spam-link.biz",
-          }),
-        })
-      );
+      const testD1 = createTestD1();
+      setD1ForTests(testD1.executor);
+      const hpRes = await worker.fetch("/api/newsletter/subscribe", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.3",
+        },
+        body: JSON.stringify({
+          email: "bot@spammer.com",
+          locale: "en",
+          website: "https://spam-link.biz",
+        }),
+      });
       assert.equal(hpRes.status, 200);
       assert.deepEqual(await hpRes.json(), {
         ok: true,
         status: "confirmation_required",
       });
-      assert.equal(mockDb.rows.length, 0);
+      assert.equal(testD1.listSubscribers().length, 0);
 
-      // Missing DB -> 503
-      setDbForTests(null);
-      const noDbRes = await subscribePost(
-        new NextRequest("https://radar.aibuildon.com/api/newsletter/subscribe", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-vercel-forwarded-for": "203.0.113.4",
-          },
-          body: JSON.stringify({ email: "solo@founder.io", locale: "zh" }),
-        })
-      );
+      setD1ForTests(null);
+      const noDbRes = await worker.fetch("/api/newsletter/subscribe", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.4",
+        },
+        body: JSON.stringify({ email: "solo@founder.io", locale: "zh" }),
+      });
       assert.equal(noDbRes.status, 503);
       assert.deepEqual(await noDbRes.json(), {
         ok: false,
@@ -476,84 +451,67 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
       });
     });
 
-    it("enforces both in-memory rate limit AND cross-instance DB sliding-window IP rate limit", async () => {
-      // A. In-memory rate limit catches malformed floods before hitting DB
+    it("enforces both in-memory rate limit AND cross-isolate D1 sliding-window IP rate limit", async () => {
+      const worker = createTestWorkerHarness();
       const floodIp = "203.0.113.88";
       for (let i = 0; i < 6; i++) {
-        const r = await subscribePost(
-          new NextRequest(
-            "https://radar.aibuildon.com/api/newsletter/subscribe",
-            {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                "x-vercel-forwarded-for": floodIp,
-              },
-              body: JSON.stringify({ email: "bad", locale: "en" }),
-            }
-          )
-        );
-        assert.equal(r.status, 400);
-      }
-      const seventhMem = await subscribePost(
-        new NextRequest("https://radar.aibuildon.com/api/newsletter/subscribe", {
+        const r = await worker.fetch("/api/newsletter/subscribe", {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            "x-vercel-forwarded-for": floodIp,
+            "cf-connecting-ip": floodIp,
           },
-          body: JSON.stringify({ email: "founder@example.com", locale: "en" }),
-        })
-      );
+          body: JSON.stringify({ email: "bad", locale: "en" }),
+        });
+        assert.equal(r.status, 400);
+      }
+      const seventhMem = await worker.fetch("/api/newsletter/subscribe", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": floodIp,
+        },
+        body: JSON.stringify({ email: "founder@example.com", locale: "en" }),
+      });
       assert.equal(seventhMem.status, 429);
 
-      // B. Cross-instance DB rate limit: simulate 6 Serverless cold starts (clearing memory Map each time!)
-      const mockDb = createMockNewsletterDb();
-      setDbForTests(mockDb);
+      const testD1 = createTestD1();
+      setD1ForTests(testD1.executor);
       const serverlessIp = "198.51.100.42";
 
       await withEnv({ RESEND_API_KEY: "re_test_db_rl" }, async () => {
-        const mock = installFetchMock(() => jsonResponse({ id: "confirm_rl" }));
+        const mock = installFetchMock(() =>
+          jsonResponse({ id: "confirm_rl" })
+        );
         try {
           for (let i = 0; i < 6; i++) {
             resetSubscribeRateLimitForTests();
-            const res = await subscribePost(
-              new NextRequest(
-                "https://radar.aibuildon.com/api/newsletter/subscribe",
-                {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    "x-vercel-forwarded-for": serverlessIp,
-                  },
-                  body: JSON.stringify({
-                    email: `victim-${i}@example.com`,
-                    locale: "en",
-                  }),
-                }
-              )
-            );
+            const res = await worker.fetch("/api/newsletter/subscribe", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "cf-connecting-ip": serverlessIp,
+              },
+              body: JSON.stringify({
+                email: `victim-${i}@example.com`,
+                locale: "en",
+              }),
+            });
             assert.equal(res.status, 200);
           }
 
-          // 7th attempt on a fresh cold-started Lambda (memory Map cleared) MUST still be blocked by PostgreSQL!
           resetSubscribeRateLimitForTests();
-          const seventhDb = await subscribePost(
-            new NextRequest(
-              "https://radar.aibuildon.com/api/newsletter/subscribe",
-              {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-vercel-forwarded-for": serverlessIp,
-                },
-                body: JSON.stringify({
-                  email: "victim-7@example.com",
-                  locale: "en",
-                }),
-              }
-            )
-          );
+          const seventhDb = await worker.fetch("/api/newsletter/subscribe", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": serverlessIp,
+            },
+            body: JSON.stringify({
+              email: "victim-7@example.com",
+              locale: "en",
+            }),
+          });
           assert.equal(seventhDb.status, 429);
           assert.deepEqual(await seventhDb.json(), {
             ok: false,
@@ -566,8 +524,9 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
       });
     });
 
-    it("executes full Double Opt-in lifecycle: pending -> 15m anti-bombing cooldown -> confirm activation -> idempotent double-click -> active locale sync -> re-subscribe confirmation", async () => {
-      const mockDb = createMockNewsletterDb([
+    it("executes full Double Opt-in lifecycle: pending -> 15m anti-bombing cooldown -> confirm activation -> idempotent scanner double-click -> active locale sync -> re-subscribe confirmation", async () => {
+      const testD1 = createTestD1();
+      await testD1.seedSubscribers([
         {
           id: "sub_former",
           email: "returning@founder.dev",
@@ -579,166 +538,148 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
           updatedAt: new Date("2026-11-20T00:00:00Z"),
         },
       ]);
-      setDbForTests(mockDb);
+      setD1ForTests(testD1.executor);
+      const worker = createTestWorkerHarness();
 
       await withEnv({ RESEND_API_KEY: "re_test_doi_flow" }, async () => {
         const mock = installFetchMock(() => jsonResponse({ id: "confirm_1" }));
         try {
-          // 1. Brand-new subscription -> writes status='pending', sends confirm email, returns confirmation_required
-          const resNew = await subscribePost(
-            new NextRequest(
-              "https://radar.aibuildon.com/api/newsletter/subscribe",
-              {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-vercel-forwarded-for": "203.0.113.50",
-                },
-                body: JSON.stringify({
-                  email: "  NewFounder@Indie.IO ",
-                  locale: "zh",
-                }),
-              }
-            )
-          );
+          const resNew = await worker.fetch("/api/newsletter/subscribe", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": "203.0.113.50",
+            },
+            body: JSON.stringify({
+              email: "  NewFounder@Indie.IO ",
+              locale: "zh",
+            }),
+          });
           assert.equal(resNew.status, 200);
           assert.deepEqual(await resNew.json(), {
             ok: true,
             status: "confirmation_required",
           });
 
-          const inserted = mockDb.rows.find(
-            (r) => r.email === "newfounder@indie.io"
+          const inserted = testD1.findSubscriberByEmail(
+            "newfounder@indie.io"
           )!;
           assert.ok(inserted);
           assert.equal(inserted.status, "pending");
           assert.equal(inserted.locale, "zh");
           assert.ok(inserted.confirmToken && inserted.confirmToken.length === 48);
-          assert.ok(inserted.confirmSentAt instanceof Date);
+          assert.ok(inserted.confirmSentAt?.endsWith("Z"));
           assert.equal(inserted.confirmedAt, null);
           assert.equal(mock.calls.length, 1);
 
           // 2. Immediate repeat submit within 15m cooldown -> 200 confirmation_required with ZERO extra Resend calls
           const firstConfirmToken = inserted.confirmToken!;
-          const resCooldown = await subscribePost(
-            new NextRequest(
-              "https://radar.aibuildon.com/api/newsletter/subscribe",
-              {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-vercel-forwarded-for": "203.0.113.51",
-                },
-                body: JSON.stringify({
-                  email: "newfounder@indie.io",
-                  locale: "zh",
-                }),
-              }
-            )
-          );
+          const resCooldown = await worker.fetch("/api/newsletter/subscribe", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": "203.0.113.51",
+            },
+            body: JSON.stringify({
+              email: "newfounder@indie.io",
+              locale: "zh",
+            }),
+          });
           assert.equal(resCooldown.status, 200);
           assert.equal(mock.calls.length, 1);
-          assert.equal(inserted.confirmToken, firstConfirmToken);
+          assert.equal(
+            testD1.findSubscriberByEmail("newfounder@indie.io")?.confirmToken,
+            firstConfirmToken
+          );
 
           // 3. After >15m cooldown -> rotates confirmToken and sends fresh confirmation email
-          inserted.confirmSentAt = new Date(
-            Date.now() - CONFIRM_RESEND_COOLDOWN_MS - 5_000
+          testD1.updateSubscriberConfirmSentAt(
+            "newfounder@indie.io",
+            new Date(Date.now() - CONFIRM_RESEND_COOLDOWN_MS - 5_000)
           );
-          const resAfterCooldown = await subscribePost(
-            new NextRequest(
-              "https://radar.aibuildon.com/api/newsletter/subscribe",
-              {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-vercel-forwarded-for": "203.0.113.52",
-                },
-                body: JSON.stringify({
-                  email: "newfounder@indie.io",
-                  locale: "zh",
-                }),
-              }
-            )
+          const resAfterCooldown = await worker.fetch(
+            "/api/newsletter/subscribe",
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "cf-connecting-ip": "203.0.113.52",
+              },
+              body: JSON.stringify({
+                email: "newfounder@indie.io",
+                locale: "zh",
+              }),
+            }
           );
           assert.equal(resAfterCooldown.status, 200);
           assert.equal(mock.calls.length, 2);
-          assert.notEqual(inserted.confirmToken, firstConfirmToken);
+          const rotated = testD1.findSubscriberByEmail("newfounder@indie.io")!;
+          assert.notEqual(rotated.confirmToken, firstConfirmToken);
 
           // 4. User clicks confirmation link -> activates status='active' & renders localized HTML with noindex
-          const latestConfirmToken = inserted.confirmToken!;
-          const confirmRes1 = await confirmGet(
-            new NextRequest(
-              `https://radar.aibuildon.com/api/newsletter/confirm?token=${latestConfirmToken}`
-            )
+          const latestConfirmToken = rotated.confirmToken!;
+          const confirmRes1 = await worker.fetch(
+            `/api/newsletter/confirm?token=${latestConfirmToken}`
           );
           assert.equal(confirmRes1.status, 200);
           const confirmHtml = await confirmRes1.text();
           assert.ok(confirmHtml.includes("早报订阅已确认激活"));
           assert.ok(confirmHtml.includes('content="noindex, nofollow"'));
-          const confirmedRow = mockDb.rows.find(
-            (r) => r.email === "newfounder@indie.io"
+          const confirmedRow = testD1.findSubscriberByEmail(
+            "newfounder@indie.io"
           )!;
           assert.equal(confirmedRow.status, "active");
-          assert.ok(confirmedRow.confirmedAt instanceof Date);
+          assert.ok(confirmedRow.confirmedAt?.endsWith("Z"));
 
           // 5. Email scanner / user double-clicks same confirm link -> idempotent 200 OK
-          const confirmRes2 = await confirmGet(
-            new NextRequest(
-              `https://radar.aibuildon.com/api/newsletter/confirm?token=${latestConfirmToken}`
-            )
+          const confirmRes2 = await worker.fetch(
+            `/api/newsletter/confirm?token=${latestConfirmToken}`
           );
           assert.equal(confirmRes2.status, 200);
 
           // 6. Active subscriber submits again with new locale (zh -> ja) -> stays active, updates locale, 0 emails sent
-          const resActiveDup = await subscribePost(
-            new NextRequest(
-              "https://radar.aibuildon.com/api/newsletter/subscribe",
-              {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-vercel-forwarded-for": "203.0.113.53",
-                },
-                body: JSON.stringify({
-                  email: "newfounder@indie.io",
-                  locale: "ja",
-                }),
-              }
-            )
-          );
+          const resActiveDup = await worker.fetch("/api/newsletter/subscribe", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": "203.0.113.53",
+            },
+            body: JSON.stringify({
+              email: "newfounder@indie.io",
+              locale: "ja",
+            }),
+          });
           assert.equal(resActiveDup.status, 200);
           assert.deepEqual(await resActiveDup.json(), {
             ok: true,
             status: "already_subscribed",
           });
-          assert.equal(inserted.status, "active");
-          assert.equal(inserted.locale, "ja");
+          const updatedLocaleRow = testD1.findSubscriberByEmail(
+            "newfounder@indie.io"
+          )!;
+          assert.equal(updatedLocaleRow.status, "active");
+          assert.equal(updatedLocaleRow.locale, "ja");
           assert.equal(mock.calls.length, 2);
 
           // 7. Previously unsubscribed user re-subscribes -> requires Double Opt-in confirmation & rotates unsub token
-          const resRe = await subscribePost(
-            new NextRequest(
-              "https://radar.aibuildon.com/api/newsletter/subscribe",
-              {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-vercel-forwarded-for": "203.0.113.54",
-                },
-                body: JSON.stringify({
-                  email: "returning@founder.dev",
-                  locale: "zh-TW",
-                }),
-              }
-            )
-          );
+          const resRe = await worker.fetch("/api/newsletter/subscribe", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": "203.0.113.54",
+            },
+            body: JSON.stringify({
+              email: "returning@founder.dev",
+              locale: "zh-TW",
+            }),
+          });
           assert.equal(resRe.status, 200);
           assert.deepEqual(await resRe.json(), {
             ok: true,
             status: "confirmation_required",
           });
-          const returning = mockDb.rows.find(
-            (r) => r.email === "returning@founder.dev"
+          const returning = testD1.findSubscriberByEmail(
+            "returning@founder.dev"
           )!;
           assert.equal(returning.status, "pending");
           assert.equal(returning.locale, "zh-TW");
@@ -754,7 +695,8 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
       const expiredSentAt = new Date(
         Date.now() - CONFIRM_TOKEN_TTL_MS - 60_000
       );
-      const mockDb = createMockNewsletterDb([
+      const testD1 = createTestD1();
+      await testD1.seedSubscribers([
         {
           id: "sub_expired",
           email: "expired@founder.io",
@@ -768,73 +710,61 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
           updatedAt: expiredSentAt,
         },
       ]);
-      setDbForTests(mockDb);
+      setD1ForTests(testD1.executor);
+      const worker = createTestWorkerHarness();
 
-      // Invalid hex token -> 400
-      const badTokenRes = await confirmGet(
-        new NextRequest(
-          "https://radar.aibuildon.com/api/newsletter/confirm?token=bad-token",
-          { headers: { "accept-language": "en-US,en;q=0.9" } }
-        )
+      const badTokenRes = await worker.fetch(
+        "/api/newsletter/confirm?token=bad-token",
+        { headers: { "accept-language": "en-US,en;q=0.9" } }
       );
       assert.equal(badTokenRes.status, 400);
       assert.equal(CJK_RE.test(await badTokenRes.text()), false);
 
-      // Expired >48h token -> 400 & remains pending
-      const expiredRes = await confirmGet(
-        new NextRequest(
-          `https://radar.aibuildon.com/api/newsletter/confirm?token=${VALID_CONFIRM_TOKEN}`
-        )
+      const expiredRes = await worker.fetch(
+        `/api/newsletter/confirm?token=${VALID_CONFIRM_TOKEN}`
       );
       assert.equal(expiredRes.status, 400);
-      assert.equal(
-        mockDb.rows.find((r) => r.id === "sub_expired")?.status,
-        "pending"
-      );
+      assert.equal(testD1.findSubscriberById("sub_expired")?.status, "pending");
 
-      // Without RESEND_API_KEY -> saves as pending_mailer with 0 external HTTP calls
-      const noMailerSub = await subscribePost(
-        new NextRequest("https://radar.aibuildon.com/api/newsletter/subscribe", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-vercel-forwarded-for": "203.0.113.99",
-          },
-          body: JSON.stringify({ email: "offline@founder.dev", locale: "en" }),
-        })
-      );
+      const noMailerSub = await worker.fetch("/api/newsletter/subscribe", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.99",
+        },
+        body: JSON.stringify({ email: "offline@founder.dev", locale: "en" }),
+      });
       assert.equal(noMailerSub.status, 200);
       assert.deepEqual(await noMailerSub.json(), {
         ok: true,
         status: "pending_mailer",
       });
       assert.equal(
-        mockDb.rows.find((r) => r.email === "offline@founder.dev")?.status,
+        testD1.findSubscriberByEmail("offline@founder.dev")?.status,
         "pending"
       );
     });
   });
 
-  describe("4. Unsubscribe API (GET & POST /api/newsletter/unsubscribe)", () => {
-    it("unsubscribes active users, clears confirmToken so old confirm links cannot re-activate, and handles missing DB / errors", async () => {
-      const badTokenGet = await unsubscribeGet(
-        new NextRequest(
-          "https://radar.aibuildon.com/api/newsletter/unsubscribe?token=not-hex"
-        )
+  describe("4. Unsubscribe Hono API (GET & RFC 8058 POST /api/newsletter/unsubscribe)", () => {
+    it("unsubscribes active users, clears confirm_token so old confirm links cannot re-activate, and handles missing D1 / errors", async () => {
+      const worker = createTestWorkerHarness();
+
+      const badTokenGet = await worker.fetch(
+        "/api/newsletter/unsubscribe?token=not-hex"
       );
       assert.equal(badTokenGet.status, 200);
 
-      const noDbPost = await unsubscribePost(
-        new NextRequest(
-          `https://radar.aibuildon.com/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`,
-          { method: "POST" }
-        )
+      const noDbPost = await worker.fetch(
+        `/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`,
+        { method: "POST" }
       );
       assert.equal(noDbPost.status, 503);
       assert.deepEqual(await noDbPost.json(), { ok: false });
 
       const now = new Date();
-      const mockDb = createMockNewsletterDb([
+      const testD1 = createTestD1();
+      await testD1.seedSubscribers([
         {
           id: "u_zh",
           email: "zh@founder.cn",
@@ -859,46 +789,40 @@ describe("Newsletter Double Opt-in, DB Rate Limiting, Batch Broadcast & API Rout
           updatedAt: now,
         },
       ]);
-      setDbForTests(mockDb);
+      setD1ForTests(testD1.executor);
 
-      const okGet = await unsubscribeGet(
-        new NextRequest(
-          `https://radar.aibuildon.com/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`
-        )
+      const okGet = await worker.fetch(
+        `/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`
       );
       assert.equal(okGet.status, 200);
       assert.ok((await okGet.text()).includes("已成功退订早报"));
-      const unsubRow = mockDb.rows.find((r) => r.id === "u_zh")!;
+      const unsubRow = testD1.findSubscriberById("u_zh")!;
       assert.equal(unsubRow.status, "unsubscribed");
       assert.equal(unsubRow.confirmToken, null);
 
-      // Old confirmation link must no longer re-activate an unsubscribed user
-      const staleConfirm = await confirmGet(
-        new NextRequest(
-          `https://radar.aibuildon.com/api/newsletter/confirm?token=${VALID_CONFIRM_TOKEN}`
-        )
+      const staleConfirm = await worker.fetch(
+        `/api/newsletter/confirm?token=${VALID_CONFIRM_TOKEN}`
       );
       assert.equal(staleConfirm.status, 400);
-      assert.equal(unsubRow.status, "unsubscribed");
+      assert.equal(
+        testD1.findSubscriberById("u_zh")?.status,
+        "unsubscribed"
+      );
 
-      const okPost = await unsubscribePost(
-        new NextRequest(
-          `https://radar.aibuildon.com/api/newsletter/unsubscribe?token=${VALID_TOKEN_B}`,
-          { method: "POST" }
-        )
+      const okPost = await worker.fetch(
+        `/api/newsletter/unsubscribe?token=${VALID_TOKEN_B}`,
+        { method: "POST" }
       );
       assert.equal(okPost.status, 200);
       assert.deepEqual(await okPost.json(), { ok: true });
       assert.equal(
-        mockDb.rows.find((r) => r.id === "u_ja")?.status,
+        testD1.findSubscriberById("u_ja")?.status,
         "unsubscribed"
       );
 
-      setDbForTests(createMockNewsletterDb([], { throwOnQuery: true }));
-      const errGet = await unsubscribeGet(
-        new NextRequest(
-          `https://radar.aibuildon.com/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`
-        )
+      setD1ForTests(createTestD1({ throwOnQuery: true }).executor);
+      const errGet = await worker.fetch(
+        `/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`
       );
       assert.equal(errGet.status, 503);
       assert.ok((await errGet.text()).includes("Temporary Error"));

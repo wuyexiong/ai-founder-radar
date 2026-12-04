@@ -1,9 +1,9 @@
-import { timingSafeEqual } from "node:crypto";
 import { isPlausibleArchiveDate, LOCALES } from "@/i18n/config";
 import {
   isValidSourcePlatform,
-  isValidTopicSlug,
   matchCanonicalTopics,
+  SOURCE_PLATFORMS,
+  TOPIC_SLUGS,
   type TopicMatchCandidate,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
@@ -12,26 +12,56 @@ import type { SourcePlatform } from "@/types/signal";
 
 export const SIGNALS_CORPUS_CACHE_TAG = "signals-corpus";
 
-export function isAuthorizedRevalidateToken(
-  authHeader: string | null,
+const textEncoder = new TextEncoder();
+
+interface SubtleCryptoWithTimingSafeEqual extends SubtleCrypto {
+  timingSafeEqual?: (a: ArrayBufferView, b: ArrayBufferView) => boolean;
+}
+
+/**
+ * Cross-runtime constant-time Bearer token check:
+ * 1. Hashes both `provided` and `expectedSecret` via Web Crypto `SHA-256` to fixed 32-byte digests
+ *    (eliminating secret-length timing side-channels on unequal-length inputs);
+ * 2. Uses `crypto.subtle.timingSafeEqual` natively on Cloudflare `workerd`, falling back to a
+ *    fixed 32-byte bitwise XOR accumulator in Node 24 unit tests (zero `node:crypto` / `Buffer`).
+ */
+export async function isAuthorizedRevalidateToken(
+  authHeader: string | null | undefined,
   expectedSecret: string | undefined
-): boolean {
+): Promise<boolean> {
   const secret = expectedSecret?.trim();
   if (!secret || !authHeader) return false;
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  if (!match) return false;
+  if (!match || !match[1]) return false;
   const provided = match[1].trim();
+  if (!provided) return false;
 
-  const a = Buffer.from(provided, "utf8");
-  const b = Buffer.from(secret, "utf8");
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+  const [providedBuf, expectedBuf] = await Promise.all([
+    crypto.subtle.digest("SHA-256", textEncoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", textEncoder.encode(secret)),
+  ]);
+
+  const a = new Uint8Array(providedBuf);
+  const b = new Uint8Array(expectedBuf);
+  if (a.byteLength !== 32 || b.byteLength !== 32) return false;
+
+  const subtle = crypto.subtle as SubtleCryptoWithTimingSafeEqual;
+  if (typeof subtle.timingSafeEqual === "function") {
+    return subtle.timingSafeEqual(a, b);
+  }
+
+  let diff = 0;
+  for (let i = 0; i < 32; i += 1) {
+    diff |= a[i]! ^ b[i]!;
+  }
+  return diff === 0;
 }
 
 export interface TargetedHubSlugs {
   topics?: readonly string[];
   sources?: readonly string[];
   dateKeys?: readonly string[];
+  signalShardCount?: number;
 }
 
 export function collectTouchedHubSlugs(
@@ -55,36 +85,41 @@ export function collectTouchedHubSlugs(
   };
 }
 
-export function collectRevalidatePaths(
+/**
+ * Collects ONLY dynamic Worker-served paths for `caches.default` and daily Cloudflare Zone Purge:
+ * - Excludes Astro SSG Static Assets (`/[locale]`, `/[locale]/about`, `/[locale]/privacy`,
+ *   `/[locale]/topic/*`, `/[locale]/source/*`), which update atomically on `wrangler deploy`;
+ * - Includes today/previous/`dateKeys` dynamic daily archives, `llms*.txt`, RSS `feed.xml`,
+ *   and active sitemap shards `signals-{0..N}.xml`.
+ */
+export function collectDynamicRevalidatePaths(
   dateKey?: string | null,
   previousDateKey?: string | null,
-  hubTargets?: TargetedHubSlugs
+  options?: TargetedHubSlugs
 ): string[] {
+  const shardCount = Math.max(
+    1,
+    Math.min(10, Math.floor(options?.signalShardCount ?? 1))
+  );
+
   const paths = new Set<string>([
     "/sitemap.xml",
     "/sitemaps/core.xml",
     "/sitemaps/hubs.xml",
     "/sitemaps/daily.xml",
-    "/sitemaps/signals-0.xml",
     "/llms.txt",
     "/llms-full.txt",
   ]);
 
-  const validTopics = (hubTargets?.topics ?? []).filter((t): t is TopicSlug =>
-    isValidTopicSlug(t)
-  );
-  const validSources = (hubTargets?.sources ?? []).filter(
-    (s): s is SourcePlatform => isValidSourcePlatform(s)
-  );
-  const validExtraDates = (hubTargets?.dateKeys ?? [])
+  for (let i = 0; i < shardCount; i += 1) {
+    paths.add(`/sitemaps/signals-${i}.xml`);
+  }
+
+  const validExtraDates = (options?.dateKeys ?? [])
     .filter((d): d is string => isPlausibleArchiveDate(d))
     .slice(0, 30);
 
   for (const loc of LOCALES) {
-    paths.add(`/${loc}`);
-    paths.add(`/${loc}/feed.xml`);
-    paths.add(`/${loc}/llms.txt`);
-    paths.add(`/${loc}/llms-full.txt`);
     if (isPlausibleArchiveDate(dateKey)) {
       paths.add(`/${loc}/daily/${dateKey}`);
     }
@@ -94,17 +129,41 @@ export function collectRevalidatePaths(
     for (const extraDate of validExtraDates) {
       paths.add(`/${loc}/daily/${extraDate}`);
     }
-    for (const slug of validTopics) {
-      paths.add(`/${loc}/topic/${slug}`);
-    }
-    for (const platform of validSources) {
-      paths.add(`/${loc}/source/${platform}`);
-    }
+    paths.add(`/${loc}/feed.xml`);
+    paths.add(`/${loc}/llms.txt`);
+    paths.add(`/${loc}/llms-full.txt`);
   }
 
   return Array.from(paths);
 }
 
+/**
+ * Alias preserved for callers expecting `collectRevalidatePaths` — returns dynamic Worker-cached paths.
+ */
+export const collectRevalidatePaths = collectDynamicRevalidatePaths;
+
+/**
+ * One-time cutover purge helper: returns all 4 localized homepages + 80 canonical Topic/Source Hub paths
+ * to clear legacy `s-maxage=43200` Worker HTML responses from Cloudflare's outer CDN on cutover day.
+ */
+export function collectStaticCutoverPurgePaths(): string[] {
+  const paths: string[] = [];
+  for (const loc of LOCALES) {
+    paths.push(`/${loc}`);
+    for (const slug of TOPIC_SLUGS) {
+      paths.push(`/${loc}/topic/${slug}`);
+    }
+    for (const platform of SOURCE_PLATFORMS) {
+      paths.push(`/${loc}/source/${platform}`);
+    }
+  }
+  return paths;
+}
+
+/**
+ * IndexNow search engine notification list:
+ * Retains 4 localized SSG homepages, today's archive, touched Topic/Source Hubs, and top signal details.
+ */
 export function buildIndexNowUrlList(params: {
   siteUrl: string;
   dateKey: string;
@@ -180,17 +239,16 @@ export interface BuildEdgeWarmupUrlsParams {
   dateKey?: string | null;
   hubTargets?: TargetedHubSlugs;
   items?: ReadonlyArray<EdgeWarmupItemCandidate>;
+  signalShardCount?: number;
   maxTopSignals?: number;
   maxUrls?: number;
 }
 
 /**
- * 构建发刊后的分级边缘缓存预热 URL 清单（按核心流量与抓取优先级排序，并严格限制总请求数）：
- * 1. 4 语种首页
- * 2. 4 语种当日归档
- * 3. 本次受影响的 Topic / Source Hub
- * 4. Sitemap 索引与 4 个分片、`/llms.txt`、4 语种 RSS Feed
- * 5. 今日高分信号详情页（按 `score` 降序取前 N 条，优先覆盖 `en`/`zh` 再覆盖 `zh-TW`/`ja`）
+ * Post-deploy dynamic edge cache warmup URL builder:
+ * Strictly excludes 0ms Static Assets (`/[locale]` homepages and Topic/Source Hubs),
+ * dedicating 100% of warmup budget to dynamic `/[locale]/daily/[date]`, XML sitemaps,
+ * `llms*.txt`, RSS feeds, and today's top `/[locale]/signal/[id]` SSR pages.
  */
 export function buildEdgeWarmupUrls(
   params: BuildEdgeWarmupUrlsParams
@@ -202,6 +260,15 @@ export function buildEdgeWarmupUrls(
 
   const maxTopSignals = Math.max(0, Math.floor(params.maxTopSignals ?? 16));
   const maxUrls = Math.max(1, Math.floor(params.maxUrls ?? 160));
+  const shardCount = Math.max(
+    1,
+    Math.min(
+      10,
+      Math.floor(
+        params.signalShardCount ?? params.hubTargets?.signalShardCount ?? 1
+      )
+    )
+  );
   const urls: string[] = [];
   const seen = new Set<string>();
   const addUrl = (url: string) => {
@@ -210,52 +277,33 @@ export function buildEdgeWarmupUrls(
     urls.push(url);
   };
 
-  // 1. 4 语种首页
-  for (const loc of LOCALES) {
-    addUrl(`${base}/${loc}`);
-  }
-
-  // 2. 4 语种当日归档
+  // 1. 4-locale dynamic daily archive
   if (isPlausibleArchiveDate(params.dateKey)) {
     for (const loc of LOCALES) {
       addUrl(`${base}/${loc}/daily/${params.dateKey}`);
     }
   }
 
-  // 3. 本次受影响的 Topic / Source Hub
-  const validTopics = (params.hubTargets?.topics ?? []).filter((t): t is TopicSlug =>
-    isValidTopicSlug(t)
-  );
-  const validSources = (params.hubTargets?.sources ?? []).filter(
-    (s): s is SourcePlatform => isValidSourcePlatform(s)
-  );
-  for (const slug of validTopics) {
-    for (const loc of LOCALES) {
-      addUrl(`${base}/${loc}/topic/${slug}`);
-    }
-  }
-  for (const platform of validSources) {
-    for (const loc of LOCALES) {
-      addUrl(`${base}/${loc}/source/${platform}`);
-    }
-  }
-
-  // 4. Sitemaps + llms.txt + 4 语种 Feed
+  // 2. Dynamic Sitemaps + llms*.txt + 4-locale RSS Feeds
   for (const path of [
     "/sitemap.xml",
     "/sitemaps/core.xml",
     "/sitemaps/hubs.xml",
     "/sitemaps/daily.xml",
-    "/sitemaps/signals-0.xml",
-    "/llms.txt",
   ]) {
     addUrl(`${base}${path}`);
   }
+  for (let i = 0; i < shardCount; i += 1) {
+    addUrl(`${base}/sitemaps/signals-${i}.xml`);
+  }
+  addUrl(`${base}/llms.txt`);
+  addUrl(`${base}/llms-full.txt`);
   for (const loc of LOCALES) {
     addUrl(`${base}/${loc}/feed.xml`);
+    addUrl(`${base}/${loc}/llms.txt`);
   }
 
-  // 5. 今日高分信号详情页（优先 en / zh，再 zh-TW / ja）
+  // 3. Today's top signal detail pages (prioritize en / zh, then zh-TW / ja)
   if (maxTopSignals > 0 && params.items && params.items.length > 0) {
     const validTopSignals = params.items
       .filter(
@@ -353,7 +401,7 @@ export async function warmEdgeCacheUrls(params: {
       try {
         const res = await fetchImpl(targetUrl, {
           method: "GET",
-          headers: { "User-Agent": "AIFounderRadar-EdgeWarmer/1.0" },
+          headers: { "User-Agent": "AIFounderRadar-EdgeWarmer/2.0" },
           signal: AbortSignal.timeout(requestTimeoutMs),
         });
         await res.arrayBuffer().catch(() => undefined);
@@ -366,7 +414,11 @@ export async function warmEdgeCacheUrls(params: {
         failed += 1;
       }
 
-      if (delayMs > 0 && nextIdx < cleanUrls.length && nowFn() - startedAt < totalBudgetMs) {
+      if (
+        delayMs > 0 &&
+        nextIdx < cleanUrls.length &&
+        nowFn() - startedAt < totalBudgetMs
+      ) {
         await sleepFn(delayMs);
       }
     }

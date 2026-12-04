@@ -1,0 +1,162 @@
+---
+import type { Locale } from "@/i18n/config";
+import { getDictionary } from "@/i18n/dictionaries";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  locale: Locale;
+  activeDocPage?: "about" | "privacy";
+  llmsHref?: string;
+  markdownTwinHref?: string;
+  feedbackPlacement?: string;
+  marginTopClass?: string;
+}
+
+const {
+  locale,
+  activeDocPage,
+  llmsHref = "/llms.txt",
+  markdownTwinHref,
+  feedbackPlacement = "footer",
+  marginTopClass = "mt-10",
+} = Astro.props;
+
+const dict = getDictionary(locale);
+---
+
+<footer
+  class={`${marginTopClass} border-t border-slate-200/80 pt-6 pb-10 text-center text-xs text-slate-400 dark:border-slate-800/80 dark:text-slate-500`}
+>
+  <div
+    class="mb-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 font-medium text-slate-500 dark:text-slate-400"
+  >
+    <a
+      href={`/${locale}/about`}
+      aria-current={activeDocPage === "about" ? "page" : undefined}
+      class={cn(
+        "transition-colors hover:text-blue-600 dark:hover:text-blue-400",
+        activeDocPage === "about" &&
+          "font-semibold text-slate-900 dark:text-white"
+      )}
+    >
+      {dict.footer.aboutLabel}
+    </a>
+    <span class="text-slate-300 dark:text-slate-700">·</span>
+    <a
+      href={`/${locale}/privacy`}
+      aria-current={activeDocPage === "privacy" ? "page" : undefined}
+      class={cn(
+        "transition-colors hover:text-blue-600 dark:hover:text-blue-400",
+        activeDocPage === "privacy" &&
+          "font-semibold text-slate-900 dark:text-white"
+      )}
+    >
+      {dict.footer.privacyLabel}
+    </a>
+    <span class="text-slate-300 dark:text-slate-700">·</span>
+    <button
+      type="button"
+      data-open-feedback={feedbackPlacement}
+      class="inline-flex items-center gap-1 transition-colors hover:text-blue-600 cursor-pointer dark:hover:text-blue-400"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        class="h-3.5 w-3.5"
+      >
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        <path d="M12 7v6" />
+        <path d="M9 10h6" />
+      </svg>
+      <span>{dict.feedback.footerLabel}</span>
+    </button>
+    <span class="text-slate-300 dark:text-slate-700">·</span>
+    <a
+      href={`/${locale}/feed.xml`}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex items-center gap-1 transition-colors hover:text-orange-600 dark:hover:text-orange-400"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        class="h-3.5 w-3.5"
+      >
+        <path d="M4 11a9 9 0 0 1 9 9" />
+        <path d="M4 4a16 16 0 0 1 16 16" />
+        <circle cx="5" cy="19" r="1" />
+      </svg>
+      <span>{dict.footer.rssLabel}</span>
+    </a>
+    <span class="text-slate-300 dark:text-slate-700">·</span>
+    <a
+      href="/sitemap.xml"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+    >
+      {dict.footer.sitemapLabel}
+    </a>
+    <span class="text-slate-300 dark:text-slate-700">·</span>
+    <a
+      href={llmsHref}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="font-mono transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+    >
+      {dict.footer.llmsLabel}
+    </a>
+    {
+      markdownTwinHref && (
+        <>
+          <span class="text-slate-300 dark:text-slate-700">·</span>
+          <a
+            href={markdownTwinHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="font-mono transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+          >
+            {dict.signalDetail.markdownTwinLabel}
+          </a>
+        </>
+      )
+    }
+    <span class="text-slate-300 dark:text-slate-700">·</span>
+    <a
+      href="https://github.com/wuyexiong/ai-founder-radar"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex items-center gap-1 transition-colors hover:text-slate-900 dark:hover:text-white"
+    >
+      <span>{dict.footer.githubLabel}</span>
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        class="h-3 w-3"
+      >
+        <path d="M15 3h6v6" />
+        <path d="M10 14 21 3" />
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+      </svg>
+    </a>
+  </div>
+  <p>{dict.footer.copyright}</p>
+</footer>

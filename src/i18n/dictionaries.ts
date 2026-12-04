@@ -263,7 +263,7 @@ const EN_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `Scanned ${scanned} raw posts · Curated ${selected} high-signal cards`,
     estReadTime: (mins) => `~${mins} min read`,
-    storageCloud: "● Live Cloud PostgreSQL",
+    storageCloud: "● Live Edge D1",
     storageLocal: "● Local Demo Mode (Configure .env.local for Cloud DB)",
     editorialPrefix: "Daily Pulse: ",
   },
@@ -603,7 +603,7 @@ const ZH_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `已扫描 ${scanned} 条海外一手信号 · 精选 ${selected} 条商业卡片`,
     estReadTime: (mins) => `预计 ${mins} 分钟刷完`,
-    storageCloud: "● 云端 PostgreSQL 实时库",
+    storageCloud: "● 云端 D1 实时库",
     storageLocal: "● 本地精选样本模式（配好 .env.local 自动切云端）",
     editorialPrefix: "今日风向速览：",
   },
@@ -934,7 +934,7 @@ const ZH_TW_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `已掃描 ${scanned} 則海外一手信號 · 精選 ${selected} 則商業卡片`,
     estReadTime: (mins) => `預計 ${mins} 分鐘讀完`,
-    storageCloud: "● 雲端 PostgreSQL 即時資料庫",
+    storageCloud: "● 雲端 D1 即時資料庫",
     storageLocal: "● 本機精選樣本模式（設定 .env.local 自動切換雲端）",
     editorialPrefix: "今日風向速覽：",
   },
@@ -1265,7 +1265,7 @@ const JA_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `海外一次情報 ${scanned} 件をスキャン · ${selected} 件の厳選ビジネスカード`,
     estReadTime: (mins) => `約 ${mins} 分で読了`,
-    storageCloud: "● クラウド PostgreSQL 稼働中",
+    storageCloud: "● クラウド D1 稼働中",
     storageLocal: "● ローカル厳選サンプル（.env.local 設定でクラウド接続）",
     editorialPrefix: "本日のトレンド総括：",
   },

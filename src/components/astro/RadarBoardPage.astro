@@ -1,0 +1,312 @@
+---
+import Footer from "@/components/astro/Footer.astro";
+import Header from "@/components/astro/Header.astro";
+import HubBenchmarkTable from "@/components/astro/HubBenchmarkTable.astro";
+import HubDirectorySection from "@/components/astro/HubDirectorySection.astro";
+import Sidebar from "@/components/astro/Sidebar.astro";
+import { BoardFilterIsland } from "@/components/islands/BoardFilterIsland";
+import { FeedbackModal } from "@/components/islands/FeedbackModal";
+import { XShareModal } from "@/components/islands/XShareModal";
+import {
+  buildLocalePath,
+  getSiteUrl,
+  LOCALES,
+  type Locale,
+} from "@/i18n/config";
+import { getDictionary } from "@/i18n/dictionaries";
+import {
+  buildBoardIslandCopy,
+  buildFeedbackIslandCopy,
+  buildXShareIslandCopy,
+} from "@/i18n/island-copy";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { resolveTurnstileSiteKey } from "@/lib/runtime-env";
+import type { PageSeoMetadata } from "@/lib/seo";
+import {
+  type RadarPagePayload,
+  trimRadarPayloadForClient,
+} from "@/lib/signals-repo";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  payload: RadarPagePayload;
+  seo: PageSeoMetadata;
+  jsonLd: Record<string, unknown>;
+  env?: Record<string, unknown> | null;
+}
+
+const { payload, seo, jsonLd, env } = Astro.props;
+const {
+  locale,
+  isArchiveRoute = false,
+  availableDates,
+  activeDate,
+  overview,
+  items,
+  weeklyRevenueLeaders,
+  tools,
+  storageMode,
+  hub,
+  hubDirectory,
+} = payload;
+
+const dict = getDictionary(locale);
+const latestDate = availableDates[0];
+const isHubPage = Boolean(hub);
+const turnstileSiteKey = resolveTurnstileSiteKey(env);
+const siteUrl = getSiteUrl(env);
+
+const switcherHrefs = Object.fromEntries(
+  LOCALES.map((loc) => [
+    loc,
+    hub
+      ? `/${loc}/${hub.kind}/${hub.slug}`
+      : buildLocalePath(loc, activeDate, latestDate),
+  ])
+) as Record<Locale, string>;
+
+const trimmed = trimRadarPayloadForClient(payload);
+const boardCopy = buildBoardIslandCopy(locale);
+const feedbackCopy = buildFeedbackIslandCopy(locale);
+const xShareCopy = buildXShareIslandCopy(locale);
+
+const hubTableRows = hub
+  ? [...items]
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return b.dateKey.localeCompare(a.dateKey);
+      })
+      .slice(0, 8)
+  : [];
+
+const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
+const showStorageBadge = storageMode === "d1" || isDev;
+---
+
+<BaseLayout locale={locale} seo={seo} jsonLd={jsonLd} env={env}>
+  <div
+    data-active-date={activeDate}
+    class="min-h-screen bg-[#F8FAFC] text-slate-900 transition-colors dark:bg-[#090D16] dark:text-slate-100"
+  >
+    <Header
+      locale={locale}
+      variant={isHubPage ? "hub" : "board"}
+      maxWidthClass="max-w-[1240px]"
+      switcherHrefs={switcherHrefs}
+      activeDate={activeDate}
+      availableDates={availableDates}
+      centerBackHref={isHubPage ? `/${locale}` : undefined}
+      centerBackLabel={isHubPage ? dict.hub.backToLatest : undefined}
+      feedbackPlacement="header"
+    />
+
+    {/* Compact single-line overview bar / Hub breadcrumb bar */}
+    <div
+      class="border-b border-slate-200/80 bg-white/60 dark:border-slate-800/70 dark:bg-[#111827]/50"
+    >
+      <div
+        class="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6"
+      >
+        {
+          hub ? (
+            <nav
+              aria-label="Breadcrumb"
+              class="flex flex-wrap items-center gap-1.5 text-slate-500 dark:text-slate-400"
+            >
+              <a
+                href={`/${locale}`}
+                class="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+              >
+                {dict.hub.breadcrumbHome}
+              </a>
+              <span>/</span>
+              <span>
+                {hub.kind === "topic"
+                  ? dict.hub.breadcrumbTopics
+                  : dict.hub.breadcrumbSources}
+              </span>
+              <span>/</span>
+              <span class="font-semibold text-slate-900 dark:text-white">
+                {hub.label}
+              </span>
+              <span class="hidden text-slate-300 sm:inline dark:text-slate-700">
+                |
+              </span>
+              <span class="hidden font-mono text-[11px] sm:inline">
+                {dict.hub.updatedAt(hub.latestDateKey)}
+              </span>
+            </nav>
+          ) : (
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
+              <span class="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white tabular-nums">
+                <span class="h-2 w-2 rounded-full bg-emerald-500" />
+                {dict.overview.scannedSummary(
+                  overview.scannedCount,
+                  items.length
+                )}
+              </span>
+              <span class="hidden text-slate-300 sm:inline dark:text-slate-700">
+                |
+              </span>
+              <span class="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 tabular-nums">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  class="h-3.5 w-3.5"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                {dict.overview.estReadTime(overview.estimatedReadMinutes)}
+              </span>
+            </div>
+          )
+        }
+
+        {
+          showStorageBadge && (
+            <div class="flex items-center gap-2">
+              <span
+                class={cn(
+                  "rounded px-2 py-0.5 text-[11px] font-medium",
+                  storageMode === "d1"
+                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                    : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                )}
+              >
+                {storageMode === "d1"
+                  ? dict.overview.storageCloud
+                  : dict.overview.storageLocal}
+              </span>
+            </div>
+          )
+        }
+      </div>
+    </div>
+
+    <main class="mx-auto max-w-[1240px] px-4 py-5 sm:px-6">
+      {
+        hub ? (
+          <section class="mb-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#111827]">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="max-w-3xl">
+                <h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white">
+                  {hub.h1}
+                </h1>
+                <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                  {hub.description}
+                </p>
+              </div>
+              <a
+                href={`/${locale}`}
+                class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {dict.hub.backToLatest}
+              </a>
+            </div>
+
+            <div class="mt-3.5 flex flex-wrap items-center gap-2 text-xs font-medium tabular-nums">
+              <span class="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                <span class="h-1.5 w-1.5 rounded-full bg-blue-500" />
+                {dict.hub.statsSignals(hub.totalSignals)}
+              </span>
+              {hub.revenueCount > 0 && (
+                <span class="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                  {dict.hub.statsRevenue(hub.revenueCount)}
+                </span>
+              )}
+              {hub.painPointCount > 0 && (
+                <span class="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                  {dict.hub.statsPainPoints(hub.painPointCount)}
+                </span>
+              )}
+              {hub.avgScore > 0 && (
+                <span class="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1 font-mono text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                  {dict.hub.statsAvgScore(hub.avgScore.toFixed(1))}
+                </span>
+              )}
+            </div>
+
+            <HubBenchmarkTable
+              locale={locale}
+              hubLabel={hub.label}
+              rows={hubTableRows}
+            />
+          </section>
+        ) : (
+          <>
+            <h1 class="sr-only">
+              {dict.overview.headingSrOnly(activeDate)}
+            </h1>
+
+            {overview.summaryNote && (
+              <div class="mb-4 rounded-xl border border-blue-200/80 bg-blue-50/60 px-4 py-2.5 text-[13.5px] text-slate-700 dark:border-blue-500/20 dark:bg-blue-950/25 dark:text-slate-300">
+                <span class="font-semibold text-blue-700 dark:text-blue-400">
+                  {dict.overview.editorialPrefix}
+                </span>
+                {overview.summaryNote}
+              </div>
+            )}
+          </>
+        )
+      }
+
+      <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        <div class="lg:col-span-8">
+          <BoardFilterIsland
+            client:idle
+            locale={locale}
+            activeDate={activeDate}
+            latestDate={latestDate}
+            isArchiveRoute={isArchiveRoute}
+            hubKind={hub?.kind}
+            hubSlug={hub?.slug}
+            items={trimmed.items}
+            extraLinkItems={trimmed.weeklyRevenueLeaders ?? []}
+            copy={boardCopy}
+            turnstileSiteKey={turnstileSiteKey}
+            siteUrl={siteUrl}
+          />
+        </div>
+
+        <Sidebar
+          locale={locale}
+          items={items}
+          weeklyRevenueLeaders={weeklyRevenueLeaders}
+          tools={tools}
+          isHubPage={isHubPage}
+          isArchiveRoute={isArchiveRoute}
+          turnstileSiteKey={turnstileSiteKey}
+        />
+      </div>
+
+      <HubDirectorySection
+        locale={locale}
+        hubDirectory={hubDirectory}
+        activeHubKind={hub?.kind}
+        activeHubSlug={hub?.slug}
+      />
+
+      <Footer locale={locale} feedbackPlacement="footer" />
+    </main>
+
+    <FeedbackModal
+      client:idle
+      locale={locale}
+      copy={feedbackCopy}
+      turnstileSiteKey={turnstileSiteKey}
+    />
+    <XShareModal
+      client:idle
+      locale={locale}
+      copy={xShareCopy}
+      siteUrl={siteUrl}
+    />
+  </div>
+</BaseLayout>

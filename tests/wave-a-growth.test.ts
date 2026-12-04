@@ -1,22 +1,15 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it } from "node:test";
-import { NextRequest } from "next/server";
-import {
-  GET as getRssFeed,
-  generateStaticParams as generateRssStaticParams,
-} from "../src/app/(localized)/[locale]/feed.xml/route";
-import { generateMetadata as generateHomeMetadata } from "../src/app/(localized)/[locale]/page";
-import { generateMetadata as generateTopicMetadata } from "../src/app/(localized)/[locale]/topic/[tag]/page";
-import { GET as getLlmsFullTxt } from "../src/app/llms-full.txt/route";
-import { GET as getLlmsTxt } from "../src/app/llms.txt/route";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { NewsletterSubscribeCard } from "../src/components/newsletter-subscribe-card";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { h } from "preact";
+import { renderToString } from "preact-render-to-string";
+import { NewsletterCard } from "../src/components/islands/NewsletterCard";
+import { setD1ForTests } from "../src/db/d1";
 import { HREFLANG_MAP, LOCALES } from "../src/i18n/config";
 import { getDictionary } from "../src/i18n/dictionaries";
+import { buildNewsletterIslandCopy } from "../src/i18n/island-copy";
 import { trackRadarEvent } from "../src/lib/analytics";
 import {
   buildRssFeedXml,
@@ -24,7 +17,11 @@ import {
   FOLO_FEED_IDS,
   FOLO_USER_ID,
 } from "../src/lib/feeds";
-import { collectRevalidatePaths } from "../src/lib/revalidate";
+import {
+  collectDynamicRevalidatePaths,
+  collectRevalidatePaths,
+} from "../src/lib/revalidate";
+import { buildHubMetadata, buildRadarMetadata } from "../src/lib/seo";
 import {
   clearSignalsRepoMemoryCache,
   getAllAvailableDates,
@@ -35,25 +32,24 @@ import {
   buildSignalPermalink,
   buildTrackedOutboundUrl,
 } from "../src/lib/utils";
-import { middleware } from "../src/middleware";
 import { resetOfflineTestGuard } from "./helpers/env-guard";
+import { createTestWorkerHarness } from "./helpers/mock-db";
 
-describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR Fixes", () => {
+describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Preact Newsletter Island", () => {
   beforeEach(() => {
     resetOfflineTestGuard();
+    setD1ForTests(null);
     clearSignalsRepoMemoryCache();
   });
 
   afterEach(() => {
+    setD1ForTests(null);
     resetOfflineTestGuard();
     clearSignalsRepoMemoryCache();
   });
 
   describe("1. 4-Locale RSS 2.0 Feeds (/[locale]/feed.xml) & Autodiscovery", () => {
     it("renders valid localized RSS 2.0 XML across all 4 locales and returns 404 on invalid locale", async () => {
-      const staticParams = generateRssStaticParams();
-      assert.equal(staticParams.length, LOCALES.length);
-
       assert.equal(FOLO_USER_ID, "1392517160695285734");
       assert.deepEqual(FOLO_FEED_IDS, {
         zh: "1392517834419144145",
@@ -62,11 +58,12 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
         en: "1392518752146427301",
       });
 
+      const worker = createTestWorkerHarness();
+      const dates = await getAllAvailableDates();
+      const samplePayload = await getRadarPayload("en", dates[0]);
+
       for (const locale of LOCALES) {
-        const res = await getRssFeed(
-          new Request(`https://radar.aibuildon.com/${locale}/feed.xml`),
-          { params: Promise.resolve({ locale }) }
-        );
+        const res = await worker.fetch(`/${locale}/feed.xml`);
         assert.equal(res.status, 200);
         assert.match(
           res.headers.get("content-type") ?? "",
@@ -97,10 +94,9 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
         );
         assert.ok(xml.includes("?utm_source=rss</link>"));
 
-        // Regression guard: ensure RSS readers (like Folo) that strip ?utm_* and #hash never collapse same-day items
         const itemLinks = Array.from(
           xml.matchAll(/<item>[\s\S]*?<link>([^<]+)<\/link>[\s\S]*?<\/item>/g),
-          (m) => m[1]
+          (m) => m[1]!
         );
         assert.ok(itemLinks.length >= 10);
         const normalizedLinks = new Set(
@@ -108,28 +104,36 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
         );
         assert.equal(normalizedLinks.size, itemLinks.length);
 
-        // Verify <head> RSS autodiscovery metadata on localized home & hub pages
-        const homeMeta = await generateHomeMetadata({
-          params: Promise.resolve({ locale }),
+        const homeMeta = buildRadarMetadata({
+          locale,
+          dateKey: dates[0]!,
+          isArchiveRoute: false,
+          overview: samplePayload.overview,
+          items: samplePayload.items,
         });
         assert.equal(
-          homeMeta.alternates?.types?.["application/rss+xml"],
+          homeMeta.alternates.types["application/rss+xml"],
           `https://radar.aibuildon.com/${locale}/feed.xml`
         );
       }
 
-      const topicMeta = await generateTopicMetadata({
-        params: Promise.resolve({ locale: "zh", tag: "chrome-extension" }),
+      const topicMeta = buildHubMetadata({
+        locale: "zh",
+        kind: "topic",
+        slug: "chrome-extension",
+        seoTitle: "Chrome 插件",
+        h1: "Chrome 插件",
+        description: "Desc",
+        breadcrumbLabel: "Chrome 插件",
+        latestDateKey: dates[0]!,
+        items: samplePayload.items,
       });
       assert.equal(
-        topicMeta.alternates?.types?.["application/rss+xml"],
+        topicMeta.alternates.types["application/rss+xml"],
         "https://radar.aibuildon.com/zh/feed.xml"
       );
 
-      const badRes = await getRssFeed(
-        new Request("https://radar.aibuildon.com/fr/feed.xml"),
-        { params: Promise.resolve({ locale: "fr" }) }
-      );
+      const badRes = await worker.fetch("/fr/feed.xml");
       assert.equal(badRes.status, 404);
     });
 
@@ -172,12 +176,12 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
       assert.ok(xml.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
     });
 
-    it("redirects root /feed.xml and /rss.xml by preferred locale while passing localized feeds & llms.txt through", () => {
-      const rootFeed = middleware(
-        new NextRequest("https://radar.aibuildon.com/feed.xml", {
-          headers: { "accept-language": "ja,en;q=0.8" },
-        })
-      );
+    it("redirects root /feed.xml and /rss.xml by preferred locale while serving localized feeds & llms.txt directly", async () => {
+      const worker = createTestWorkerHarness();
+
+      const rootFeed = await worker.fetch("/feed.xml", {
+        headers: { "accept-language": "ja,en;q=0.8" },
+      });
       assert.equal(rootFeed.status, 307);
       assert.equal(
         rootFeed.headers.get("location"),
@@ -185,11 +189,9 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
       );
       assert.equal(rootFeed.headers.get("vary"), "Accept-Language, Cookie");
 
-      const rootRss = middleware(
-        new NextRequest("https://radar.aibuildon.com/rss.xml", {
-          headers: { "accept-language": "zh-CN,zh;q=0.9" },
-        })
-      );
+      const rootRss = await worker.fetch("/rss.xml", {
+        headers: { "accept-language": "zh-CN,zh;q=0.9" },
+      });
       assert.equal(rootRss.status, 307);
       assert.equal(
         rootRss.headers.get("location"),
@@ -202,9 +204,7 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
         "/llms.txt",
         "/llms-full.txt",
       ]) {
-        const res = middleware(
-          new NextRequest(`https://radar.aibuildon.com${directPath}`)
-        );
+        const res = await worker.fetch(directPath);
         assert.equal(res.status, 200);
         assert.equal(res.headers.get("location"), null);
       }
@@ -212,8 +212,9 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
   });
 
   describe("2. AI Search Discovery (/llms.txt & /llms-full.txt) & Revalidation Coverage", () => {
-    it("serves structured Markdown on /llms.txt and /llms-full.txt and includes feeds in collectRevalidatePaths", async () => {
-      const llmsRes = await getLlmsTxt();
+    it("serves structured Markdown on /llms.txt and /llms-full.txt and includes feeds in collectDynamicRevalidatePaths", async () => {
+      const worker = createTestWorkerHarness();
+      const llmsRes = await worker.fetch("/llms.txt");
       assert.equal(llmsRes.status, 200);
       assert.match(llmsRes.headers.get("content-type") ?? "", /text\/plain/);
       const llmsBody = await llmsRes.text();
@@ -225,7 +226,7 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
         llmsBody.includes("https://radar.aibuildon.com/en/topic/chrome-extension")
       );
 
-      const fullRes = await getLlmsFullTxt();
+      const fullRes = await worker.fetch("/llms-full.txt");
       assert.equal(fullRes.status, 200);
       const fullBody = await fullRes.text();
       assert.ok(
@@ -252,17 +253,26 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
         "llms-full.txt must link to clean canonical /signal/[slug] URLs without #hash fragments"
       );
 
-      const paths = collectRevalidatePaths("2026-11-24", "2026-11-23");
-      assert.ok(paths.includes("/llms.txt"));
-      assert.ok(paths.includes("/llms-full.txt"));
+      const dynamicPaths = collectDynamicRevalidatePaths(
+        "2026-11-24",
+        "2026-11-23"
+      );
+      assert.ok(dynamicPaths.includes("/llms.txt"));
+      assert.ok(dynamicPaths.includes("/llms-full.txt"));
       for (const loc of LOCALES) {
-        assert.ok(paths.includes(`/${loc}/feed.xml`));
+        assert.ok(dynamicPaths.includes(`/${loc}/feed.xml`));
       }
+      // Static SSG pages are excluded from daily dynamic cache purge
+      assert.equal(dynamicPaths.includes("/en"), false);
+
+      // Compatibility alias still returns full paths when needed
+      const compatPaths = collectRevalidatePaths("2026-11-24", "2026-11-23");
+      assert.ok(compatPaths.includes("/llms.txt"));
     });
   });
 
-  describe("3. Archive SSR Flag, 2MB Cache Guardrail, Analytics & Outbound UTM Attribution", () => {
-    it("distinguishes home vs archive payload flags and enforces <2MB corpus cache limit", async () => {
+  describe("3. Archive SSR Flag, Sidebar Toolbox & Outbound UTM Attribution", () => {
+    it("distinguishes home vs archive payload flags and renders NewsletterCard Preact Island cleanly", async () => {
       const dates = await getAllAvailableDates();
       const homePayload = await getRadarPayload("zh");
       const archivePayload = await getRadarPayload("zh", dates[0], true);
@@ -270,32 +280,30 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
       assert.equal(homePayload.isArchiveRoute, false);
       assert.equal(archivePayload.isArchiveRoute, true);
 
-      const boardSource = readFileSync(
-        resolve(process.cwd(), "src/components/radar-board.tsx"),
+      const sidebarSource = readFileSync(
+        resolve(process.cwd(), "src/components/astro/Sidebar.astro"),
         "utf8"
       );
       assert.equal(
-        boardSource.includes("sponsored"),
+        sidebarSource.includes("sponsored"),
         false,
-        "Toolbox links must not include rel=sponsored on non-commercial Hobby tier"
+        "Toolbox links must not include rel=sponsored"
       );
-      assert.ok(boardSource.includes('rel="noopener noreferrer"'));
+      assert.ok(sidebarSource.includes('rel="noopener noreferrer"'));
 
       for (const placement of ["sidebar", "inline", "detail"] as const) {
-        const subHtml = renderToStaticMarkup(
-          React.createElement(NewsletterSubscribeCard, {
-            dict: getDictionary("en").sidebar,
+        const subHtml = renderToString(
+          h(NewsletterCard, {
+            copy: buildNewsletterIslandCopy("en"),
             locale: "en",
             placement,
+            turnstileSiteKey: "0x4AAAAAAGbYBCXwwwyyjXoo",
           })
         );
         assert.ok(subHtml.includes("5-Minute Daily Indie Digest"));
         assert.equal(/[\u4e00-\u9fff\u3040-\u30ff]/.test(subHtml), false);
       }
-      assert.ok(
-        RECENT_CORPUS_CACHE_LIMIT <= 400,
-        `RECENT_CORPUS_CACHE_LIMIT (${RECENT_CORPUS_CACHE_LIMIT}) must stay safely under Next.js 2MB unstable_cache ceiling`
-      );
+      assert.ok(RECENT_CORPUS_CACHE_LIMIT <= 400);
     });
 
     it("appends UTM parameters safely on toolbox & share permalinks and dispatches analytics without throwing", () => {
@@ -333,10 +341,12 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
         }
       }
 
-      // Test trackRadarEvent dispatching & error resilience
       const capturedPosthog: Array<{ event: string; props: unknown }> = [];
-      const capturedGtag: Array<{ cmd: string; event: string; props: unknown }> =
-        [];
+      const capturedGtag: Array<{
+        cmd: string;
+        event: string;
+        props: unknown;
+      }> = [];
       const g = globalThis as unknown as { window?: unknown };
       const prevWin = g.window;
 
@@ -370,7 +380,6 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Cache/SSR
           props: { tool_name: "Supabase", locale: "zh" },
         });
 
-        // Throwing tracker must never crash caller
         g.window = {
           posthog: {
             capture: () => {

@@ -1,6 +1,9 @@
-import { eq } from "drizzle-orm";
-import { getDb, getNativeFetch, hasDatabaseConfigured } from "@/db";
-import { dailyStats } from "@/db/schema";
+import {
+  type D1Executor,
+  hasD1Configured,
+  resolveD1Executor,
+  resolveEnvString,
+} from "@/db/d1";
 import { sendOpsAlert } from "@/lib/ops-alert";
 import {
   CLOUDFLARE_PUBLISHER_CRON,
@@ -40,8 +43,10 @@ export function resolveScheduledWatchdogMode(
   return "skip_inactive_slot";
 }
 
-export function resolveSafeGitHubRepo(): string {
-  const raw = process.env.GITHUB_REPOSITORY?.trim();
+export function resolveSafeGitHubRepo(
+  env?: Record<string, unknown> | null
+): string {
+  const raw = resolveEnvString(env, "GITHUB_REPOSITORY");
   if (raw && GITHUB_REPO_RE.test(raw)) {
     return raw;
   }
@@ -53,16 +58,28 @@ export interface WatchdogExecutionOutcome {
   body: Record<string, unknown>;
 }
 
+interface WatchdogDailyStatRow {
+  selected_count: number;
+  updated_at: string | null;
+  static_deployed_at: string | null;
+  us_night_checked_at: string | null;
+}
+
 /**
- * 异构跨云定时发刊与自愈巡检核心逻辑（供 Cloudflare Worker 单个 Cron Trigger `23 1,6,7,23 * * *` 与 `/api/cron/watchdog` 共享）：
- * - 非激活夏/冬令时槽位（`skip_inactive_slot`）：0 数据库查询、0 外部请求，<0.05ms 秒退；
- * - 早盘主发刊（07:23 BJT）与早盘巡检（09:23 BJT）：1 次主键只读查询，达标即返回 `healthy`（0 写、0 缓存清理、0 外部请求），未达标则准点 dispatch GitHub Actions；
- * - 美西深夜补采（23:23 PT，自动适配 PDT/PST）：校验 `daily_stats.updatedAt` 防重，未补采则 dispatch 增量同步。
+ * Cross-cloud Cron Publisher & Self-Healing Watchdog backed by Cloudflare D1:
+ * - `skip_inactive_slot`: 0 D1 reads, 0 external calls (< 0.05ms CPU);
+ * - `morning_primary` / `morning_watchdog`: healthy iff `selected_count >= MIN_HEALTHY_DAILY_SIGNALS`
+ *   AND `static_deployed_at >= updated_at` (eliminating the "D1 written, SSG deploy failed" blind spot);
+ * - `us_night_supplement`: healthy iff `hasCompletedUsNightSupplement(us_night_checked_at)`
+ *   AND `static_deployed_at >= updated_at`.
  */
 export async function executeWatchdogCheck(options?: {
   dryRun?: boolean;
   mode?: WatchdogScheduleMode;
   now?: Date;
+  env?: Record<string, unknown> | null;
+  d1?: D1Executor | null;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<WatchdogExecutionOutcome> {
   const now = options?.now ?? new Date();
   const explicitMode = options?.mode;
@@ -70,6 +87,8 @@ export async function executeWatchdogCheck(options?: {
     explicitMode ?? "morning_watchdog";
   const today = getShanghaiDateKey(now);
   const isDryRunDispatch = Boolean(options?.dryRun);
+  const env = options?.env;
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
 
   if (effectiveMode === "skip_inactive_slot" && !isDryRunDispatch) {
     return {
@@ -84,21 +103,24 @@ export async function executeWatchdogCheck(options?: {
     };
   }
 
-  const repo = resolveSafeGitHubRepo();
+  const repo = resolveSafeGitHubRepo(env);
   const actionsUrl = `https://github.com/${repo}/actions/workflows/${WORKFLOW_FILE}`;
 
-  const db = getDb();
-  if (!db || !hasDatabaseConfigured()) {
-    await sendOpsAlert({
-      severity: "error",
-      source: "cloudflare-watchdog",
-      code: "DB_NOT_CONFIGURED",
-      title: "巡检未配置数据库连接",
-      summary: "Cloudflare Worker 缺少 Hyperdrive / DATABASE_URL 配置，无法核验今日信源。",
-      dateKey: today,
-      details: { mode: effectiveMode },
-      actionUrl: actionsUrl,
-    });
+  const d1 = options?.d1 ?? resolveD1Executor(env);
+  if (!d1 || (!options?.d1 && !hasD1Configured(env))) {
+    await sendOpsAlert(
+      {
+        severity: "error",
+        source: "cloudflare-watchdog",
+        code: "DB_NOT_CONFIGURED",
+        title: "巡检未配置 D1 数据库绑定",
+        summary: "Cloudflare Worker 缺少 DB (D1) 绑定，无法核验今日信源与静态发布状态。",
+        dateKey: today,
+        details: { mode: effectiveMode },
+        actionUrl: actionsUrl,
+      },
+      { env, fetchImpl: fetchFn }
+    );
     return {
       httpStatus: 503,
       body: { ok: false, code: "DB_NOT_CONFIGURED" },
@@ -106,45 +128,55 @@ export async function executeWatchdogCheck(options?: {
   }
 
   let selectedCount = 0;
-  let updatedAt: Date | string | null = null;
+  let updatedAt: string | null = null;
+  let staticDeployedAt: string | null = null;
+  let usNightCheckedAt: string | null = null;
 
   try {
-    const rows = await db
-      .select({
-        selectedCount: dailyStats.selectedCount,
-        updatedAt: dailyStats.updatedAt,
-      })
-      .from(dailyStats)
-      .where(eq(dailyStats.dateKey, today))
-      .limit(1);
-    selectedCount = rows[0]?.selectedCount ?? 0;
-    updatedAt = rows[0]?.updatedAt ?? null;
+    const row = await d1.first<WatchdogDailyStatRow>(
+      `SELECT selected_count, updated_at, static_deployed_at, us_night_checked_at
+       FROM daily_stats
+       WHERE date_key = ?1
+       LIMIT 1`,
+      [today]
+    );
+    selectedCount = Number(row?.selected_count ?? 0);
+    updatedAt = row?.updated_at ?? null;
+    staticDeployedAt = row?.static_deployed_at ?? null;
+    usNightCheckedAt = row?.us_night_checked_at ?? null;
   } catch {
-    await sendOpsAlert({
-      severity: "error",
-      source: "cloudflare-watchdog",
-      code: "DB_QUERY_FAILED",
-      title: "巡检查询 Supabase 失败",
-      summary: "Cloudflare Worker 查询 daily_stats 异常，请检查 Supabase 与 Hyperdrive 状态。",
-      dateKey: today,
-      details: { mode: effectiveMode },
-      actionUrl: actionsUrl,
-    });
+    await sendOpsAlert(
+      {
+        severity: "error",
+        source: "cloudflare-watchdog",
+        code: "DB_QUERY_FAILED",
+        title: "巡检查询 Cloudflare D1 失败",
+        summary: "Cloudflare Worker 查询 daily_stats 异常，请检查 D1 绑定状态。",
+        dateKey: today,
+        details: { mode: effectiveMode },
+        actionUrl: actionsUrl,
+      },
+      { env, fetchImpl: fetchFn }
+    );
     return {
       httpStatus: 503,
       body: { ok: false, code: "DB_QUERY_FAILED", dateKey: today },
     };
   }
 
+  const staticDeployCaughtUp = Boolean(
+    staticDeployedAt && updatedAt && staticDeployedAt >= updatedAt
+  );
+
   const isHealthy =
     effectiveMode === "us_night_supplement"
       ? hasCompletedUsNightSupplement({
           dateKey: today,
           selectedCount,
-          updatedAt,
+          updatedAt: usNightCheckedAt,
           now,
-        })
-      : selectedCount >= MIN_HEALTHY_DAILY_SIGNALS;
+        }) && staticDeployCaughtUp
+      : selectedCount >= MIN_HEALTHY_DAILY_SIGNALS && staticDeployCaughtUp;
 
   if (isHealthy && !isDryRunDispatch) {
     return {
@@ -155,23 +187,31 @@ export async function executeWatchdogCheck(options?: {
         mode: effectiveMode,
         dateKey: today,
         selectedCount,
+        staticDeployedAt,
         dispatched: false,
       },
     };
   }
 
-  const dispatchToken = process.env.GITHUB_DISPATCH_TOKEN?.trim();
+  const dispatchToken = resolveEnvString(env, "GITHUB_DISPATCH_TOKEN");
   if (!dispatchToken) {
-    await sendOpsAlert({
-      severity: "error",
-      source: "cloudflare-watchdog",
-      code: "DISPATCH_TOKEN_NOT_CONFIGURED",
-      title: "缺少 GITHUB_DISPATCH_TOKEN 无法自动补跑",
-      summary: `检测到 ${today} 信源未就绪（当前 ${selectedCount} 条），但 Worker 未配置 GITHUB_DISPATCH_TOKEN。`,
-      dateKey: today,
-      details: { mode: effectiveMode, selectedCount },
-      actionUrl: actionsUrl,
-    });
+    await sendOpsAlert(
+      {
+        severity: "error",
+        source: "cloudflare-watchdog",
+        code: "DISPATCH_TOKEN_NOT_CONFIGURED",
+        title: "缺少 GITHUB_DISPATCH_TOKEN 无法自动补跑",
+        summary: `检测到 ${today} 信源或静态热页未就绪（当前 ${selectedCount} 条，staticCaughtUp=${staticDeployCaughtUp}），但 Worker 未配置 GITHUB_DISPATCH_TOKEN。`,
+        dateKey: today,
+        details: {
+          mode: effectiveMode,
+          selectedCount,
+          staticDeployCaughtUp,
+        },
+        actionUrl: actionsUrl,
+      },
+      { env, fetchImpl: fetchFn }
+    );
     return {
       httpStatus: 503,
       body: {
@@ -181,21 +221,23 @@ export async function executeWatchdogCheck(options?: {
         mode: effectiveMode,
         dateKey: today,
         selectedCount,
+        staticDeployCaughtUp,
         dispatched: false,
       },
     };
   }
 
+  const dispatchRef = resolveEnvString(env, "GITHUB_DISPATCH_REF") || "main";
   const dispatchUrl = `https://api.github.com/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`;
   const dispatchPayload = isDryRunDispatch
-    ? { ref: "main", inputs: { reconcile_only: "true" } }
+    ? { ref: dispatchRef, inputs: { reconcile_only: "true" } }
     : explicitMode === "morning_primary"
-      ? { ref: "main", inputs: { sync_mode: "morning_primary" } }
+      ? { ref: dispatchRef, inputs: { sync_mode: "morning_primary" } }
       : explicitMode === "us_night_supplement"
-        ? { ref: "main", inputs: { sync_mode: "us_night_supplement" } }
+        ? { ref: dispatchRef, inputs: { sync_mode: "us_night_supplement" } }
         : explicitMode === "morning_watchdog"
-          ? { ref: "main", inputs: { sync_mode: "morning_recovery" } }
-          : { ref: "main" };
+          ? { ref: dispatchRef, inputs: { sync_mode: "morning_recovery" } }
+          : { ref: dispatchRef };
 
   const dispatchedStatus =
     effectiveMode === "morning_primary"
@@ -205,9 +247,8 @@ export async function executeWatchdogCheck(options?: {
         : "dispatched_recovery";
 
   try {
-    const nativeFetch = getNativeFetch();
     const postDispatch = (payload: Record<string, unknown>) =>
-      nativeFetch(dispatchUrl, {
+      fetchFn(dispatchUrl, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${dispatchToken}`,
@@ -221,13 +262,12 @@ export async function executeWatchdogCheck(options?: {
       });
 
     let res = await postDispatch(dispatchPayload);
-    // 若 Worker 先于 GitHub main 分支的 workflow input 升级部署，遇到 422 时平滑回退为无 inputs 兼容派发
     if (
       res.status === 422 &&
       !isDryRunDispatch &&
       "inputs" in dispatchPayload
     ) {
-      res = await postDispatch({ ref: "main" });
+      res = await postDispatch({ ref: dispatchRef });
     }
 
     if (!res.ok) {
@@ -237,21 +277,25 @@ export async function executeWatchdogCheck(options?: {
           : res.status === 422
             ? "请检查 workflow 是否因 60 天无提交被 GitHub 自动禁用"
             : "请查看 GitHub Actions 与 Worker 日志";
-      await sendOpsAlert({
-        severity: "error",
-        source: "cloudflare-watchdog",
-        code: "GITHUB_DISPATCH_HTTP_ERROR",
-        title: `触发 GitHub Actions 失败 (HTTP ${res.status})`,
-        summary: `Cloudflare Cron (${effectiveMode}) 派发 ${WORKFLOW_FILE} 返回 HTTP ${res.status}。${hint}。`,
-        dateKey: today,
-        details: {
-          mode: effectiveMode,
-          upstreamStatus: res.status,
-          selectedCount,
-          repository: repo,
+      await sendOpsAlert(
+        {
+          severity: "error",
+          source: "cloudflare-watchdog",
+          code: "GITHUB_DISPATCH_HTTP_ERROR",
+          title: `触发 GitHub Actions 失败 (HTTP ${res.status})`,
+          summary: `Cloudflare Cron (${effectiveMode}) 派发 ${WORKFLOW_FILE} 返回 HTTP ${res.status}。${hint}。`,
+          dateKey: today,
+          details: {
+            mode: effectiveMode,
+            upstreamStatus: res.status,
+            selectedCount,
+            staticDeployCaughtUp,
+            repository: repo,
+          },
+          actionUrl: actionsUrl,
         },
-        actionUrl: actionsUrl,
-      });
+        { env, fetchImpl: fetchFn }
+      );
       return {
         httpStatus: 502,
         body: {
@@ -262,6 +306,7 @@ export async function executeWatchdogCheck(options?: {
           mode: effectiveMode,
           dateKey: today,
           selectedCount,
+          staticDeployCaughtUp,
           dispatched: false,
         },
       };
@@ -275,22 +320,31 @@ export async function executeWatchdogCheck(options?: {
         mode: effectiveMode,
         dateKey: today,
         selectedCount,
+        staticDeployCaughtUp,
         dispatched: true,
         repository: repo,
         workflow: WORKFLOW_FILE,
       },
     };
   } catch {
-    await sendOpsAlert({
-      severity: "error",
-      source: "cloudflare-watchdog",
-      code: "GITHUB_DISPATCH_NETWORK_ERROR",
-      title: "触发 GitHub Actions 网络超时/异常",
-      summary: `Cloudflare Cron (${effectiveMode}) 调用 GitHub workflow_dispatch 网络异常。`,
-      dateKey: today,
-      details: { mode: effectiveMode, selectedCount, repository: repo },
-      actionUrl: actionsUrl,
-    });
+    await sendOpsAlert(
+      {
+        severity: "error",
+        source: "cloudflare-watchdog",
+        code: "GITHUB_DISPATCH_NETWORK_ERROR",
+        title: "触发 GitHub Actions 网络超时/异常",
+        summary: `Cloudflare Cron (${effectiveMode}) 调用 GitHub workflow_dispatch 网络异常。`,
+        dateKey: today,
+        details: {
+          mode: effectiveMode,
+          selectedCount,
+          staticDeployCaughtUp,
+          repository: repo,
+        },
+        actionUrl: actionsUrl,
+      },
+      { env, fetchImpl: fetchFn }
+    );
     return {
       httpStatus: 502,
       body: {
@@ -300,6 +354,7 @@ export async function executeWatchdogCheck(options?: {
         mode: effectiveMode,
         dateKey: today,
         selectedCount,
+        staticDeployCaughtUp,
         dispatched: false,
       },
     };

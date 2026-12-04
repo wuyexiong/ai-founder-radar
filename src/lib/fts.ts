@@ -1,0 +1,200 @@
+import { toTraditionalTwLight } from "@/lib/zh-tw-light";
+import type { SignalTranslations } from "@/types/signal";
+
+const CJK_CHAR_TEST_RE =
+  /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+
+const HAS_ALNUM_RE = /[A-Za-z0-9]/;
+const MAX_FTS_QUERY_TOKENS = 12;
+
+/**
+ * Splits CJK (Simplified/Traditional Chinese, Japanese Kana/Kanji, Hangul) runs into
+ * overlapping 2-character bigrams for SQLite FTS5 `unicode61` indexing and querying.
+ * Emits a 1-character fallback token for isolated single-character CJK runs (e.g. "股" in "A股").
+ */
+export function tokenizeCjkBigrams(text: string): string {
+  if (!text) return "";
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+
+  for (const match of text.matchAll(
+    /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]+/g
+  )) {
+    const seg = match[0];
+    if (!seg) continue;
+    if (seg.length === 1) {
+      if (!seen.has(seg)) {
+        seen.add(seg);
+        tokens.push(seg);
+      }
+      continue;
+    }
+    for (let i = 0; i < seg.length - 1; i += 1) {
+      const bigram = seg.slice(i, i + 2);
+      if (!seen.has(bigram)) {
+        seen.add(bigram);
+        tokens.push(bigram);
+      }
+    }
+  }
+
+  return tokens.join(" ");
+}
+
+export interface SignalFtsSourceInput {
+  titleZh: string;
+  titleOrig: string;
+  whatItIs: string;
+  businessSignal: string;
+  indieTakeaway: string;
+  metricsBadge: string;
+  sourceSublabel: string;
+  tags: readonly string[];
+  translations?: SignalTranslations | null;
+}
+
+export interface SignalFtsColumns {
+  titleZh: string;
+  titleOrig: string;
+  whatItIs: string;
+  businessSignal: string;
+  indieTakeaway: string;
+  metricsBadge: string;
+  sourceSublabel: string;
+  tagsText: string;
+  enText: string;
+  zhTwText: string;
+  jaText: string;
+  cjkBigrams: string;
+}
+
+function flattenLocaleBlock(
+  block:
+    | {
+        title?: string;
+        whatItIs?: string;
+        businessSignal?: string;
+        indieTakeaway?: string;
+        metricsBadge?: string;
+        tags?: readonly string[];
+      }
+    | null
+    | undefined
+): string {
+  if (!block) return "";
+  return [
+    block.title ?? "",
+    block.whatItIs ?? "",
+    block.businessSignal ?? "",
+    block.indieTakeaway ?? "",
+    block.metricsBadge ?? "",
+    ...(block.tags ?? []),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function buildSignalFtsColumns(
+  input: SignalFtsSourceInput
+): SignalFtsColumns {
+  const tagsText = (input.tags ?? []).filter(Boolean).join(" ");
+  const translations = input.translations ?? {};
+  const enText = flattenLocaleBlock(translations.en);
+  const rawZhTw = flattenLocaleBlock(translations["zh-TW"]);
+  const zhTwText =
+    rawZhTw ||
+    toTraditionalTwLight(
+      [
+        input.titleZh,
+        input.whatItIs,
+        input.businessSignal,
+        input.indieTakeaway,
+        tagsText,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    );
+  const jaText = flattenLocaleBlock(translations.ja);
+
+  const cjkBigrams = tokenizeCjkBigrams(
+    [
+      input.titleZh,
+      input.titleOrig,
+      input.whatItIs,
+      input.businessSignal,
+      input.indieTakeaway,
+      input.metricsBadge,
+      input.sourceSublabel,
+      tagsText,
+      zhTwText,
+      jaText,
+    ]
+      .filter(Boolean)
+      .join(" ")
+  );
+
+  return {
+    titleZh: input.titleZh || "",
+    titleOrig: input.titleOrig || "",
+    whatItIs: input.whatItIs || "",
+    businessSignal: input.businessSignal || "",
+    indieTakeaway: input.indieTakeaway || "",
+    metricsBadge: input.metricsBadge || "",
+    sourceSublabel: input.sourceSublabel || "",
+    tagsText,
+    enText,
+    zhTwText,
+    jaText,
+    cjkBigrams,
+  };
+}
+
+function wrapFtsPrefixPhrase(token: string): string {
+  const escaped = token.replace(/"/g, '""');
+  return `"${escaped}"*`;
+}
+
+/**
+ * Builds a syntax-error-proof SQLite FTS5 `MATCH` expression.
+ * Returns `null` when the cleaned input yields 0 meaningful tokens (e.g. `"$$"`, `"... "`),
+ * allowing callers to short-circuit and return `[]` with 0 DB queries.
+ */
+export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return null;
+
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+
+  for (const match of trimmed.matchAll(
+    /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]+|[A-Za-z0-9$+#@_]+/g
+  )) {
+    const rawToken = match[0];
+    if (!rawToken) continue;
+
+    if (CJK_CHAR_TEST_RE.test(rawToken)) {
+      const cjkParts = tokenizeCjkBigrams(rawToken).split(" ").filter(Boolean);
+      for (const part of cjkParts) {
+        if (!seen.has(part)) {
+          seen.add(part);
+          tokens.push(part);
+          if (tokens.length >= MAX_FTS_QUERY_TOKENS) break;
+        }
+      }
+    } else if (HAS_ALNUM_RE.test(rawToken)) {
+      const lowered = rawToken.toLowerCase();
+      if (!seen.has(lowered)) {
+        seen.add(lowered);
+        tokens.push(lowered);
+      }
+    }
+
+    if (tokens.length >= MAX_FTS_QUERY_TOKENS) break;
+  }
+
+  if (tokens.length === 0) {
+    return null;
+  }
+
+  return tokens.map(wrapFtsPrefixPhrase).join(" ");
+}

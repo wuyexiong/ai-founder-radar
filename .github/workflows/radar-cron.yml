@@ -3,9 +3,9 @@ name: Daily AI Founder Radar Sync
 on:
   schedule:
     # 精准收敛为每日 6 个发刊/补跑窗口（较每小时空跑减少 75% 无效 Runner 触发）：
-    # - UTC 23:23 -> 北京时间 07:23：早盘主采集与四语种提炼（每日第 1 次）；
-    # - UTC 00:23 / 01:23 / 02:23 -> 北京时间 08:23 / 09:23 / 10:23：Checkout 前 0.5s 检查线上 llms.txt，已就绪则秒退，仅早盘漏跑时自愈补跑；
-    # - UTC 06:23 / 07:23 -> 美西时间 23:23 PT（自动覆盖夏令时 PDT 与冬令时 PST）：美西深夜收官增量补采（每日第 2 次）。
+    # - UTC 23:23 -> 北京时间 07:23：早盘主采集、D1 入库与 Astro 6 静态热页原子发布（每日第 1 次）；
+    # - UTC 00:23 / 01:23 / 02:23 -> 北京时间 08:23 / 09:23 / 10:23：Checkout 前 0.5s 校验静态首页 /en 的 data-active-date，已就绪则秒退，漏发或仅 D1 写完未部署静态页时自动零 LLM 消耗补发；
+    # - UTC 06:23 / 07:23 -> 美西时间 23:23 PT（自动覆盖夏令时 PDT 与冬令时 PST）：美西深夜收官增量补采（0 新增时自动跳过构建部署）。
     - cron: '23 0,1,2,6,7,23 * * *'
   workflow_dispatch:
     inputs:
@@ -50,10 +50,10 @@ jobs:
           echo "Event=${EVENT_NAME}, Schedule=${SCHEDULE_EXPR:-manual}, Mode=${MODE}, ReconcileOnly=${RECONCILE_ONLY:-false}, BJT=${BJT_DATE} ${BJT_HOUR}:00, America/Los_Angeles=${PT_HOUR}:00 (${PT_OFFSET})"
 
           if [ "${RECONCILE_ONLY:-false}" = "true" ]; then
-            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/llms.txt" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "daily/${BJT_DATE}"; then
-              echo "✅ [Dry-Run 对账] 线上站点已包含今日 (${BJT_DATE}) 归档，调度链路验证通过（0 克隆 / 0 Token）。"
+            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/en" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "data-active-date=\"${BJT_DATE}\""; then
+              echo "✅ [Dry-Run 对账] 线上静态首页 (${SITE_URL}/en) 已上线今日 (${BJT_DATE}) 发刊，调度链路验证通过（0 克隆 / 0 Token）。"
             else
-              echo "ℹ️ [Dry-Run 对账] 线上站点尚未包含今日 (${BJT_DATE}) 归档（仅演练模式，跳过抓取）。"
+              echo "ℹ️ [Dry-Run 对账] 线上静态首页尚未展示今日 (${BJT_DATE}) 发刊（仅演练模式，跳过抓取）。"
             fi
             echo "run_sync=false" >> "$GITHUB_OUTPUT"
             echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
@@ -63,7 +63,7 @@ jobs:
 
           if [ "$EVENT_NAME" != "schedule" ]; then
             if [ "$MODE" = "morning_primary" ] || [ "$MODE" = "morning_recovery" ]; then
-              echo "▶️ Cloudflare Cron 准点派发 (${MODE})，开启数据库早盘幂等锁放行执行。"
+              echo "▶️ Cloudflare Cron 准点派发 (${MODE})，开启 D1 早盘幂等锁放行执行。"
               echo "run_sync=true" >> "$GITHUB_OUTPUT"
               echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
               echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
@@ -84,14 +84,14 @@ jobs:
           fi
 
           if [ "$BJT_HOUR" -eq 7 ]; then
-            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/llms.txt" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "daily/${BJT_DATE}"; then
-              echo "✅ 线上站点 (${SITE_URL}/llms.txt) 已由 Cloudflare Cron 准点就绪今日 (${BJT_DATE}) 归档，0 克隆 / 0 Token 秒退。"
+            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/en" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "data-active-date=\"${BJT_DATE}\""; then
+              echo "✅ 线上静态首页 (${SITE_URL}/en) 已由 Cloudflare Cron 准点上线今日 (${BJT_DATE}) 发刊，0 克隆 / 0 Token 秒退。"
               echo "run_sync=false" >> "$GITHUB_OUTPUT"
               echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
               echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "🌅 命中早盘主发刊窗口 (BJT 07:23)，开启数据库幂等锁放行执行同步。"
+            echo "🌅 命中早盘主发刊窗口 (BJT 07:23)，开启 D1 幂等锁放行执行同步。"
             echo "run_sync=true" >> "$GITHUB_OUTPUT"
             echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
             echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
@@ -107,14 +107,14 @@ jobs:
           fi
 
           if [ "$BJT_HOUR" -eq 8 ] || [ "$BJT_HOUR" -eq 9 ] || [ "$BJT_HOUR" -eq 10 ]; then
-            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/llms.txt" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "daily/${BJT_DATE}"; then
-              echo "✅ 线上站点 (${SITE_URL}/llms.txt) 已包含今日 (${BJT_DATE}) 归档，0 克隆 / 0 Token 秒退。"
+            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/en" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "data-active-date=\"${BJT_DATE}\""; then
+              echo "✅ 线上静态首页 (${SITE_URL}/en) 已上线今日 (${BJT_DATE}) 发刊，0 克隆 / 0 Token 秒退。"
               echo "run_sync=false" >> "$GITHUB_OUTPUT"
               echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
               echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "🔄 巡检发现线上尚未就绪今日 (${BJT_DATE}) 归档，自动触发自愈兜底补跑（开启数据库幂等锁保护）！"
+            echo "🔄 巡检发现线上静态首页尚未上线今日 (${BJT_DATE}) 发刊，自动触发自愈兜底补跑（开启 D1 幂等锁保护）！"
             echo "run_sync=true" >> "$GITHUB_OUTPUT"
             echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
             echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
@@ -141,9 +141,13 @@ jobs:
         if: steps.schedule_gate.outputs.run_sync == 'true'
         run: npm ci
 
-      - name: Run Multi-Source Fetch & AI Distillation
+      - name: Run Multi-Source Fetch & AI Distillation to Cloudflare D1
+        id: sync
         if: steps.schedule_gate.outputs.run_sync == 'true'
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
@@ -153,11 +157,6 @@ jobs:
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
           JINA_API_KEY: ${{ secrets.JINA_API_KEY }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
-          REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
-          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
-          CF_CACHE_PURGE_TOKEN: ${{ secrets.CF_CACHE_PURGE_TOKEN }}
           OPS_ALERT_WEBHOOK_URL: ${{ secrets.OPS_ALERT_WEBHOOK_URL }}
           NEXT_PUBLIC_SITE_URL: "https://radar.aibuildon.com"
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -165,4 +164,86 @@ jobs:
           GITHUB_GATE_APPROVED: ${{ steps.schedule_gate.outputs.run_sync }}
           SKIP_IF_TODAY_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_synced }}
           SKIP_IF_US_NIGHT_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_us_night_synced }}
-        run: npm run radar:sync
+        run: |
+          npm run radar:sync
+          if [ -f ".cache/sync-outcome.json" ]; then
+            NEEDS_DEPLOY=$(node -e 'const fs=require("fs");const j=JSON.parse(fs.readFileSync(".cache/sync-outcome.json","utf8"));process.stdout.write(j.needsDeploy ? "true" : "false")')
+          else
+            NEEDS_DEPLOY="false"
+          fi
+          echo "needs_deploy=${NEEDS_DEPLOY}" >> "$GITHUB_OUTPUT"
+          echo "📦 Sync outcome needsDeploy=${NEEDS_DEPLOY}"
+
+      - name: Pull D1 Snapshot & Build Astro 6 Hybrid Bundle
+        if: steps.schedule_gate.outputs.run_sync == 'true' && steps.sync.outputs.needs_deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
+          NEXT_PUBLIC_SITE_URL: "https://radar.aibuildon.com"
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: "0x4AAAAAAGbYBCXwwwyyjXoo"
+          NEXT_PUBLIC_GA_ID: ${{ secrets.NEXT_PUBLIC_GA_ID }}
+          NEXT_PUBLIC_CLARITY_ID: ${{ secrets.NEXT_PUBLIC_CLARITY_ID }}
+          NEXT_PUBLIC_POSTHOG_KEY: ${{ secrets.NEXT_PUBLIC_POSTHOG_KEY }}
+          NEXT_PUBLIC_POSTHOG_HOST: ${{ secrets.NEXT_PUBLIC_POSTHOG_HOST }}
+          NEXT_PUBLIC_CF_BEACON_TOKEN: ${{ secrets.NEXT_PUBLIC_CF_BEACON_TOKEN }}
+          NEXT_PUBLIC_X_HANDLE: ${{ secrets.NEXT_PUBLIC_X_HANDLE }}
+          NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: ${{ secrets.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION }}
+        run: |
+          npm run sync:d1-snapshot
+          npm run build
+
+      - name: Atomic Deploy Worker & Static Assets + Mark D1 Deployed
+        if: steps.schedule_gate.outputs.run_sync == 'true' && steps.sync.outputs.needs_deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
+          OPS_ALERT_WEBHOOK_URL: ${{ secrets.OPS_ALERT_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          DEPLOY_OK="false"
+          for ATTEMPT in 1 2 3; do
+            echo "🚀 Deploying Astro 6 Hybrid Worker & Static Assets (attempt ${ATTEMPT}/3)..."
+            if ./node_modules/.bin/wrangler deploy --config dist/server/wrangler.json; then
+              DEPLOY_OK="true"
+              break
+            fi
+            if [ "$ATTEMPT" -lt 3 ]; then
+              sleep $((ATTEMPT * 5))
+            fi
+          done
+
+          if [ "$DEPLOY_OK" != "true" ]; then
+            echo "❌ Wrangler deploy failed after 3 attempts; preserving static_deployed_at < updated_at for Watchdog self-healing."
+            node --import tsx -e '
+              import { sendOpsAlert } from "./src/lib/ops-alert";
+              import { getShanghaiDateKey } from "./src/lib/sync-schedule";
+              await sendOpsAlert({
+                severity: "error",
+                source: "github-sync",
+                code: "WRANGLER_DEPLOY_FAILED",
+                title: "Cloudflare Worker 与静态热页发布失败",
+                summary: "D1 已写入最新信号，但 wrangler deploy 重试 3 次均失败；下一巡检窗口将自动自愈补发。",
+                dateKey: getShanghaiDateKey(),
+              });
+            ' || true
+            exit 1
+          fi
+
+          node --import tsx scripts/mark-static-deployed.ts
+
+      - name: Post-Deploy Global Zone Purge, Warmup, IndexNow & Digest
+        if: steps.schedule_gate.outputs.run_sync == 'true' && steps.sync.outputs.needs_deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_CACHE_PURGE_TOKEN: ${{ secrets.CF_CACHE_PURGE_TOKEN }}
+          REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          OPS_ALERT_WEBHOOK_URL: ${{ secrets.OPS_ALERT_WEBHOOK_URL }}
+          NEXT_PUBLIC_SITE_URL: "https://radar.aibuildon.com"
+        run: npm run radar:post-publish

@@ -1,6 +1,4 @@
 import type { Locale } from "@/i18n/config";
-import { getDictionary } from "@/i18n/dictionaries";
-import { isValidSourcePlatform } from "@/lib/seo-taxonomy";
 import { buildSignalPermalink, toSafeHttpUrl } from "@/lib/utils";
 import type {
   MetricType,
@@ -33,6 +31,65 @@ const SOURCE_LABELS: Record<SourcePlatform, string> = {
   github: "GitHub",
   trustmrr: "TrustMRR",
   appstore: "App Store",
+};
+
+function isKnownSourcePlatform(raw: unknown): raw is SourcePlatform {
+  return typeof raw === "string" && Object.prototype.hasOwnProperty.call(SOURCE_LABELS, raw);
+}
+
+const MARKDOWN_CARD_LABELS: Record<
+  Locale,
+  {
+    categories: Record<SignalCategory, string>;
+    whatItIs: string;
+    monetization: string;
+    playbook: string;
+  }
+> = {
+  en: {
+    categories: {
+      revenue: "Revenue Case",
+      launch: "New Launch",
+      pain_point: "Pain Point",
+      ai_trend: "AI & OSS",
+    },
+    whatItIs: "📌 What it is:",
+    monetization: "💵 Monetization:",
+    playbook: "💡 Indie Playbook:",
+  },
+  zh: {
+    categories: {
+      revenue: "搞钱实战",
+      launch: "新品首发",
+      pain_point: "痛点许愿",
+      ai_trend: "AI 与开源",
+    },
+    whatItIs: "📌 是什么：",
+    monetization: "💵 怎么赚：",
+    playbook: "💡 抄作业：",
+  },
+  "zh-TW": {
+    categories: {
+      revenue: "搞錢實戰",
+      launch: "新品首發",
+      pain_point: "痛點許願",
+      ai_trend: "AI 與開源",
+    },
+    whatItIs: "📌 是什麼：",
+    monetization: "💵 怎麼賺：",
+    playbook: "💡 抄作業：",
+  },
+  ja: {
+    categories: {
+      revenue: "収益事例",
+      launch: "新着ローンチ",
+      pain_point: "課題・ニーズ",
+      ai_trend: "AI・OSS",
+    },
+    whatItIs: "📌 概要：",
+    monetization: "💵 収益モデル：",
+    playbook: "💡 個人開発のヒント：",
+  },
 };
 
 const MARKDOWN_EXPORT_COPY: Record<
@@ -187,13 +244,13 @@ export function sanitizeSavedSignalItem(raw: unknown): SignalItem | null {
   if (
     obj.sourcePlatform !== undefined &&
     (typeof obj.sourcePlatform !== "string" ||
-      !isValidSourcePlatform(obj.sourcePlatform))
+      !isKnownSourcePlatform(obj.sourcePlatform))
   ) {
     return null;
   }
   const sourcePlatform: SourcePlatform =
     typeof obj.sourcePlatform === "string" &&
-    isValidSourcePlatform(obj.sourcePlatform)
+    isKnownSourcePlatform(obj.sourcePlatform)
       ? obj.sourcePlatform
       : "producthunt";
 
@@ -289,7 +346,7 @@ export function formatSavedSignalsMarkdown(
   locale: Locale,
   siteUrl: string
 ): string {
-  const dict = getDictionary(locale);
+  const cardLabels = MARKDOWN_CARD_LABELS[locale] ?? MARKDOWN_CARD_LABELS.en;
   const copy = MARKDOWN_EXPORT_COPY[locale] ?? MARKDOWN_EXPORT_COPY.en;
   const cleanSiteUrl = siteUrl.trim().replace(/\/$/, "");
   const sorted = sortSavedSignalItems(items);
@@ -312,7 +369,7 @@ export function formatSavedSignalsMarkdown(
       : "";
     const headingTitle = cleanSingleLine(item.title);
     const categoryText =
-      dict.card.categories[item.category] ?? dict.card.categories.launch;
+      cardLabels.categories[item.category] ?? cardLabels.categories.launch;
     const sourceBrand =
       SOURCE_LABELS[item.sourcePlatform] ?? item.sourcePlatform;
     const safePostUrl = toSafeHttpUrl(item.sourceUrl);
@@ -341,13 +398,13 @@ export function formatSavedSignalsMarkdown(
     }
 
     lines.push(
-      `- **${dict.card.whatItIs.trim()}** ${cleanSingleLine(item.whatItIs)}`
+      `- **${cardLabels.whatItIs.trim()}** ${cleanSingleLine(item.whatItIs)}`
     );
     lines.push(
-      `- **${dict.card.monetization.trim()}** ${cleanSingleLine(item.businessSignal)}`
+      `- **${cardLabels.monetization.trim()}** ${cleanSingleLine(item.businessSignal)}`
     );
     lines.push(
-      `- **${dict.card.playbook.trim()}** ${cleanSingleLine(item.indieTakeaway)}`
+      `- **${cardLabels.playbook.trim()}** ${cleanSingleLine(item.indieTakeaway)}`
     );
 
     if (item.tags.length > 0) {

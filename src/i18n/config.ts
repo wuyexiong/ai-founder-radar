@@ -1,3 +1,5 @@
+import { resolveEnvString } from "@/db/d1";
+
 export const LOCALES = ["en", "zh", "zh-TW", "ja"] as const;
 
 export type Locale = (typeof LOCALES)[number];
@@ -121,11 +123,9 @@ export function isPlausibleArchiveDate(
   );
 }
 
-export function getSiteUrl(): string {
+export function getSiteUrl(env?: Record<string, unknown> | null): string {
   const raw =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : "https://radar.aibuildon.com");
+    resolveEnvString(env, "NEXT_PUBLIC_SITE_URL") ||
+    "https://radar.aibuildon.com";
   return raw.replace(/\/$/, "");
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ai-founder-radar",
-  "main": "./worker/index.ts",
+  "main": "./src/worker/index.ts",
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
@@ -12,9 +12,9 @@
     }
   ],
   "assets": {
-    "directory": "dist/client",
+    "directory": "./dist",
     "binding": "ASSETS",
-    "html_handling": "none",
+    "html_handling": "drop-trailing-slash",
     "not_found_handling": "none"
   },
   "triggers": {
@@ -23,11 +23,12 @@
   "placement": {
     "mode": "smart"
   },
-  "hyperdrive": [
+  "d1_databases": [
     {
-      "binding": "HYPERDRIVE",
-      "id": "714e07bd5b7443f9b39147ae7d87facd",
-      "localConnectionString": "postgresql://postgres:postgres@127.0.0.1:54329/local_placeholder"
+      "binding": "DB",
+      "database_name": "ai-founder-radar-db",
+      "database_id": "ebf9e609-9116-4e61-be95-a32a9d6af910",
+      "migrations_dir": "migrations"
     }
   ],
   "observability": {
@@ -44,8 +45,10 @@
   "vars": {
     "NEXT_PUBLIC_SITE_URL": "https://radar.aibuildon.com",
     "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGbYBCXwwwyyjXoo",
+    "NEXT_PUBLIC_X_HANDLE": "wuyexiong",
+    "NEXT_PUBLIC_POSTHOG_KEY": "phc_trNYgZUBGWMPArwArE5jbxREYQDZNZ9Z8umhehe8CMNm",
+    "NEXT_PUBLIC_POSTHOG_HOST": "https://us.i.posthog.com",
     "TURNSTILE_EXPECTED_HOSTNAMES": "radar.aibuildon.com",
-    "CF_ZONE_ID": "9362832a87915c51051ce6d7ac8bc992",
     "GITHUB_REPOSITORY": "wuyexiong/ai-founder-radar"
   }
 }

@@ -1,0 +1,74 @@
+---
+import prerenderSnapshot from "virtual:afr-build-snapshot";
+import RadarBoardPage from "@/components/astro/RadarBoardPage.astro";
+import { isValidLocale, LOCALES } from "@/i18n/config";
+import {
+  getSnapshotNonEmptyTopics,
+  getSnapshotTopicHubPayload,
+  setInjectedBuildSnapshot,
+} from "@/lib/build-snapshot";
+import { resolveAstroServerEnv } from "@/lib/runtime-env";
+import { buildHubJsonLd, buildHubMetadata } from "@/lib/seo";
+import { getTopicCopy, isValidTopicSlug } from "@/lib/seo-taxonomy";
+
+export function getStaticPaths() {
+  setInjectedBuildSnapshot(prerenderSnapshot);
+  const nonEmptyTopics = getSnapshotNonEmptyTopics();
+  const paths: Array<{ params: { locale: string; tag: string } }> = [];
+  for (const locale of LOCALES) {
+    for (const tag of nonEmptyTopics) {
+      paths.push({ params: { locale, tag } });
+    }
+  }
+  return paths;
+}
+
+const { locale, tag } = Astro.params;
+if (!isValidLocale(locale) || !isValidTopicSlug(tag)) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+setInjectedBuildSnapshot(prerenderSnapshot);
+const payload = getSnapshotTopicHubPayload(locale, tag);
+if (!payload || payload.items.length === 0) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+const env = await resolveAstroServerEnv();
+const copy = getTopicCopy(tag, locale);
+const latestDateKey = payload.hub?.latestDateKey ?? payload.activeDate;
+
+const seo = buildHubMetadata({
+  locale,
+  kind: "topic",
+  slug: tag,
+  seoTitle: copy.seoTitle,
+  h1: copy.h1,
+  description: copy.description,
+  breadcrumbLabel: copy.label,
+  latestDateKey,
+  items: payload.items,
+  env,
+});
+
+const jsonLd = buildHubJsonLd({
+  locale,
+  kind: "topic",
+  slug: tag,
+  seoTitle: copy.seoTitle,
+  h1: copy.h1,
+  description: copy.description,
+  breadcrumbLabel: copy.label,
+  latestDateKey,
+  items: payload.items,
+  env,
+});
+---
+
+<RadarBoardPage payload={payload} seo={seo} jsonLd={jsonLd} env={env} />

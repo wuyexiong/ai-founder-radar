@@ -119,7 +119,13 @@ export function normalizeXHandle(raw?: string | null): string | null {
 }
 
 export function getConfiguredXHandle(): string | null {
-  return normalizeXHandle(process.env.NEXT_PUBLIC_X_HANDLE);
+  const metaEnv = (
+    import.meta as unknown as { env?: Record<string, string | undefined> }
+  ).env;
+  const fromImportMeta = metaEnv?.PUBLIC_X_HANDLE || metaEnv?.NEXT_PUBLIC_X_HANDLE;
+  const procEnv = typeof process !== "undefined" ? process.env : undefined;
+  const fromProcess = procEnv?.PUBLIC_X_HANDLE || procEnv?.NEXT_PUBLIC_X_HANDLE;
+  return normalizeXHandle(fromImportMeta ?? fromProcess);
 }
 
 /**

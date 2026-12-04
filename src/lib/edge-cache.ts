@@ -1,6 +1,5 @@
-import { getNativeFetch } from "@/db";
+import { resolveEnvString } from "@/db/d1";
 import { isPlausibleArchiveDate, isValidLocale } from "@/i18n/config";
-import { prefersMarkdownOverHtml } from "@/middleware";
 import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
 import { extractCanonicalSignalId } from "@/lib/utils";
 
@@ -12,9 +11,20 @@ export const EDGE_TTL_SEARCH =
   "public, max-age=60, s-maxage=60, stale-while-revalidate=300";
 export const EDGE_TTL_FAST_404 =
   "public, max-age=300, s-maxage=3600";
+export const EDGE_TTL_EXPIRED_ASSET_404 =
+  "public, max-age=60, s-maxage=60";
 export const EDGE_VARIANT_CLIENT_CACHE_CONTROL = "private, no-cache";
 export const EDGE_VARIANT_CDN_CACHE_CONTROL = "no-store";
-export const EDGE_VARIANT_VARY = "RSC, Accept, Accept-Encoding";
+export const EDGE_VARIANT_VARY = "Accept, Accept-Encoding";
+
+export function prefersMarkdownOverHtml(acceptHeader: string | null): boolean {
+  if (!acceptHeader) return false;
+  const lower = acceptHeader.toLowerCase();
+  if (!lower.includes("text/markdown")) return false;
+  const mdIdx = lower.indexOf("text/markdown");
+  const htmlIdx = lower.indexOf("text/html");
+  return htmlIdx === -1 || mdIdx < htmlIdx;
+}
 
 export interface EdgeCacheLike {
   match(request: Request | string): Promise<Response | undefined>;
@@ -46,30 +56,13 @@ export interface EdgeCachePolicy {
   cacheKeyRequest?: Request;
 }
 
-function isRscRequest(request: Request): boolean {
-  return request.headers.get("rsc") === "1";
-}
-
-function isUncacheableRscVariant(request: Request, url: URL): boolean {
-  if (!isRscRequest(request)) return false;
-  // 1. Bare RSC: 1 without ?_rsc triggers vinext's 307 canonicalization redirect -> ?_rsc; never cache in Edge Cache API
-  if (!url.searchParams.has("_rsc")) return true;
-  // 2. Partial/contextual Flight streams vary on mounted layouts/slots or interception context
-  if (
-    request.headers.has("x-vinext-mounted-layouts") ||
-    request.headers.has("x-vinext-mounted-slots") ||
-    request.headers.has("x-vinext-interception-context") ||
-    request.headers.has("x-vinext-interception-id")
-  ) {
-    return true;
-  }
-  return false;
-}
-
 /**
- * 为公开 GET 路由计算标准 `Cache-Control` / `CDN-Cache-Control` 策略与规范化 `caches.default` Key：
- * - 自动剥离不影响 SSR 输出的营销归因参数（如 `?utm_source=rss`），避免边缘缓存碎片化与冗余查库；
- * - 严格隔离 HTML、RSC Flight (`RSC: 1`) 与 Markdown 内容协商 (`Accept: text/markdown`) 三种表示层 Key，杜绝串包。
+ * Resolves standard `Cache-Control` / `CDN-Cache-Control` policy and normalized `caches.default` key
+ * for public GET routes:
+ * - Strips marketing attribution params (`?utm_source=...`) from the cache key;
+ * - Isolates `Accept: text/markdown` content negotiation via `?__afr_rep=md` internally while
+ *   issuing `private, no-cache` + `CDN-Cache-Control: no-store` + `Vary: Accept, Accept-Encoding` externally
+ *   to prevent outer free-tier CDN cross-representation poisoning.
  */
 export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   if (request.method !== "GET" || request.headers.has("authorization")) {
@@ -79,7 +72,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   const url = new URL(request.url);
   const { pathname } = url;
 
-  // 1. 公开搜索 API：归一化查询参数（小写/裁剪），防止大小写碎片化缓存并短周期边缘防抖
+  // 1. Public FTS5 search API: normalize query params and cache for 60s
   if (pathname === "/api/signals/search") {
     const keyUrl = new URL(url.origin + pathname);
     const rawQ = url.searchParams.get("q");
@@ -103,12 +96,12 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     };
   }
 
-  // 其余 /api/* 接口（revalidate / newsletter / feedback / watchdog）一律禁缓存
+  // All other /api/* endpoints are strictly uncached
   if (pathname === "/api" || pathname.startsWith("/api/")) {
     return { cacheable: false, cacheControl: "no-store" };
   }
 
-  // 根路径与无前缀重定向路由依赖 Cookie + Accept-Language 动态协商，不入公共边缘缓存
+  // Root & unprefixed locale-negotiated 307 redirects vary on Cookie + Accept-Language
   if (
     pathname === "/" ||
     pathname === "/feed.xml" ||
@@ -118,24 +111,18 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return { cacheable: false, cacheControl: "private, no-store" };
   }
 
-  const rsc = isRscRequest(request);
-  const buildKey = (rep: "html" | "rsc" | "md" = rsc ? "rsc" : "html") => {
+  const buildKey = (rep: "html" | "md" = "html") => {
     const keyUrl = new URL(url.origin + pathname);
     if (rep !== "html") {
       keyUrl.searchParams.set("__afr_rep", rep);
-      if (rep === "rsc") {
-        const rscHash = url.searchParams.get("_rsc")?.trim();
-        if (rscHash) {
-          keyUrl.searchParams.set("_rsc", rscHash);
-        }
-      }
     }
     return new Request(keyUrl.toString(), { method: "GET" });
   };
+
   const makePublicPolicy = (
     ttl: string,
-    rep: "html" | "rsc" | "md" = rsc ? "rsc" : "html",
-    isHeaderVariant = rsc
+    rep: "html" | "md" = "html",
+    isHeaderVariant = false
   ): EdgeCachePolicy => ({
     cacheable: true,
     cacheControl: ttl,
@@ -148,19 +135,17 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     cacheKeyRequest: buildKey(rep),
   });
 
-  // 2. 12 小时常青索引层：Sitemap / Robots / Manifest / 根级 llms*.txt
+  // 2. 12-hour index layer: Sitemap / Root llms*.txt
   if (
     pathname === "/sitemap.xml" ||
     pathname.startsWith("/sitemaps/") ||
     pathname === "/llms.txt" ||
-    pathname === "/llms-full.txt" ||
-    pathname === "/robots.txt" ||
-    pathname === "/manifest.webmanifest"
+    pathname === "/llms-full.txt"
   ) {
     return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
   }
 
-  // 3. 30 天长效不可变/低频层：Markdown 孪生内部路由、OG 卡片回退路由
+  // 3. 30-day immutable/archival layer: explicit Markdown routes & OG brand cards
   if (
     pathname.startsWith("/md/") ||
     pathname.startsWith("/og/") ||
@@ -169,7 +154,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false);
   }
 
-  // 单条信号显式 .md 后缀 URL（显式路径具备唯一 URL，可直接由外层 CDN 公共缓存）
+  // Explicit .md suffix URL has its own unique path, safe for 30d public CDN caching
   const mdTwinMatch = pathname.match(/^\/([^/]+)\/signal\/([^/]+)\.md$/i);
   if (mdTwinMatch && isValidLocale(mdTwinMatch[1])) {
     return makePublicPolicy(EDGE_TTL_30_DAYS, "md", false);
@@ -181,23 +166,12 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return { cacheable: false, cacheControl: "no-store" };
   }
 
-  if (rsc && isUncacheableRscVariant(request, url)) {
-    return {
-      cacheable: false,
-      cacheControl: "private, no-store",
-      clientCacheControl: EDGE_VARIANT_CLIENT_CACHE_CONTROL,
-      cdnCacheControl: EDGE_VARIANT_CDN_CACHE_CONTROL,
-      vary: EDGE_VARIANT_VARY,
-      isHeaderNegotiatedVariant: true,
-    };
-  }
-
-  // /[locale] 首页（若携带 legacy ?date= 参数则交给 middleware 执行 308 跳转）
+  // /[locale] homepage is served by Static Assets in prod; legacy ?date= is never cached
   if (segments.length === 1) {
     if (url.searchParams.has("date")) {
       return { cacheable: false, cacheControl: "no-store" };
     }
-    return makePublicPolicy(EDGE_TTL_12_HOURS);
+    return { cacheable: false, cacheControl: "public, max-age=0, must-revalidate" };
   }
 
   const second = segments[1];
@@ -211,24 +185,19 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
   }
 
-  // /[locale]/about, /[locale]/privacy -> 30d
-  if (segments.length === 2 && (second === "about" || second === "privacy")) {
-    return makePublicPolicy(EDGE_TTL_30_DAYS);
-  }
-
-  // /[locale]/topic/[tag], /[locale]/source/[platform] -> 12h
+  // /[locale]/topic/[tag] & /[locale]/source/[platform]: non-empty are Static Assets; empty fallthrough 404s cache 1h
   if (segments.length === 3 && second === "topic" && isValidTopicSlug(third)) {
-    return makePublicPolicy(EDGE_TTL_12_HOURS);
+    return makePublicPolicy(EDGE_TTL_FAST_404);
   }
   if (
     segments.length === 3 &&
     second === "source" &&
     isValidSourcePlatform(third)
   ) {
-    return makePublicPolicy(EDGE_TTL_12_HOURS);
+    return makePublicPolicy(EDGE_TTL_FAST_404);
   }
 
-  // /[locale]/daily/[date] -> 30d（当日与前日归档由 radar:sync 按需精准清理）
+  // /[locale]/daily/[date] -> 30d (today & previous date invalidated on sync)
   if (
     segments.length === 3 &&
     second === "daily" &&
@@ -237,36 +206,32 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return makePublicPolicy(EDGE_TTL_30_DAYS);
   }
 
-  // /[locale]/signal/[id] -> 30d（同时覆盖规范语义化长链接 200 与旧短链 sig-<hash> 308 永久重定向）
+  // /[locale]/signal/[id] -> 30d (covers canonical 200, short-link 308, and isolated Accept: text/markdown)
   if (
     segments.length === 3 &&
     second === "signal" &&
     extractCanonicalSignalId(third)
   ) {
-    const isMdNegotiated =
-      !rsc && prefersMarkdownOverHtml(request.headers.get("accept"));
-    const rep = isMdNegotiated ? "md" : rsc ? "rsc" : "html";
-    return makePublicPolicy(EDGE_TTL_30_DAYS, rep, rsc || isMdNegotiated);
+    const isMdNegotiated = prefersMarkdownOverHtml(
+      request.headers.get("accept")
+    );
+    const rep = isMdNegotiated ? "md" : "html";
+    return makePublicPolicy(EDGE_TTL_30_DAYS, rep, isMdNegotiated);
   }
 
   return { cacheable: false, cacheControl: "no-store" };
 }
 
-export const EDGE_CACHE_SCHEMA_VERSION = "7";
-
 /**
- * 表示层发生不兼容升级时，只对**受影响的路径族**抬升版本号，而非全局抬升：
- * - 全局抬升会让 30 天档的 `/[locale]/signal/[id]`、`/daily/[date]` 等归档页一并变为不可达，
- *   等价于一次隐性 mass-purge，违反"绝不 mass-purge 归档页"的黄金原则 2；
- * - 因此首页 `/[locale]` 从 React SSR 切换到 Worker 原生渲染时，仅对首页使用 `v8`，
- *   其余路由继续复用 `v7` 的既有热缓存（它们的 HTML 产物本次并未改变）。
+ * Schema version bumped on Astro 6 Hybrid migration for dynamic SSR pages (`daily/[date]` & `signal/[id]`)
+ * so old Worker-rendered HTML referencing retired `/afr-native.js` is cleanly isolated in `caches.default`.
  */
-export const EDGE_CACHE_HOME_SCHEMA_VERSION = "10";
+export const EDGE_CACHE_SCHEMA_VERSION = "11";
+export const EDGE_CACHE_HOME_SCHEMA_VERSION = "11";
 
 const LOCALIZED_HOME_PATH_RE = /^\/([^/]+)$/;
 
 function isLocalizedHomePath(pathname: string): boolean {
-  // `/en/` 与 `/en` 属同一页面族，必须落到同一版本号，否则抬版后旧 key 会残留 12h
   const normalized =
     pathname.length > 1 && pathname.endsWith("/")
       ? pathname.slice(0, -1)
@@ -275,54 +240,25 @@ function isLocalizedHomePath(pathname: string): boolean {
   return Boolean(match && isValidLocale(match[1]));
 }
 
-/**
- * 解析某条路径应使用的缓存 Schema 版本号（读写与清理必须走同一函数，否则会清错 key）。
- */
 export function resolveEdgeCacheSchemaVersion(pathname: string): string {
   return isLocalizedHomePath(pathname)
     ? EDGE_CACHE_HOME_SCHEMA_VERSION
     : EDGE_CACHE_SCHEMA_VERSION;
 }
 
-/**
- * 为 `caches.default` 读写附加内部缓存 Schema 版本号，隔离不同表示层升级且彻底消除旧缓存污染。
- * 版本号按路径族解析：首页族独立抬版，归档页族保持基线版本以免被连带失效。
- */
 export function toVersionedEdgeCacheRequest(cacheKeyRequest: Request): Request {
   const url = new URL(cacheKeyRequest.url);
   url.searchParams.set("__cv", resolveEdgeCacheSchemaVersion(url.pathname));
   return new Request(url.toString(), { method: "GET" });
 }
 
-function getPurgeVariantsForPath(
-  rawPath: string
-): ReadonlyArray<"html" | "rsc" | "md"> {
-  if (
-    rawPath === "/sitemap.xml" ||
-    rawPath.startsWith("/sitemaps/") ||
-    rawPath === "/llms.txt" ||
-    rawPath === "/llms-full.txt" ||
-    rawPath === "/robots.txt" ||
-    rawPath === "/manifest.webmanifest" ||
-    rawPath.startsWith("/md/") ||
-    rawPath.startsWith("/og/") ||
-    rawPath.toLowerCase().endsWith(".md") ||
-    /^\/[^/]+\/(?:feed\.xml|llms\.txt|llms-full\.txt)$/i.test(rawPath)
-  ) {
-    return ["html"];
+function getPurgeVariantsForPath(rawPath: string): ReadonlyArray<"html" | "md"> {
+  if (/^\/[^/]+\/signal\/[^/]+$/i.test(rawPath) && !rawPath.toLowerCase().endsWith(".md")) {
+    return ["html", "md"];
   }
-  if (/^\/[^/]+\/signal\/[^/]+$/i.test(rawPath)) {
-    return ["html", "rsc", "md"];
-  }
-  return ["html", "rsc"];
+  return ["html"];
 }
 
-/**
- * 将逻辑路径展开为 Cloudflare Zone Purge 所需的完整 URL 列表：
- * - 同时包含裸路径（供外层 CDN / 显式扩展名命中）与 Worker 内部 `caches.default` 使用的版本化表示层 Key
- *   （首页族 `?__cv=10`、其余路径族 `?__cv=7`，以及 `?__afr_rep=rsc` 变体），确保全球 300+ 机房在 `radar:sync` 后同步失效，
- *   杜绝仅清裸 URL 导致的 12h~30d 旧缓存残留。
- */
 export function expandEdgePurgeUrls(
   siteUrl: string,
   paths: readonly string[]
@@ -358,9 +294,6 @@ export function expandEdgePurgeUrls(
   return expanded;
 }
 
-/**
- * 清理当前节点 `caches.default` 中指定路径的 HTML / RSC / Markdown 缓存条目
- */
 export async function purgeEdgeCachePaths(params: {
   origins: readonly string[];
   paths: readonly string[];
@@ -428,22 +361,22 @@ const CF_ZONE_ID_RE = /^[a-fA-F0-9]{32}$/;
 const CF_PURGE_FILES_BATCH_LIMIT = 30;
 const CF_PURGE_DEFAULT_CONCURRENCY = 3;
 
-/**
- * 可选的 Cloudflare Zone Purge API 全球边缘缓存精准刷新：
- * - 未配置 `CF_ZONE_ID` 或 `CF_CACHE_PURGE_TOKEN` 时自动跳过（返回 `{ attempted: false, ok: true }`）；
- * - 配置后严格按 Cloudflare 免费版单次上限（30 条 URL / 批）以有界并发（默认 3）分批精准清理受影响 URL，绝不执行 `purge_everything`；
- * - 单批失败不会中断其余批次，避免部分瞬时故障阻断核心首页与索引页的全球刷新。
- */
 export async function purgeCloudflareZoneUrls(params: {
   urls: readonly string[];
   zoneId?: string | null;
   apiToken?: string | null;
   concurrency?: number;
+  env?: Record<string, unknown> | null;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<CloudflareZonePurgeResult> {
-  const zoneId = (params.zoneId ?? process.env.CF_ZONE_ID ?? "").trim();
+  const zoneId = (
+    params.zoneId ??
+    resolveEnvString(params.env, "CF_ZONE_ID") ??
+    ""
+  ).trim();
   const apiToken = (
     params.apiToken ??
-    process.env.CF_CACHE_PURGE_TOKEN ??
+    resolveEnvString(params.env, "CF_CACHE_PURGE_TOKEN") ??
     ""
   ).trim();
 
@@ -491,6 +424,7 @@ export async function purgeCloudflareZoneUrls(params: {
     )
   );
 
+  const fetchFn = params.fetchImpl ?? globalThis.fetch;
   let purgedCount = 0;
   let failedBatches = 0;
   let firstErrorCode: string | undefined;
@@ -512,8 +446,7 @@ export async function purgeCloudflareZoneUrls(params: {
       nextChunkIndex += 1;
       const batch = chunks[idx]!;
       try {
-        const nativeFetch = getNativeFetch();
-        const res = await nativeFetch(endpoint, {
+        const res = await fetchFn(endpoint, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiToken}`,

@@ -1,0 +1,77 @@
+---
+import BrandLogo from "@/components/astro/BrandLogo.astro";
+import { HeaderControls } from "@/components/islands/HeaderControls";
+import type { Locale } from "@/i18n/config";
+import { getDictionary } from "@/i18n/dictionaries";
+import { buildHeaderIslandCopy } from "@/i18n/island-copy";
+
+interface Props {
+  locale: Locale;
+  variant: "board" | "hub" | "detail" | "doc";
+  maxWidthClass?: string;
+  switcherHrefs: Record<Locale, string>;
+  activeDate?: string;
+  availableDates?: string[];
+  centerBackHref?: string;
+  centerBackLabel?: string;
+  detailSignalId?: string;
+  feedbackPlacement?: string;
+}
+
+const {
+  locale,
+  variant,
+  maxWidthClass = "max-w-[1240px]",
+  switcherHrefs,
+  activeDate,
+  availableDates,
+  centerBackHref,
+  centerBackLabel,
+  detailSignalId,
+  feedbackPlacement,
+} = Astro.props;
+
+const dict = getDictionary(locale);
+const headerCopy = buildHeaderIslandCopy(locale);
+const showTagline = variant === "board" || variant === "hub";
+---
+
+<header
+  class="sticky top-0 z-40 h-14 border-b border-slate-200/90 bg-white/85 backdrop-blur-md dark:border-slate-800/90 dark:bg-[#090D16]/85"
+>
+  <div
+    class={`mx-auto flex h-full ${maxWidthClass} items-center justify-between gap-2.5 px-4 sm:px-6`}
+  >
+    <a
+      href={`/${locale}`}
+      data-header-home-link="true"
+      class="flex shrink-0 items-center gap-2.5"
+    >
+      <BrandLogo className="h-8 w-8 shrink-0" />
+      <div class="flex items-baseline gap-2">
+        <span class="text-base font-bold tracking-tight">AI Founder Radar</span>
+        {
+          showTagline && (
+            <span class="hidden text-xs font-medium text-slate-500 lg:inline dark:text-slate-400">
+              {dict.header.tagline}
+            </span>
+          )
+        }
+      </div>
+    </a>
+
+    <HeaderControls
+      client:idle
+      locale={locale}
+      copy={headerCopy}
+      variant={variant}
+      switcherHrefs={switcherHrefs}
+      activeDate={activeDate}
+      availableDates={availableDates}
+      centerBackHref={centerBackHref}
+      centerBackLabel={centerBackLabel}
+      detailSignalId={detailSignalId}
+      feedbackPlacement={feedbackPlacement}
+    />
+  </div>
+</header>

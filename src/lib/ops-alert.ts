@@ -1,4 +1,4 @@
-import { getNativeFetch } from "@/db";
+import { resolveEnvString } from "@/db/d1";
 
 export type OpsAlertSeverity = "error" | "warning";
 
@@ -195,7 +195,8 @@ export function buildAlertRequestInit(
   }
 
   if (channel === "ntfy") {
-    const asciiTitle = fullTitle.replace(/[^\x20-\x7E]/g, "").trim() || "AI Founder Radar Alert";
+    const asciiTitle =
+      fullTitle.replace(/[^\x20-\x7E]/g, "").trim() || "AI Founder Radar Alert";
     return {
       channel,
       headers: {
@@ -242,18 +243,17 @@ export function buildAlertRequestInit(
   };
 }
 
-/**
- * 0 成本运维异常告警发送器（仅在故障/核验失败路径调用，健康态 0 请求）：
- * - 通过 `OPS_ALERT_WEBHOOK_URL` 自动识别飞书、企业微信、钉钉、Bark (iOS)、Discord、Slack、ntfy、Telegram 或通用 JSON Webhook；
- * - 强制 HTTPS + 防 SSRF 校验 + 5s 超时保护 + 永不抛出异常，且绝不泄露 Webhook Token 到日志中。
- */
 export async function sendOpsAlert(
   payload: OpsAlertPayload,
-  options?: { webhookUrl?: string | null }
+  options?: {
+    webhookUrl?: string | null;
+    env?: Record<string, unknown> | null;
+    fetchImpl?: typeof globalThis.fetch;
+  }
 ): Promise<OpsAlertResult> {
   const rawUrl = (
     options?.webhookUrl ??
-    process.env.OPS_ALERT_WEBHOOK_URL ??
+    resolveEnvString(options?.env, "OPS_ALERT_WEBHOOK_URL") ??
     ""
   ).trim();
 
@@ -272,8 +272,8 @@ export async function sendOpsAlert(
   const built = buildAlertRequestInit(rawUrl, payload);
 
   try {
-    const nativeFetch = getNativeFetch();
-    const res = await nativeFetch(rawUrl, {
+    const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+    const res = await fetchFn(rawUrl, {
       method: "POST",
       headers: built.headers,
       body: built.body,

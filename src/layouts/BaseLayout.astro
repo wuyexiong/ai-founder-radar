@@ -1,0 +1,180 @@
+---
+import { resolveEnvString } from "@/db/d1";
+import { HTML_LANG_MAP, type Locale } from "@/i18n/config";
+import type { PageSeoMetadata } from "@/lib/seo";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
+import "@/styles/global.css";
+
+interface Props {
+  locale: Locale;
+  seo: PageSeoMetadata;
+  jsonLd?: Record<string, unknown>;
+  env?: Record<string, unknown> | null;
+}
+
+const { locale, seo, jsonLd, env } = Astro.props;
+const htmlLang = HTML_LANG_MAP[locale] ?? "en";
+
+const robotsContent = `${seo.robots.index ? "index" : "noindex"}, ${seo.robots.follow ? "follow" : "nofollow"}`;
+const ogImage = seo.openGraph.images[0];
+const twitterImage = seo.twitter.images[0];
+
+const SAFE_GA_ID_RE = /^[A-Za-z0-9-]+$/;
+const SAFE_CLARITY_ID_RE = /^[A-Za-z0-9]+$/;
+const SAFE_POSTHOG_KEY_RE = /^[A-Za-z0-9_-]+$/;
+const SAFE_CF_BEACON_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+function sanitizeHttpsOrigin(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.origin : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const rawGaId = resolveEnvString(env, "NEXT_PUBLIC_GA_ID");
+const gaId = rawGaId && SAFE_GA_ID_RE.test(rawGaId) ? rawGaId : undefined;
+
+const rawClarityId = resolveEnvString(env, "NEXT_PUBLIC_CLARITY_ID");
+const clarityId =
+  rawClarityId && SAFE_CLARITY_ID_RE.test(rawClarityId)
+    ? rawClarityId
+    : undefined;
+
+const rawPosthogKey = resolveEnvString(env, "NEXT_PUBLIC_POSTHOG_KEY");
+const posthogKey =
+  rawPosthogKey && SAFE_POSTHOG_KEY_RE.test(rawPosthogKey)
+    ? rawPosthogKey
+    : undefined;
+
+const posthogHost = sanitizeHttpsOrigin(
+  resolveEnvString(env, "NEXT_PUBLIC_POSTHOG_HOST"),
+  "https://us.i.posthog.com"
+);
+
+const rawCfBeaconToken = resolveEnvString(env, "NEXT_PUBLIC_CF_BEACON_TOKEN");
+const cfBeaconToken =
+  rawCfBeaconToken && SAFE_CF_BEACON_TOKEN_RE.test(rawCfBeaconToken)
+    ? rawCfBeaconToken
+    : undefined;
+
+const headInlineScript = `${THEME_INIT_SCRIPT}
+(function(){try{var p=location.pathname,s=new URLSearchParams(location.search),d=s.get("date");if((p==="/en"||p==="/zh"||p==="/zh-TW"||p==="/ja")&&d&&/^20[23]\\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])$/.test(d)){s.delete("date");var q=s.toString();location.replace(p+"/daily/"+d+(q?"?"+q:"")+location.hash)}}catch(e){}})();
+window.addEventListener("vite:preloadError",function(e){try{e.preventDefault();var k="afr-chunk-reload:"+location.pathname;if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.reload()}}catch(_){}});`;
+
+const jsonLdHtml = jsonLd
+  ? JSON.stringify(jsonLd).replace(/</g, "\\u003c")
+  : null;
+
+const gaInitHtml = gaId
+  ? `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config',${JSON.stringify(gaId)});`
+  : null;
+
+const clarityInitHtml = clarityId
+  ? `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script",${JSON.stringify(clarityId)});`
+  : null;
+
+const posthogInitHtml = posthogKey
+  ? `!function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.people.toString(1)+".people (stub)"},o="init capture register register_once unregister identify".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);posthog.init(${JSON.stringify(posthogKey)},{api_host:${JSON.stringify(posthogHost)},person_profiles:'identified_only'});`
+  : null;
+---
+
+<!doctype html>
+<html lang={htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{seo.title}</title>
+    <meta name="description" content={seo.description} />
+    <meta name="robots" content={robotsContent} />
+
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <link rel="canonical" href={seo.alternates.canonical} />
+    {
+      Object.entries(seo.alternates.languages).map(([hreflang, href]) => (
+        <link rel="alternate" hreflang={hreflang} href={href} />
+      ))
+    }
+    {
+      Object.entries(seo.alternates.types).map(([mimeType, href]) => (
+        <link rel="alternate" type={mimeType} href={href} />
+      ))
+    }
+
+    <meta property="og:title" content={seo.openGraph.title} />
+    <meta property="og:description" content={seo.openGraph.description} />
+    <meta property="og:url" content={seo.openGraph.url} />
+    <meta property="og:site_name" content={seo.openGraph.siteName} />
+    <meta property="og:locale" content={seo.openGraph.locale} />
+    <meta property="og:type" content={seo.openGraph.type} />
+    {
+      ogImage && (
+        <>
+          <meta property="og:image" content={ogImage.url} />
+          <meta property="og:image:width" content={String(ogImage.width)} />
+          <meta property="og:image:height" content={String(ogImage.height)} />
+          <meta property="og:image:alt" content={ogImage.alt} />
+        </>
+      )
+    }
+
+    <meta name="twitter:card" content={seo.twitter.card} />
+    <meta name="twitter:title" content={seo.twitter.title} />
+    <meta name="twitter:description" content={seo.twitter.description} />
+    {twitterImage && <meta name="twitter:image" content={twitterImage} />}
+    {seo.twitter.site && <meta name="twitter:site" content={seo.twitter.site} />}
+    {
+      seo.twitter.creator && (
+        <meta name="twitter:creator" content={seo.twitter.creator} />
+      )
+    }
+    {
+      seo.verification?.google && (
+        <meta
+          name="google-site-verification"
+          content={seo.verification.google}
+        />
+      )
+    }
+
+    <script is:inline set:html={headInlineScript} />
+    {
+      jsonLdHtml && (
+        <script type="application/ld+json" is:inline set:html={jsonLdHtml} />
+      )
+    }
+  </head>
+  <body>
+    <slot />
+
+    {
+      cfBeaconToken && (
+        <script
+          is:inline
+          defer
+          src="https://static.cloudflareinsights.com/beacon.min.js"
+          data-cf-beacon={JSON.stringify({ token: cfBeaconToken })}
+        />
+      )
+    }
+    {
+      gaId && gaInitHtml && (
+        <>
+          <script
+            is:inline
+            async
+            src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`}
+          />
+          <script is:inline set:html={gaInitHtml} />
+        </>
+      )
+    }
+    {clarityInitHtml && <script is:inline set:html={clarityInitHtml} />}
+    {posthogInitHtml && <script is:inline set:html={posthogInitHtml} />}
+  </body>
+</html>

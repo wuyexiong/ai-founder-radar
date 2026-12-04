@@ -1,0 +1,1103 @@
+import type { Hono } from "hono";
+import {
+  type D1Executor,
+  hasD1Configured,
+  resolveD1Executor,
+  resolveEnvString,
+} from "@/db/d1";
+import {
+  DEFAULT_LOCALE,
+  detectPreferredLocale,
+  getSiteUrl,
+  HTML_LANG_MAP,
+  isValidLocale,
+  LOCALE_COOKIE,
+  type Locale,
+} from "@/i18n/config";
+import { purgeEdgeCachePaths } from "@/lib/edge-cache";
+import {
+  checkFeedbackMemoryRateLimit,
+  FEEDBACK_RATE_WINDOW_MS,
+  isValidFeedbackType,
+  MAX_FEEDBACK_PER_WINDOW,
+  sanitizeFeedbackContact,
+  sanitizeFeedbackMessage,
+  sanitizeFeedbackPagePath,
+  type FeedbackType,
+} from "@/lib/feedback";
+import {
+  checkMemoryIpRateLimit,
+  CONFIRM_RESEND_COOLDOWN_MS,
+  CONFIRM_TOKEN_TTL_MS,
+  extractTrustedClientIp,
+  generateRandomHexToken,
+  hashClientIp,
+  hasResendConfigured,
+  MAX_DAILY_CONFIRM_EMAILS,
+  normalizeAndValidateEmail,
+  sendConfirmationEmail,
+  SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
+  SUBSCRIBE_RATE_WINDOW_MS,
+} from "@/lib/newsletter";
+import {
+  collectDynamicRevalidatePaths,
+  isAuthorizedRevalidateToken,
+  SIGNALS_CORPUS_CACHE_TAG,
+} from "@/lib/revalidate";
+import { isValidSourcePlatform } from "@/lib/seo-taxonomy";
+import {
+  checkSearchMemoryRateLimit,
+  clearSignalsRepoMemoryCache,
+  isValidSignalCategory,
+  SEARCH_DEFAULT_LIMIT,
+  SEARCH_MAX_LIMIT,
+  SEARCH_QUERY_MAX_LENGTH,
+  searchSignalsCorpus,
+} from "@/lib/signals-repo";
+import { verifyOptionalTurnstileToken } from "@/lib/turnstile";
+import { executeWatchdogCheck } from "@/lib/watchdog";
+import {
+  RADAR_DEGRADED_HEADER,
+  readCookieFromHeader,
+  type HonoAppEnv,
+  type WorkerEnv,
+} from "@/worker/types";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store",
+  "CDN-Cache-Control": "no-store",
+} as const;
+
+const SEARCH_CACHE_HEADERS = {
+  "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
+} as const;
+
+const SAFE_TOKEN_RE = /^[a-f0-9]{32,64}$/i;
+
+interface D1SubscriberRow {
+  id: string;
+  email: string;
+  locale: string;
+  status: string;
+  unsubscribe_token: string;
+  confirm_token: string | null;
+  confirm_sent_at: string | null;
+  confirmed_at: string | null;
+  signup_ip_hash: string | null;
+  last_sent_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+type ConfirmOutcome = "confirmed" | "invalid_or_expired" | "server_error";
+
+const CONFIRM_PAGE_COPY: Record<
+  Locale,
+  Record<
+    ConfirmOutcome,
+    { badge: string; title: string; desc: string; cta: string }
+  >
+> = {
+  en: {
+    confirmed: {
+      badge: "SUBSCRIPTION ACTIVE",
+      title: "Subscription Confirmed!",
+      desc: "Your email is verified and active. Starting tomorrow around 8:00 AM (UTC+8), you'll receive the Top 5 verified Micro-SaaS launches & MRR signals.",
+      cta: "Explore Today's Radar →",
+    },
+    invalid_or_expired: {
+      badge: "LINK EXPIRED OR INVALID",
+      title: "Confirmation Link Invalid or Expired",
+      desc: "This confirmation link has expired (valid for 48 hours) or is no longer valid. Please submit your email again on the homepage to receive a fresh link.",
+      cta: "Back to AI Founder Radar →",
+    },
+    server_error: {
+      badge: "TEMPORARY ERROR",
+      title: "Temporary Verification Error",
+      desc: "We could not verify your subscription right now. Please try clicking the confirmation link again in a moment.",
+      cta: "Back to AI Founder Radar →",
+    },
+  },
+  zh: {
+    confirmed: {
+      badge: "订阅已激活",
+      title: "早报订阅已确认激活！",
+      desc: "你的邮箱已完成验证。从明早 8 点起，我们将每日为你推送 Top 5 经过交叉验证的海外新产品、真实 MRR 营收拆解与痛点信号。",
+      cta: "立即浏览今日商业雷达 →",
+    },
+    invalid_or_expired: {
+      badge: "链接无效或已过期",
+      title: "确认链接无效或已超过有效期",
+      desc: "该确认链接可能已超过 48 小时有效期或已失效。请返回首页重新输入邮箱获取最新确认邮件。",
+      cta: "返回 AI Founder Radar 首页 →",
+    },
+    server_error: {
+      badge: "服务暂时繁忙",
+      title: "暂时无法完成确认",
+      desc: "当前数据库连接繁忙，请稍后重新点击邮件中的确认链接再试。",
+      cta: "返回 AI Founder Radar 首页 →",
+    },
+  },
+  "zh-TW": {
+    confirmed: {
+      badge: "訂閱已啟用",
+      title: "早報訂閱已確認啟用！",
+      desc: "你的信箱已完成驗證。從明早 8 點起，我們將每日為你推送 Top 5 經過驗證的海外新產品、真實 MRR 營收拆解與痛點信號。",
+      cta: "立即瀏覽今日商業雷達 →",
+    },
+    invalid_or_expired: {
+      badge: "連結無效或已過期",
+      title: "確認連結無效或已超過有效期限",
+      desc: "此確認連結可能已超過 48 小時有效期限或已失效。請返回首頁重新輸入信箱以取得最新確認信。",
+      cta: "返回 AI Founder Radar 首頁 →",
+    },
+    server_error: {
+      badge: "服務暫時繁忙",
+      title: "暫時無法完成確認",
+      desc: "目前資料庫連線繁忙，請稍後重新點擊信件中的確認連結再試。",
+      cta: "返回 AI Founder Radar 首頁 →",
+    },
+  },
+  ja: {
+    confirmed: {
+      badge: "購読有効化完了",
+      title: "メルマガ購読が確認・有効化されました！",
+      desc: "メールアドレスの確認が完了しました。明朝8時頃より、厳選された海外Micro-SaaSローンチ＆リアルMRR事例 Top 5 をお届けします。",
+      cta: "本日のレーダーを見る →",
+    },
+    invalid_or_expired: {
+      badge: "リンク無効・期限切れ",
+      title: "確認リンクが無効または有効期限切れです",
+      desc: "この確認リンクは有効期限（48時間）を過ぎているか無効です。トップページから再度メールアドレスをご登録ください。",
+      cta: "AI Founder Radar トップへ戻る →",
+    },
+    server_error: {
+      badge: "一時的なエラー",
+      title: "現在確認処理を完了できません",
+      desc: "一時的な接続エラーが発生しました。しばらくしてからメール内の確認リンクを再度クリックしてください。",
+      cta: "AI Founder Radar トップへ戻る →",
+    },
+  },
+};
+
+const UNSUB_COPY: Record<
+  Locale,
+  { title: string; desc: string; back: string }
+> = {
+  en: {
+    title: "Unsubscribed Successfully",
+    desc: "Your email has been removed from the AI Founder Radar daily digest list.",
+    back: "Back to AI Founder Radar →",
+  },
+  zh: {
+    title: "已成功退订早报",
+    desc: "你的邮箱已从 AI Founder Radar 每日推送名单中移除，不会再收到早报邮件。",
+    back: "返回 AI Founder Radar 首页 →",
+  },
+  "zh-TW": {
+    title: "已成功取消訂閱",
+    desc: "你的信箱已從 AI Founder Radar 每日推送名單中移除。",
+    back: "返回 AI Founder Radar 首頁 →",
+  },
+  ja: {
+    title: "配信停止が完了しました",
+    desc: "AI Founder Radar の日刊メール配信リストから解除されました。",
+    back: "AI Founder Radar トップへ戻る →",
+  },
+};
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+async function isDailyConfirmQuotaAvailable(
+  d1: D1Executor,
+  now: Date
+): Promise<boolean> {
+  const todayUtcStartIso = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  ).toISOString();
+  const res = await d1.query<{ id: string }>(
+    `SELECT id FROM newsletter_subscribers
+     WHERE confirm_sent_at >= ?1
+     LIMIT ?2`,
+    [todayUtcStartIso, MAX_DAILY_CONFIRM_EMAILS]
+  );
+  return res.results.length < MAX_DAILY_CONFIRM_EMAILS;
+}
+
+async function processConfirmation(
+  token: string | null,
+  fallbackLocale: Locale,
+  env?: WorkerEnv
+): Promise<{ locale: Locale; outcome: ConfirmOutcome }> {
+  if (!token || !SAFE_TOKEN_RE.test(token)) {
+    return { locale: fallbackLocale, outcome: "invalid_or_expired" };
+  }
+
+  const d1 = resolveD1Executor(env);
+  if (!d1 || !hasD1Configured(env)) {
+    return { locale: fallbackLocale, outcome: "server_error" };
+  }
+
+  try {
+    const sub = await d1.first<D1SubscriberRow>(
+      `SELECT * FROM newsletter_subscribers WHERE confirm_token = ?1 LIMIT 1`,
+      [token]
+    );
+    if (!sub) {
+      return { locale: fallbackLocale, outcome: "invalid_or_expired" };
+    }
+
+    const subLocale: Locale = isValidLocale(sub.locale)
+      ? sub.locale
+      : fallbackLocale;
+
+    // Idempotent for corporate mail security pre-scanners or double clicks
+    if (sub.status === "active") {
+      return { locale: subLocale, outcome: "confirmed" };
+    }
+
+    if (sub.status !== "pending") {
+      return { locale: subLocale, outcome: "invalid_or_expired" };
+    }
+
+    const now = new Date();
+    if (sub.confirm_sent_at) {
+      const sentMs = new Date(sub.confirm_sent_at).getTime();
+      if (!Number.isNaN(sentMs) && now.getTime() - sentMs > CONFIRM_TOKEN_TTL_MS) {
+        return { locale: subLocale, outcome: "invalid_or_expired" };
+      }
+    }
+
+    const nowIso = now.toISOString();
+    await d1.run(
+      `UPDATE newsletter_subscribers
+       SET status = 'active', confirmed_at = ?1, updated_at = ?1
+       WHERE id = ?2`,
+      [nowIso, sub.id]
+    );
+
+    return { locale: subLocale, outcome: "confirmed" };
+  } catch (err) {
+    console.error(
+      "[Newsletter] Confirm error:",
+      err instanceof Error ? err.message : "D1 error"
+    );
+    return { locale: fallbackLocale, outcome: "server_error" };
+  }
+}
+
+async function processUnsubscribe(
+  token: string | null,
+  env?: WorkerEnv
+): Promise<{ locale: Locale; ok: boolean }> {
+  if (!token || !SAFE_TOKEN_RE.test(token)) {
+    return { locale: "en", ok: true };
+  }
+
+  const d1 = resolveD1Executor(env);
+  if (!d1 || !hasD1Configured(env)) {
+    return { locale: "en", ok: false };
+  }
+
+  try {
+    const sub = await d1.first<D1SubscriberRow>(
+      `SELECT * FROM newsletter_subscribers WHERE unsubscribe_token = ?1 LIMIT 1`,
+      [token]
+    );
+    if (!sub) return { locale: "en", ok: true };
+
+    if (sub.status !== "unsubscribed" || sub.confirm_token !== null) {
+      const nowIso = new Date().toISOString();
+      await d1.run(
+        `UPDATE newsletter_subscribers
+         SET status = 'unsubscribed', confirm_token = NULL, updated_at = ?1
+         WHERE id = ?2`,
+        [nowIso, sub.id]
+      );
+    }
+
+    return {
+      locale: isValidLocale(sub.locale) ? sub.locale : "en",
+      ok: true,
+    };
+  } catch (err) {
+    console.error(
+      "[Newsletter] Unsubscribe error:",
+      err instanceof Error ? err.message : "D1 error"
+    );
+    return { locale: "en", ok: false };
+  }
+}
+
+export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
+  // 1. Cross-Archive FTS5 Search API
+  app.get("/api/signals/search", async (c) => {
+    const ip = extractTrustedClientIp(c.req.raw.headers);
+    const ipHash = await hashClientIp(ip, c.env);
+    if (!checkSearchMemoryRateLimit(ipHash ?? ip)) {
+      return c.json(
+        { ok: false, code: "RATE_LIMITED" },
+        429,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const url = new URL(c.req.url);
+    const rawQuery = (url.searchParams.get("q") ?? "").trim();
+    if (rawQuery.length < 2) {
+      return c.json({ ok: true, items: [] }, 200, SEARCH_CACHE_HEADERS);
+    }
+
+    const query = rawQuery.slice(0, SEARCH_QUERY_MAX_LENGTH);
+    const rawLocale = url.searchParams.get("locale");
+    const locale: Locale = isValidLocale(rawLocale)
+      ? rawLocale
+      : DEFAULT_LOCALE;
+
+    const rawCategory = url.searchParams.get("category");
+    const category = isValidSignalCategory(rawCategory)
+      ? rawCategory
+      : undefined;
+
+    const rawPlatform = url.searchParams.get("platform");
+    const platform = isValidSourcePlatform(rawPlatform)
+      ? rawPlatform
+      : undefined;
+
+    const rawLimit = url.searchParams.get("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : Number.NaN;
+    const limit = Number.isFinite(parsedLimit)
+      ? Math.min(SEARCH_MAX_LIMIT, Math.max(1, parsedLimit))
+      : SEARCH_DEFAULT_LIMIT;
+
+    const result = await searchSignalsCorpus(
+      {
+        query,
+        locale,
+        category,
+        platform,
+        limit,
+      },
+      { env: c.env }
+    );
+
+    const headers: Record<string, string> = { ...SEARCH_CACHE_HEADERS };
+    if (result.degraded) {
+      headers[RADAR_DEGRADED_HEADER] = "1";
+    }
+
+    return c.json(
+      {
+        ok: true,
+        items: result.items,
+        count: result.items.length,
+        storageMode: result.storageMode,
+      },
+      200,
+      headers
+    );
+  });
+
+  // 2. Newsletter Double Opt-In Subscribe API
+  app.post("/api/newsletter/subscribe", async (c) => {
+    const ip = extractTrustedClientIp(c.req.raw.headers);
+    const ipHash = await hashClientIp(ip, c.env);
+
+    if (!checkMemoryIpRateLimit(ipHash ?? ip)) {
+      return c.json(
+        { ok: false, code: "RATE_LIMITED" },
+        429,
+        NO_STORE_HEADERS
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json(
+        { ok: false, code: "INVALID_JSON" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const payload =
+      body && typeof body === "object"
+        ? (body as Record<string, unknown>)
+        : {};
+
+    // Honeypot anti-bot trap
+    if (
+      typeof payload.website === "string" &&
+      payload.website.trim().length > 0
+    ) {
+      return c.json(
+        { ok: true, status: "confirmation_required" },
+        200,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const email = normalizeAndValidateEmail(payload.email);
+    if (!email) {
+      return c.json(
+        { ok: false, code: "INVALID_EMAIL" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const locale: Locale =
+      typeof payload.locale === "string" && isValidLocale(payload.locale)
+        ? payload.locale
+        : DEFAULT_LOCALE;
+
+    const turnstileCheck = await verifyOptionalTurnstileToken({
+      payload,
+      headers: c.req.raw.headers,
+      clientIp: ip,
+      expectedAction: "newsletter_subscribe",
+      env: c.env,
+    });
+    if (!turnstileCheck.ok) {
+      return c.json(
+        { ok: false, code: turnstileCheck.code },
+        turnstileCheck.status as 400 | 403 | 502,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const d1 = resolveD1Executor(c.env);
+    if (!d1 || !hasD1Configured(c.env)) {
+      return c.json(
+        { ok: false, code: "DB_NOT_CONFIGURED" },
+        503,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    try {
+      // Persistent D1 sliding-window IP rate limit using UTC ISO-8601 byte-order comparison
+      if (ipHash) {
+        const windowStartIso = new Date(
+          now.getTime() - SUBSCRIBE_RATE_WINDOW_MS
+        ).toISOString();
+        const recentFromIp = await d1.query<{ id: string }>(
+          `SELECT id FROM newsletter_subscribers
+           WHERE signup_ip_hash = ?1 AND updated_at >= ?2
+           LIMIT ?3`,
+          [ipHash, windowStartIso, SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW]
+        );
+        if (recentFromIp.results.length >= SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW) {
+          return c.json(
+            { ok: false, code: "RATE_LIMITED" },
+            429,
+            NO_STORE_HEADERS
+          );
+        }
+      }
+
+      const existing = await d1.first<D1SubscriberRow>(
+        `SELECT * FROM newsletter_subscribers WHERE email = ?1 LIMIT 1`,
+        [email]
+      );
+      const resendReady = hasResendConfigured(c.env);
+
+      if (existing) {
+        if (existing.status === "active") {
+          if (existing.locale !== locale) {
+            await d1.run(
+              `UPDATE newsletter_subscribers
+               SET locale = ?1, updated_at = ?2
+               WHERE id = ?3`,
+              [locale, nowIso, existing.id]
+            );
+          }
+          return c.json(
+            { ok: true, status: "already_subscribed" },
+            200,
+            NO_STORE_HEADERS
+          );
+        }
+
+        if (
+          existing.status === "pending" &&
+          resendReady &&
+          existing.confirm_sent_at
+        ) {
+          const sentMs = new Date(existing.confirm_sent_at).getTime();
+          if (
+            !Number.isNaN(sentMs) &&
+            now.getTime() - sentMs < CONFIRM_RESEND_COOLDOWN_MS
+          ) {
+            return c.json(
+              { ok: true, status: "confirmation_required" },
+              200,
+              NO_STORE_HEADERS
+            );
+          }
+        }
+
+        const nextUnsubToken =
+          existing.status === "unsubscribed"
+            ? generateRandomHexToken(24)
+            : existing.unsubscribe_token;
+        const nextConfirmToken = generateRandomHexToken(24);
+        const canSendConfirmNow =
+          resendReady && (await isDailyConfirmQuotaAvailable(d1, now));
+
+        if (!canSendConfirmNow) {
+          await d1.run(
+            `UPDATE newsletter_subscribers
+             SET status = 'pending',
+                 locale = ?1,
+                 unsubscribe_token = ?2,
+                 confirm_token = ?3,
+                 confirm_sent_at = NULL,
+                 confirmed_at = NULL,
+                 signup_ip_hash = ?4,
+                 updated_at = ?5
+             WHERE id = ?6`,
+            [
+              locale,
+              nextUnsubToken,
+              nextConfirmToken,
+              ipHash ?? existing.signup_ip_hash,
+              nowIso,
+              existing.id,
+            ]
+          );
+          return c.json(
+            { ok: true, status: "pending_mailer" },
+            200,
+            NO_STORE_HEADERS
+          );
+        }
+
+        const sent = await sendConfirmationEmail({
+          email,
+          locale,
+          confirmToken: nextConfirmToken,
+          unsubscribeToken: nextUnsubToken,
+          env: c.env as unknown as Record<string, unknown>,
+        });
+
+        if (!sent) {
+          return c.json(
+            { ok: false, code: "DELIVERY_FAILED" },
+            502,
+            NO_STORE_HEADERS
+          );
+        }
+
+        await d1.run(
+          `UPDATE newsletter_subscribers
+           SET status = 'pending',
+               locale = ?1,
+               unsubscribe_token = ?2,
+               confirm_token = ?3,
+               confirm_sent_at = ?4,
+               confirmed_at = NULL,
+               signup_ip_hash = ?5,
+               updated_at = ?4
+           WHERE id = ?6`,
+          [
+            locale,
+            nextUnsubToken,
+            nextConfirmToken,
+            nowIso,
+            ipHash ?? existing.signup_ip_hash,
+            existing.id,
+          ]
+        );
+
+        return c.json(
+          { ok: true, status: "confirmation_required" },
+          200,
+          NO_STORE_HEADERS
+        );
+      }
+
+      // Brand-new subscriber
+      const unsubscribeToken = generateRandomHexToken(24);
+      const confirmToken = generateRandomHexToken(24);
+      const canSendConfirmNow =
+        resendReady && (await isDailyConfirmQuotaAvailable(d1, now));
+
+      if (!canSendConfirmNow) {
+        await d1.run(
+          `INSERT INTO newsletter_subscribers (
+             id, email, locale, status, unsubscribe_token, confirm_token,
+             confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+           ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, NULL, NULL, ?6, ?7, ?7)`,
+          [
+            `sub_${crypto.randomUUID()}`,
+            email,
+            locale,
+            unsubscribeToken,
+            confirmToken,
+            ipHash,
+            nowIso,
+          ]
+        );
+        return c.json(
+          { ok: true, status: "pending_mailer" },
+          200,
+          NO_STORE_HEADERS
+        );
+      }
+
+      const sent = await sendConfirmationEmail({
+        email,
+        locale,
+        confirmToken,
+        unsubscribeToken,
+        env: c.env as unknown as Record<string, unknown>,
+      });
+
+      if (!sent) {
+        return c.json(
+          { ok: false, code: "DELIVERY_FAILED" },
+          502,
+          NO_STORE_HEADERS
+        );
+      }
+
+      await d1.run(
+        `INSERT INTO newsletter_subscribers (
+           id, email, locale, status, unsubscribe_token, confirm_token,
+           confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, NULL, ?7, ?6, ?6)`,
+        [
+          `sub_${crypto.randomUUID()}`,
+          email,
+          locale,
+          unsubscribeToken,
+          confirmToken,
+          nowIso,
+          ipHash,
+        ]
+      );
+
+      return c.json(
+        { ok: true, status: "confirmation_required" },
+        200,
+        NO_STORE_HEADERS
+      );
+    } catch (err) {
+      console.error(
+        "[Newsletter] Subscribe error:",
+        err instanceof Error ? err.message : "D1 error"
+      );
+      return c.json(
+        { ok: false, code: "SERVER_ERROR" },
+        500,
+        NO_STORE_HEADERS
+      );
+    }
+  });
+
+  // 3. Newsletter Confirmation GET (48h TTL + mail-scanner idempotent)
+  app.get("/api/newsletter/confirm", async (c) => {
+    const cookieLocale = readCookieFromHeader(
+      c.req.header("cookie"),
+      LOCALE_COOKIE
+    );
+    const fallbackLocale = detectPreferredLocale(
+      c.req.header("accept-language"),
+      cookieLocale
+    );
+    const token = new URL(c.req.url).searchParams.get("token");
+    const { locale, outcome } = await processConfirmation(
+      token,
+      fallbackLocale,
+      c.env
+    );
+
+    const copy =
+      CONFIRM_PAGE_COPY[locale]?.[outcome] ?? CONFIRM_PAGE_COPY.en[outcome];
+    const homeUrl = `${getSiteUrl(c.env)}/${locale}`;
+    const htmlLang = HTML_LANG_MAP[locale] ?? "en";
+
+    const badgeStyle =
+      outcome === "confirmed"
+        ? "background:#ECFDF5;color:#059669;border:1px solid #A7F3D0;"
+        : outcome === "invalid_or_expired"
+          ? "background:#FFFBEB;color:#D97706;border:1px solid #FDE68A;"
+          : "background:#FFF1F2;color:#E11D48;border:1px solid #FECDD3;";
+
+    const status =
+      outcome === "confirmed"
+        ? 200
+        : outcome === "invalid_or_expired"
+          ? 400
+          : 503;
+
+    const html = `<!DOCTYPE html>
+<html lang="${escapeHtml(htmlLang)}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>${escapeHtml(copy.title)} — AI Founder Radar</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:16px;">
+  <div style="max-width:460px;width:100%;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:14px;padding:28px;text-align:center;">
+    <div style="display:inline-block;font-size:11px;font-weight:700;letter-spacing:0.04em;padding:3px 10px;border-radius:999px;margin-bottom:12px;${badgeStyle}">${escapeHtml(copy.badge)}</div>
+    <h1 style="margin:0 0 10px;font-size:20px;color:#0F172A;">${escapeHtml(copy.title)}</h1>
+    <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#475569;">${escapeHtml(copy.desc)}</p>
+    <a href="${escapeHtml(homeUrl)}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:10px 18px;border-radius:8px;">${escapeHtml(copy.cta)}</a>
+  </div>
+</body>
+</html>`;
+
+    return new Response(html, {
+      status,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        ...NO_STORE_HEADERS,
+      },
+    });
+  });
+
+  // 4. Newsletter One-Click Unsubscribe (GET HTML + RFC 8058 POST JSON)
+  app.get("/api/newsletter/unsubscribe", async (c) => {
+    const token = new URL(c.req.url).searchParams.get("token");
+    const { locale, ok } = await processUnsubscribe(token, c.env);
+    const copy = ok
+      ? (UNSUB_COPY[locale] ?? UNSUB_COPY.en)
+      : {
+          title: "Temporary Error",
+          desc: "We could not process your unsubscribe request right now. Please try clicking the link again in a moment.",
+          back: "Back to AI Founder Radar →",
+        };
+    const homeUrl = `${getSiteUrl(c.env)}/${locale}`;
+    const htmlLang = HTML_LANG_MAP[locale] ?? "en";
+
+    const html = `<!DOCTYPE html>
+<html lang="${escapeHtml(htmlLang)}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>${escapeHtml(copy.title)} — AI Founder Radar</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:16px;">
+  <div style="max-width:440px;width:100%;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:14px;padding:28px;text-align:center;">
+    <div style="font-size:12px;font-weight:700;color:#2563EB;margin-bottom:8px;">AI FOUNDER RADAR</div>
+    <h1 style="margin:0 0 10px;font-size:20px;color:#0F172A;">${escapeHtml(copy.title)}</h1>
+    <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#475569;">${escapeHtml(copy.desc)}</p>
+    <a href="${escapeHtml(homeUrl)}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:10px 18px;border-radius:8px;">${escapeHtml(copy.back)}</a>
+  </div>
+</body>
+</html>`;
+
+    return new Response(html, {
+      status: ok ? 200 : 503,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        ...NO_STORE_HEADERS,
+      },
+    });
+  });
+
+  app.post("/api/newsletter/unsubscribe", async (c) => {
+    const token = new URL(c.req.url).searchParams.get("token");
+    const { ok } = await processUnsubscribe(token, c.env);
+    return c.json({ ok }, ok ? 200 : 503, NO_STORE_HEADERS);
+  });
+
+  // 5. User Feedback Submission API
+  app.post("/api/feedback", async (c) => {
+    const ip = extractTrustedClientIp(c.req.raw.headers);
+    const ipHash = await hashClientIp(ip, c.env);
+
+    if (!checkFeedbackMemoryRateLimit(ipHash ?? ip)) {
+      return c.json(
+        { ok: false, code: "RATE_LIMITED" },
+        429,
+        NO_STORE_HEADERS
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json(
+        { ok: false, code: "INVALID_JSON" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const payload =
+      body && typeof body === "object"
+        ? (body as Record<string, unknown>)
+        : {};
+
+    if (
+      typeof payload.website === "string" &&
+      payload.website.trim().length > 0
+    ) {
+      return c.json({ ok: true, status: "submitted" }, 200, NO_STORE_HEADERS);
+    }
+
+    let feedbackType: FeedbackType = "suggestion";
+    if (payload.type !== undefined) {
+      if (!isValidFeedbackType(payload.type)) {
+        return c.json(
+          { ok: false, code: "INVALID_TYPE" },
+          400,
+          NO_STORE_HEADERS
+        );
+      }
+      feedbackType = payload.type;
+    }
+
+    const message = sanitizeFeedbackMessage(payload.message);
+    if (!message) {
+      return c.json(
+        { ok: false, code: "INVALID_MESSAGE" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const contactResult = sanitizeFeedbackContact(payload.contact);
+    if (!contactResult.ok) {
+      return c.json(
+        { ok: false, code: "INVALID_CONTACT" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const locale: Locale =
+      typeof payload.locale === "string" && isValidLocale(payload.locale)
+        ? payload.locale
+        : DEFAULT_LOCALE;
+    const pagePath = sanitizeFeedbackPagePath(payload.pagePath);
+
+    const turnstileCheck = await verifyOptionalTurnstileToken({
+      payload,
+      headers: c.req.raw.headers,
+      clientIp: ip,
+      expectedAction: "feedback_submit",
+      env: c.env,
+    });
+    if (!turnstileCheck.ok) {
+      return c.json(
+        { ok: false, code: turnstileCheck.code },
+        turnstileCheck.status as 400 | 403 | 502,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const d1 = resolveD1Executor(c.env);
+    if (!d1 || !hasD1Configured(c.env)) {
+      return c.json(
+        { ok: false, code: "DB_NOT_CONFIGURED" },
+        503,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    try {
+      if (ipHash) {
+        const windowStartIso = new Date(
+          now.getTime() - FEEDBACK_RATE_WINDOW_MS
+        ).toISOString();
+        const recentFromIp = await d1.query<{ id: string }>(
+          `SELECT id FROM user_feedback
+           WHERE submitter_ip_hash = ?1 AND created_at >= ?2
+           LIMIT ?3`,
+          [ipHash, windowStartIso, MAX_FEEDBACK_PER_WINDOW]
+        );
+        if (recentFromIp.results.length >= MAX_FEEDBACK_PER_WINDOW) {
+          return c.json(
+            { ok: false, code: "RATE_LIMITED" },
+            429,
+            NO_STORE_HEADERS
+          );
+        }
+      }
+
+      const id = `fb_${crypto.randomUUID()}`;
+      await d1.run(
+        `INSERT INTO user_feedback (
+           id, type, message, contact, page_path, locale, status, submitter_ip_hash, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8)`,
+        [
+          id,
+          feedbackType,
+          message,
+          contactResult.value,
+          pagePath,
+          locale,
+          ipHash,
+          nowIso,
+        ]
+      );
+
+      return c.json(
+        { ok: true, status: "submitted", id },
+        200,
+        NO_STORE_HEADERS
+      );
+    } catch (err) {
+      console.error(
+        "[Feedback] Submit error:",
+        err instanceof Error ? err.message : "D1 error"
+      );
+      return c.json(
+        { ok: false, code: "SERVER_ERROR" },
+        500,
+        NO_STORE_HEADERS
+      );
+    }
+  });
+
+  // 6. Local PoP Edge Cache Revalidate API (strictly <= 45 subrequests; global Zone Purge runs in GitHub Actions)
+  app.post("/api/revalidate", async (c) => {
+    const secret = resolveEnvString(c.env, "REVALIDATE_SECRET");
+    if (!secret) {
+      return c.json(
+        { ok: false, code: "REVALIDATE_NOT_CONFIGURED" },
+        503,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const authorized = await isAuthorizedRevalidateToken(
+      c.req.header("authorization"),
+      secret
+    );
+    if (!authorized) {
+      return c.json({ ok: false, code: "UNAUTHORIZED" }, 401, NO_STORE_HEADERS);
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await c.req.json();
+      if (parsed && typeof parsed === "object") {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Empty body is valid
+    }
+
+    const dateKey = typeof body.dateKey === "string" ? body.dateKey : undefined;
+    const previousDateKey =
+      typeof body.previousDateKey === "string"
+        ? body.previousDateKey
+        : undefined;
+    const targetedDateKeys = Array.isArray(body.dateKeys)
+      ? (body.dateKeys as unknown[])
+          .filter((v): v is string => typeof v === "string")
+          .slice(0, 30)
+      : undefined;
+    const signalShardCount =
+      typeof body.signalShardCount === "number" &&
+      Number.isFinite(body.signalShardCount)
+        ? body.signalShardCount
+        : undefined;
+
+    const dynamicPaths = collectDynamicRevalidatePaths(
+      dateKey,
+      previousDateKey,
+      {
+        dateKeys: targetedDateKeys,
+        signalShardCount,
+      }
+    );
+
+    clearSignalsRepoMemoryCache();
+
+    const siteUrl = getSiteUrl(c.env);
+    const reqOrigin = (() => {
+      try {
+        return new URL(c.req.url).origin;
+      } catch {
+        return "";
+      }
+    })();
+
+    const origins = Array.from(
+      new Set([reqOrigin || siteUrl, siteUrl].filter(Boolean))
+    );
+
+    const localPurgedCount = await purgeEdgeCachePaths({
+      origins: origins.slice(0, 1),
+      paths: dynamicPaths,
+      versionedOnly: true,
+      maxSubrequests: 45,
+    });
+
+    return c.json(
+      {
+        ok: true,
+        revalidatedTag: SIGNALS_CORPUS_CACHE_TAG,
+        revalidated: dynamicPaths,
+        edgeCachePurged: localPurgedCount,
+      },
+      200,
+      NO_STORE_HEADERS
+    );
+  });
+
+  // 7. Cron & External Watchdog Health API (GET + POST, supports CRON_SECRET / REVALIDATE_SECRET + ?dryRun=1)
+  app.on(["GET", "POST"], "/api/cron/watchdog", async (c) => {
+    const cronSecret = resolveEnvString(c.env, "CRON_SECRET");
+    const revalidateSecret = resolveEnvString(c.env, "REVALIDATE_SECRET");
+
+    if (!cronSecret && !revalidateSecret) {
+      return c.json(
+        { ok: false, code: "WATCHDOG_NOT_CONFIGURED" },
+        503,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const authHeader = c.req.header("authorization");
+    const isCronAuth = cronSecret
+      ? await isAuthorizedRevalidateToken(authHeader, cronSecret)
+      : false;
+    const isRevalAuth = revalidateSecret
+      ? await isAuthorizedRevalidateToken(authHeader, revalidateSecret)
+      : false;
+
+    if (!isCronAuth && !isRevalAuth) {
+      return c.json({ ok: false, code: "UNAUTHORIZED" }, 401, NO_STORE_HEADERS);
+    }
+
+    const url = new URL(c.req.url);
+    const isDryRun =
+      url.searchParams.get("dryRun") === "1" ||
+      url.searchParams.get("dryRun") === "true";
+
+    const outcome = await executeWatchdogCheck({
+      dryRun: isDryRun,
+      env: c.env,
+    });
+    return c.json(
+      outcome.body,
+      outcome.httpStatus as 200 | 502 | 503,
+      NO_STORE_HEADERS
+    );
+  });
+}

@@ -1,23 +1,17 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import SignalDetailPage, {
-  generateMetadata as generateSignalMetadata,
-  generateStaticParams as generateSignalStaticParams,
-} from "../src/app/(localized)/[locale]/signal/[id]/page";
-import { GET as getDynamicOgImage } from "../src/app/og/[...slug]/route";
-import { SignalDetailView } from "../src/components/signal-detail-view";
-import { setDbForTests } from "../src/db";
-import type { signalItems } from "../src/db/schema";
+import { h } from "preact";
+import { renderToString } from "preact-render-to-string";
+import { SignalDetailActions } from "../src/components/islands/SignalDetailActions";
+import { setD1ForTests } from "../src/db/d1";
 import { HREFLANG_MAP, LOCALES } from "../src/i18n/config";
-import { getDictionary } from "../src/i18n/dictionaries";
+import { buildDetailActionsIslandCopy } from "../src/i18n/island-copy";
 import {
   distillRawItem,
   setDistillerTimingScaleForTests,
 } from "../src/lib/ai-distiller";
+import type { D1SignalWriteRecord } from "../src/lib/d1-write-helpers";
 import { buildIndexNowUrlList } from "../src/lib/revalidate";
 import {
   buildSignalDetailJsonLd,
@@ -34,7 +28,9 @@ import {
   getSignalDetailPayload,
   isValidSignalId,
   RECENT_CORPUS_CACHE_LIMIT,
+  resolveSignalDetailPayload,
   SITEMAP_SIGNALS_LIMIT,
+  trimSignalDetailPayloadForClient,
 } from "../src/lib/signals-repo";
 import {
   buildSignalDetailUrl,
@@ -47,30 +43,28 @@ import {
   resetOfflineTestGuard,
   withEnv,
 } from "./helpers/env-guard";
-
-type SignalDbRow = typeof signalItems.$inferSelect;
+import { createTestD1, createTestWorkerHarness } from "./helpers/mock-db";
 
 const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff]/;
 const PNG_MAGIC_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & Standalone Signal Detail Page", () => {
+describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & D1 Signal Detail", () => {
   beforeEach(() => {
     resetOfflineTestGuard();
-    setDbForTests(null);
+    setD1ForTests(null);
     clearSignalsRepoMemoryCache();
     setDistillerTimingScaleForTests(0);
   });
 
   afterEach(() => {
     setDistillerTimingScaleForTests(1);
-    setDbForTests(null);
+    setD1ForTests(null);
     clearSignalsRepoMemoryCache();
     resetOfflineTestGuard();
   });
 
   describe("1. Strict Emerald Revenue Badge Guardrail (enforceStrictMetricType & distillRawItem)", () => {
     it("downgrades unit pricing ($9/mo, $79 LTD), upvote badges, pain complaints, and GitHub stars from revenue to heat/pain", async () => {
-      // Mere $9/mo or $79 LTD pricing on a launch MUST NOT get green revenue badge
       assert.equal(
         enforceStrictMetricType({
           category: "launch",
@@ -97,7 +91,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         "heat"
       );
 
-      // Pain-point thread mentioning willingness to pay $49-$99 MUST stay "pain"
       assert.equal(
         enforceStrictMetricType({
           category: "pain_point",
@@ -111,7 +104,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         "pain"
       );
 
-      // GitHub stars MUST stay "heat"
       assert.equal(
         enforceStrictMetricType({
           category: "ai_trend",
@@ -123,7 +115,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         "heat"
       );
 
-      // Verified MRR / ARR / Acquire / App Store Top Grossing keep "revenue"
       assert.equal(
         enforceStrictMetricType({
           category: "revenue",
@@ -145,7 +136,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         "revenue"
       );
 
-      // End-to-end distillRawItem: LLM mistakenly proposes metricType="revenue" for a $9/mo Product Hunt launch
       await withEnv({ GEMINI_API_KEY: "fake_strict_badge_key" }, async () => {
         const mock = installFetchMock(() =>
           jsonResponse({
@@ -196,7 +186,8 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           const distilled = await distillRawItem(
             {
               title: "SnapInvoice — Receipt OCR",
-              summary: "Turn screenshots into QuickBooks CSV. Pricing starts at $9/mo.",
+              summary:
+                "Turn screenshots into QuickBooks CSV. Pricing starts at $9/mo.",
               url: "https://www.producthunt.com/products/snapinvoice",
               sourcePlatform: "producthunt",
               sourceSublabel: "PH Top #1",
@@ -204,7 +195,8 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
               publishedAt: "2026-11-24T01:00:00.000Z",
               launchMeta: {
                 productUrl: "https://snapinvoice.app",
-                discussionUrl: "https://www.producthunt.com/products/snapinvoice",
+                discussionUrl:
+                  "https://www.producthunt.com/products/snapinvoice",
               },
             },
             "2026-11-24",
@@ -236,21 +228,33 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           sourcePlatform: "appstore",
           dateKey: "2026-11-24",
           publishedAt: "2026-11-10T00:00:00Z",
-          meta: { ageMonths: 0, releaseYear: 2026, ageKind: "appstore_release" },
+          meta: {
+            ageMonths: 0,
+            releaseYear: 2026,
+            ageKind: "appstore_release",
+          },
         });
         const appMonths = formatSignalAgeBadge({
           locale,
           sourcePlatform: "appstore",
           dateKey: "2026-11-24",
           publishedAt: "2026-07-24T00:00:00Z",
-          meta: { ageMonths: 4, releaseYear: 2026, ageKind: "appstore_release" },
+          meta: {
+            ageMonths: 4,
+            releaseYear: 2026,
+            ageKind: "appstore_release",
+          },
         });
         const appYears = formatSignalAgeBadge({
           locale,
           sourcePlatform: "appstore",
           dateKey: "2026-11-24",
           publishedAt: "2023-05-01T00:00:00Z",
-          meta: { ageMonths: 42, releaseYear: 2023, ageKind: "appstore_release" },
+          meta: {
+            ageMonths: 42,
+            releaseYear: 2023,
+            ageKind: "appstore_release",
+          },
         });
         const repoBreakout = formatSignalAgeBadge({
           locale,
@@ -267,13 +271,16 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
 
         if (locale === "en") {
           const allEn = `${appNew} ${appMonths} ${appYears} ${repoBreakout}`;
-          assert.equal(CJK_RE.test(allEn), false, `CJK leaked in EN ageBadge: ${allEn}`);
+          assert.equal(
+            CJK_RE.test(allEn),
+            false,
+            `CJK leaked in EN ageBadge: ${allEn}`
+          );
         }
       }
     });
 
     it("resolves productUrl vs discussionUrl cleanly, deduplicates identical URLs, and blocks javascript: schemes", () => {
-      // Show HN with external custom domain + HN item thread
       const hnBoth = resolveSignalLinks({
         sourcePlatform: "hackernews",
         sourceUrl: "https://bgstudio.dev",
@@ -288,7 +295,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         "https://news.ycombinator.com/item?id=42000001"
       );
 
-      // Legacy Show HN row with only external domain in sourceUrl -> treated as productUrl (not mislabeled as thread)
       const hnLegacyExternal = resolveSignalLinks({
         sourcePlatform: "hackernews",
         sourceUrl: "https://legacy-saas.io",
@@ -296,7 +302,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       assert.equal(hnLegacyExternal.productUrl, "https://legacy-saas.io/");
       assert.equal(hnLegacyExternal.discussionUrl, null);
 
-      // Identical URLs differing only by utm_source are deduplicated to a single button
       const deduped = resolveSignalLinks({
         sourcePlatform: "trustmrr",
         sourceUrl: "https://trustmrr.com/startup/acme",
@@ -308,7 +313,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       assert.equal(deduped.productUrl, null);
       assert.equal(deduped.discussionUrl, "https://trustmrr.com/startup/acme/");
 
-      // Malicious javascript: URLs stripped safely
       const hostile = resolveSignalLinks({
         sourcePlatform: "reddit",
         sourceUrl: "https://www.reddit.com/r/SaaS/comments/123",
@@ -325,13 +329,12 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
     });
   });
 
-  describe("3. Standalone Signal SEO Detail Page (/[locale]/signal/[id]), JSON-LD & Dynamic OG Image", () => {
-    it("resolves 4-locale signal detail payloads, semantic slugs, 308 legacy redirects, Article + FAQPage JSON-LD, and offline PNG OG cards", async () => {
+  describe("3. Standalone Signal Detail Resolution, 308 Redirects, JSON-LD & Static OG Image", () => {
+    it("resolves 4-locale signal detail payloads, semantic slugs, Hono 308 legacy redirects, Article + FAQPage JSON-LD, and offline PNG OG cards", async () => {
       assert.equal(isValidSignalId("sig-20261123-02"), true);
       assert.equal(isValidSignalId("../etc/passwd"), false);
       assert.equal(isValidSignalId(""), false);
 
-      // Semantic slug builder & canonical ID extractor round-trip safely
       const sampleSlug = buildSignalSeoSlug({
         id: "sig-20261123-02",
         titleOrig: "Show HN: Multi-sig Stripe billing recovery tool",
@@ -342,7 +345,10 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         "multi-stripe-billing-recovery-tool-14-2k-mrr-sig-20261123-02"
       );
       assert.equal(extractCanonicalSignalId(sampleSlug), "sig-20261123-02");
-      assert.equal(extractCanonicalSignalId("sig-20261123-02"), "sig-20261123-02");
+      assert.equal(
+        extractCanonicalSignalId("sig-20261123-02"),
+        "sig-20261123-02"
+      );
       assert.equal(extractCanonicalSignalId("../etc/passwd"), null);
       assert.equal(
         buildSignalSeoSlug({
@@ -363,13 +369,7 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       );
 
       assert.equal(SITEMAP_SIGNALS_LIMIT, 5000);
-      const staticParams = await generateSignalStaticParams();
-      assert.ok(staticParams.length >= LOCALES.length * 5);
-      assert.ok(
-        staticParams.some(
-          (p) => p.id.endsWith("-sig-20261123-02") && p.id !== "sig-20261123-02"
-        )
-      );
+      const worker = createTestWorkerHarness();
 
       for (const locale of LOCALES) {
         const payload = await getSignalDetailPayload(locale, "sig-20261123-02");
@@ -381,7 +381,10 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
             expectedSlug.endsWith("-sig-20261123-02")
         );
         assert.equal(payload.item.productUrl, "https://snapinvoice.app/");
-        assert.equal(payload.item.discussionUrl, "https://www.producthunt.com/");
+        assert.equal(
+          payload.item.discussionUrl,
+          "https://www.producthunt.com/"
+        );
         assert.ok(payload.relatedItems.length >= 3);
         assert.equal(
           payload.relatedItems.some((r) => r.id === "sig-20261123-02"),
@@ -389,81 +392,57 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           "relatedItems must exclude current signal itself"
         );
 
-        // Both legacy short ID and semantic slug resolve identical canonical SEO metadata
-        const meta = await generateSignalMetadata({
-          params: Promise.resolve({ locale, id: "sig-20261123-02" }),
+        const meta = buildSignalDetailMetadata({
+          locale,
+          item: payload.item,
         });
         assert.equal(
-          meta.alternates?.canonical,
-          `https://radar.aibuildon.com/${locale}/signal/${expectedSlug}`
-        );
-        const langs = meta.alternates?.languages as Record<string, string>;
-        assert.equal(
-          langs[HREFLANG_MAP[locale]],
+          meta.alternates.canonical,
           `https://radar.aibuildon.com/${locale}/signal/${expectedSlug}`
         );
         assert.equal(
-          langs["x-default"],
+          meta.alternates.languages[HREFLANG_MAP[locale]],
+          `https://radar.aibuildon.com/${locale}/signal/${expectedSlug}`
+        );
+        assert.equal(
+          meta.alternates.languages["x-default"],
           `https://radar.aibuildon.com/en/signal/${expectedSlug}`
         );
-        const ogImages = meta.openGraph?.images as Array<{ url: string }>;
-        assert.ok(ogImages[0].url.startsWith("/og-card-") && ogImages[0].url.endsWith(".png"));
-
-        // Legacy short ID /signal/sig-20261123-02 triggers 308 permanentRedirect to canonical semantic slug
-        await assert.rejects(
-          () =>
-            SignalDetailPage({
-              params: Promise.resolve({ locale, id: "sig-20261123-02" }),
-            }),
-          (err: unknown) => {
-            const digest = (err as { digest?: string })?.digest ?? "";
-            return (
-              digest.includes("NEXT_REDIRECT") &&
-              digest.includes(`/${locale}/signal/${expectedSlug}`) &&
-              digest.includes("308")
-            );
-          }
-        );
-
-        // Canonical semantic slug renders full SignalDetailPage without redirect
-        const pageEl = await SignalDetailPage({
-          params: Promise.resolve({ locale, id: expectedSlug }),
-        });
-        const fullPageHtml = renderToStaticMarkup(pageEl);
-        assert.ok(fullPageHtml.includes('"@type":"FAQPage"'));
-
-        const html = renderToStaticMarkup(
-          React.createElement(SignalDetailView, { payload })
-        );
-        const dict = getDictionary(locale);
-        assert.ok(html.includes(payload.item.title));
-        assert.ok(html.includes('href="https://snapinvoice.app/"'));
-        assert.ok(html.includes('id="faq"'));
         assert.ok(
-          html.includes(dict.signalDetail.faqHeading.replace(/&/g, "&amp;"))
+          meta.openGraph.images[0].url.startsWith("/og-card-") &&
+            meta.openGraph.images[0].url.endsWith(".png")
         );
-        assert.ok(html.includes(dict.signalDetail.relatedHeading));
-        // Bottom newsletter subscribe card & About/Privacy/GitHub footer links on /signal/[id]
-        assert.ok(html.includes(dict.sidebar.newsletterTitle));
-        assert.ok(html.includes(dict.sidebar.newsletterCta));
-        assert.ok(html.includes(`href="/${locale}/about"`));
-        assert.ok(html.includes(`href="/${locale}/privacy"`));
-        assert.ok(html.includes(dict.footer.githubLabel));
-        assert.equal(html.includes("sponsored"), false);
-        if (locale !== "en") {
-          // Detail page preserves original English product/post subtitle (SnapInvoice) for SEO & brand lookup
-          assert.ok(html.includes("SnapInvoice"));
-        }
+
+        // Legacy short ID /:locale/signal/sig-20261123-02 triggers 308 permanent redirect via Hono gateway
+        const shortRes = await worker.fetch(
+          `/${locale}/signal/sig-20261123-02`
+        );
+        assert.equal(shortRes.status, 308);
+        assert.equal(
+          shortRes.headers.get("location"),
+          `/${locale}/signal/${expectedSlug}`
+        );
+
+        const trimmed = trimSignalDetailPayloadForClient(payload);
+        const actionsHtml = renderToString(
+          h(SignalDetailActions, {
+            section: "actions",
+            locale,
+            item: trimmed.item,
+            copy: buildDetailActionsIslandCopy(locale),
+          })
+        );
+        assert.ok(actionsHtml.includes('href="https://snapinvoice.app/"'));
+        assert.equal(actionsHtml.includes("sponsored"), false);
         if (locale === "en") {
           assert.equal(
-            CJK_RE.test(html),
+            CJK_RE.test(actionsHtml),
             false,
-            "English SignalDetailView must contain zero CJK characters"
+            "English SignalDetailActions must contain zero CJK characters"
           );
         }
       }
 
-      // JSON-LD sanitizes javascript: URLs and includes BreadcrumbList + Article + FAQPage (3 Q&As)
       const enPayload = (await getSignalDetailPayload("en", "sig-20261123-06"))!;
       assert.equal(enPayload.item.ageBadge, "Launched 4mo ago");
       const jsonLd = buildSignalDetailJsonLd({
@@ -495,16 +474,8 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       });
       assert.ok(String(directMeta.title).includes("[$22k/mo IAP]"));
 
-      // Dynamic OG image for /og/[locale]/signal/[slugOrId] renders valid offline PNG on both legacy ID and semantic slug
-      const ogRes = await getDynamicOgImage(
-        new NextRequest(
-          `https://radar.aibuildon.com/og/zh/signal/${enPayload.item.slug}`
-        ),
-        {
-          params: Promise.resolve({
-            slug: ["zh", "signal", enPayload.item.slug!],
-          }),
-        }
+      const ogRes = await worker.fetch(
+        `/og/zh/signal/${enPayload.item.slug}`
       );
       assert.equal(ogRes.status, 200);
       assert.match(ogRes.headers.get("content-type") ?? "", /image\/png/);
@@ -512,7 +483,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       assert.ok(ogBytes.byteLength > 5_000);
       assert.deepEqual(Array.from(ogBytes.slice(0, 8)), PNG_MAGIC_BYTES);
 
-      // IndexNow includes semantic /signal/[slug] URLs across all 4 locales
       const indexNowUrls = buildIndexNowUrlList({
         siteUrl: "https://radar.aibuildon.com",
         dateKey: "2026-11-24",
@@ -543,26 +513,16 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
       );
     });
 
-    it("queries DB single-row fallback when 360-row cache is full and triggers 404 notFound() on missing/invalid IDs", async () => {
-      await assert.rejects(
-        () =>
-          SignalDetailPage({
-            params: Promise.resolve({ locale: "en", id: "sig-does-not-exist-999" }),
-          }),
-        /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/
-      );
+    it("executes 5-in-1 d1.batch on historical signals beyond 360 rows and unlocks >360 sitemap entries via covering index", async () => {
+      const worker = createTestWorkerHarness();
+      const missingRes = await worker.fetch("/en/signal/sig-does-not-exist-999");
+      assert.equal(missingRes.status, 404);
 
-      await assert.rejects(
-        () =>
-          SignalDetailPage({
-            params: Promise.resolve({ locale: "fr", id: "sig-20261123-01" }),
-          }),
-        /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/
-      );
+      const badLocaleRes = await worker.fetch("/fr/signal/sig-20261123-01");
+      assert.equal(badLocaleRes.status, 404);
 
-      // Simulate >= 360 rows in warm cache + older historical signal fetched via single-row DB fallback
-      const now = new Date("2026-11-24T02:00:00Z");
-      const mockRows: SignalDbRow[] = Array.from(
+      const testD1 = createTestD1();
+      const records: D1SignalWriteRecord[] = Array.from(
         { length: RECENT_CORPUS_CACHE_LIMIT },
         (_, idx) => ({
           id: `sig-cache-${idx}`,
@@ -576,20 +536,15 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           metricsBadge: "$5k MRR",
           metricType: "revenue",
           tags: ["#MicroSaaS"],
-          topics: [],
-          seoSlug: "",
-          translations: {},
           score: 8.1,
           isTopPick: false,
           sourcePlatform: "trustmrr",
           sourceSublabel: "TrustMRR 实名榜",
           sourceUrl: `https://trustmrr.com/startup/c-${idx}`,
-          publishedAt: now,
-          createdAt: now,
+          publishedAt: "2026-11-24T02:00:00Z",
         })
       );
-
-      const deepRow: SignalDbRow = {
+      records.push({
         id: "sig-deep-archive-001",
         dateKey: "2026-05-10",
         titleZh: "早期归档 SaaS 案例",
@@ -601,8 +556,6 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         metricsBadge: "$19k MRR",
         metricType: "revenue",
         tags: ["#Stripe"],
-        topics: [],
-        seoSlug: "",
         translations: {
           en: {
             title: "Early Archive SaaS Case",
@@ -622,59 +575,41 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
         sourcePlatform: "trustmrr",
         sourceSublabel: "TrustMRR 实名榜",
         sourceUrl: "https://trustmrr.com/startup/earlybilling",
-        publishedAt: now,
-        createdAt: now,
-      };
-
-      let whereLookupCount = 0;
-      let orderByScanCount = 0;
-      const widerRows = [...mockRows, deepRow];
-      setDbForTests({
-        select() {
-          return {
-            from() {
-              return {
-                orderBy() {
-                  orderByScanCount += 1;
-                  return {
-                    limit: async (n: number) => widerRows.slice(0, n),
-                  };
-                },
-                where() {
-                  whereLookupCount += 1;
-                  return {
-                    orderBy() {
-                      return {
-                        limit: async () => [deepRow],
-                      };
-                    },
-                  };
-                },
-              };
-            },
-          };
-        },
+        publishedAt: "2026-05-10T02:00:00Z",
       });
 
-      const deepDetail = await getSignalDetailPayload("en", "sig-deep-archive-001");
-      assert.ok(deepDetail);
-      assert.equal(orderByScanCount, 0, "Cold detail lookup must NOT run full 360-row scan");
-      assert.equal(whereLookupCount, 2, "Cold detail lookup runs 1 PK query + 1 narrow related query");
-      assert.equal(deepDetail.item.title, "Early Archive SaaS Case");
-      assert.equal(deepDetail.item.productUrl, "https://earlybilling.io/");
+      await testD1.seedSignals(records);
+      setD1ForTests(testD1.executor);
+      testD1.resetStats();
+
+      const pageRes = await resolveSignalDetailPayload("en", "sig-deep-archive-001");
+      assert.equal(pageRes.status, "redirect");
+      assert.equal(testD1.stats.batchCount, 1, "Detail lookup executes in 1 d1.batch");
+      assert.equal(testD1.stats.queryCount, 0);
+
+      const canonicalRes = await resolveSignalDetailPayload(
+        "en",
+        pageRes.canonicalSlug
+      );
+      assert.equal(canonicalRes.status, "ok");
+      assert.equal(canonicalRes.payload.item.title, "Early Archive SaaS Case");
       assert.equal(
-        deepDetail.item.discussionUrl,
+        canonicalRes.payload.item.productUrl,
+        "https://earlybilling.io/"
+      );
+      assert.equal(
+        canonicalRes.payload.item.discussionUrl,
         "https://trustmrr.com/startup/earlybilling"
       );
 
-      // Sitemap projection unlocks >360 historical signals (includes deepRow at index 360)
       const allIndexed = await getIndexableSignalEntries();
       assert.equal(allIndexed.length, RECENT_CORPUS_CACHE_LIMIT + 1);
       assert.ok(
         allIndexed.some(
           (entry) =>
             entry.id === "sig-deep-archive-001" &&
-            entry.slug === "early-archive-saas-case-19k-mrr-sig-deep-archive-001"
+            entry.slug ===
+              "early-archive-saas-case-19k-mrr-sig-deep-archive-001"
         )
       );
     });

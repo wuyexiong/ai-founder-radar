@@ -1,0 +1,601 @@
+---
+import Footer from "@/components/astro/Footer.astro";
+import Header from "@/components/astro/Header.astro";
+import HubDirectorySection from "@/components/astro/HubDirectorySection.astro";
+import { FeedbackModal } from "@/components/islands/FeedbackModal";
+import { NewsletterCard } from "@/components/islands/NewsletterCard";
+import { PLATFORM_META } from "@/components/islands/SignalCard";
+import { SignalDetailActions } from "@/components/islands/SignalDetailActions";
+import { XShareModal } from "@/components/islands/XShareModal";
+import {
+  buildLocalePath,
+  getSiteUrl,
+  isValidLocale,
+  LOCALES,
+  type Locale,
+} from "@/i18n/config";
+import { getCardLensLabels, getDictionary } from "@/i18n/dictionaries";
+import {
+  buildDetailActionsIslandCopy,
+  buildFeedbackIslandCopy,
+  buildNewsletterIslandCopy,
+  buildXShareIslandCopy,
+} from "@/i18n/island-copy";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { localizeSourceSublabel } from "@/lib/localize-sublabel";
+import {
+  resolveAstroServerEnv,
+  resolveTurnstileSiteKey,
+} from "@/lib/runtime-env";
+import {
+  buildSignalDetailJsonLd,
+  buildSignalDetailMetadata,
+} from "@/lib/seo";
+import {
+  getTopicCopy,
+  isValidTopicSlug,
+  type TopicSlug,
+} from "@/lib/seo-taxonomy";
+import {
+  buildEnrichedSignalFaqEntries,
+  buildSignalFactSheet,
+} from "@/lib/signal-intel";
+import {
+  resolveSignalDetailPayload,
+  trimSignalDetailPayloadForClient,
+} from "@/lib/signals-repo";
+import {
+  cn,
+  extractCanonicalSignalId,
+  resolveOriginalSubtitle,
+} from "@/lib/utils";
+import type { SignalCategory } from "@/types/signal";
+import { RADAR_DEGRADED_HEADER } from "@/worker/types";
+
+export const prerender = false;
+
+const { locale, id } = Astro.params;
+if (!isValidLocale(locale) || !id || !extractCanonicalSignalId(id)) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: {
+      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+const env = await resolveAstroServerEnv();
+const resolved = await resolveSignalDetailPayload(locale, id, { env });
+
+if (resolved.status === "not_found") {
+  return new Response("Not Found", {
+    status: 404,
+    headers: {
+      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+if (resolved.status === "error") {
+  return new Response("Service Temporarily Unavailable", {
+    status: 503,
+    headers: {
+      "Cache-Control": "no-store",
+      "CDN-Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+if (resolved.status === "redirect") {
+  const redirectHeaders: Record<string, string> = {
+    Location: `/${locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}${Astro.url.search}`,
+  };
+  if (resolved.degraded) {
+    redirectHeaders[RADAR_DEGRADED_HEADER] = "1";
+  }
+  return new Response(null, {
+    status: 308,
+    headers: redirectHeaders,
+  });
+}
+
+if (resolved.degraded) {
+  Astro.response.headers.set(RADAR_DEGRADED_HEADER, "1");
+}
+
+const { payload, canonicalSlug } = resolved;
+const trimmed = trimSignalDetailPayloadForClient(payload);
+const { item, benchmark, hubDirectory, latestDateKey } = payload;
+
+const dict = getDictionary(locale);
+const lens = getCardLensLabels(dict.card, item.category);
+const turnstileSiteKey = resolveTurnstileSiteKey(env);
+const siteUrl = getSiteUrl(env);
+
+const seo = buildSignalDetailMetadata({
+  locale,
+  item,
+  env,
+});
+
+const jsonLd = buildSignalDetailJsonLd({
+  locale,
+  item,
+  benchmark,
+  env,
+});
+
+const factRows = buildSignalFactSheet({ locale, item, benchmark });
+const faqEntries = buildEnrichedSignalFaqEntries(locale, item, benchmark);
+
+const switcherHrefs = Object.fromEntries(
+  LOCALES.map((loc) => [
+    loc,
+    `/${loc}/signal/${encodeURIComponent(canonicalSlug)}`,
+  ])
+) as Record<Locale, string>;
+
+const issueHref = buildLocalePath(locale, item.dateKey, latestDateKey);
+const detailCopy = buildDetailActionsIslandCopy(locale);
+const newsletterCopy = buildNewsletterIslandCopy(locale);
+const feedbackCopy = buildFeedbackIslandCopy(locale);
+const xShareCopy = buildXShareIslandCopy(locale);
+
+const CATEGORY_BORDER_CLASS: Record<SignalCategory, string> = {
+  revenue: "border-l-emerald-500 dark:border-l-emerald-400",
+  launch: "border-l-amber-500 dark:border-l-amber-400",
+  pain_point: "border-l-blue-600 dark:border-l-blue-400",
+  ai_trend: "border-l-slate-500 dark:border-l-slate-400",
+};
+
+const platform = PLATFORM_META[item.sourcePlatform] ?? {
+  label: item.sourcePlatform,
+  dotClass: "bg-slate-400",
+};
+const categoryLabel =
+  dict.card.categories[item.category] ?? dict.card.categories.launch;
+const borderLeftClass =
+  CATEGORY_BORDER_CLASS[item.category] ?? CATEGORY_BORDER_CLASS.launch;
+const metricBadgeClass =
+  item.metricType === "revenue"
+    ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
+    : item.metricType === "pain"
+      ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+      : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30";
+
+const displaySublabel = localizeSourceSublabel(item.sourceSublabel, locale);
+const origSubtitle = resolveOriginalSubtitle({
+  locale,
+  title: item.title,
+  titleOrig: item.titleOrig,
+});
+const scoreText = item.score.toFixed(1);
+const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
+  isValidTopicSlug(slug)
+);
+---
+
+<BaseLayout locale={locale} seo={seo} jsonLd={jsonLd} env={env}>
+  <div
+    class="min-h-screen bg-[#F8FAFC] text-slate-900 transition-colors dark:bg-[#090D16] dark:text-slate-100"
+  >
+    <Header
+      locale={locale}
+      variant="detail"
+      maxWidthClass="max-w-[1040px]"
+      switcherHrefs={switcherHrefs}
+      centerBackHref={issueHref}
+      centerBackLabel={dict.signalDetail.backToIssue(item.dateKey)}
+      detailSignalId={item.id}
+      feedbackPlacement="detail_header"
+    />
+
+    {/* Breadcrumb bar */}
+    <div
+      class="border-b border-slate-200/80 bg-white/60 dark:border-slate-800/70 dark:bg-[#111827]/50"
+    >
+      <div
+        class="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6"
+      >
+        <nav
+          aria-label="Breadcrumb"
+          class="flex flex-wrap items-center gap-1.5 text-slate-500 dark:text-slate-400"
+        >
+          <a
+            href={`/${locale}`}
+            data-breadcrumb-home-link="true"
+            class="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+          >
+            {dict.hub.breadcrumbHome}
+          </a>
+          <span>/</span>
+          <a
+            href={issueHref}
+            data-detail-issue-link="true"
+            class="font-mono font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+          >
+            {dict.signalDetail.breadcrumbDaily(item.dateKey)}
+          </a>
+          <span>/</span>
+          <span class="font-semibold text-slate-900 dark:text-white">
+            {dict.signalDetail.breadcrumbSignal}
+          </span>
+        </nav>
+
+        <a
+          href={issueHref}
+          data-detail-issue-link="true"
+          class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition-colors hover:text-blue-600 sm:hidden dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+        >
+          {dict.signalDetail.backToIssue(item.dateKey)}
+        </a>
+      </div>
+    </div>
+
+    <main class="mx-auto max-w-[1040px] px-4 py-6 sm:px-6">
+      <article
+        class="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]"
+      >
+        <div
+          class="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <a
+              href={`/${locale}/source/${item.sourcePlatform}`}
+              class="inline-flex items-center gap-1.5 font-semibold text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-blue-400"
+            >
+              <span class={cn("h-2.5 w-2.5 rounded-full", platform.dotClass)} />
+              {platform.label}
+            </a>
+            {
+              displaySublabel && (
+                <span class="text-slate-400 dark:text-slate-500">
+                  · {displaySublabel}
+                </span>
+              )
+            }
+            <span
+              class="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+            >
+              {categoryLabel}
+            </span>
+            {
+              item.ageBadge && (
+                <span class="rounded border border-slate-200/80 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
+                  {item.ageBadge}
+                </span>
+              )
+            }
+            <a
+              href={issueHref}
+              data-detail-issue-link="true"
+              class="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 hover:text-blue-600 dark:bg-slate-800 dark:text-slate-400"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                class="h-3 w-3"
+              >
+                <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
+                <line x1="16" x2="16" y1="2" y2="6" />
+                <line x1="8" x2="8" y1="2" y2="6" />
+                <line x1="3" x2="21" y1="10" y2="10" />
+              </svg>
+              {item.dateKey}
+            </a>
+          </div>
+
+          <div class="flex items-center gap-2 tabular-nums">
+            <span
+              class={cn(
+                "inline-flex items-center rounded-full border px-3 py-0.5 font-mono text-xs font-semibold",
+                metricBadgeClass
+              )}
+            >
+              {item.metricsBadge}
+            </span>
+            <span
+              title={
+                item.isTopPick
+                  ? dict.card.topPickTooltip(scoreText)
+                  : dict.card.scoreTooltip
+              }
+              class={cn(
+                "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs",
+                item.isTopPick
+                  ? "border-orange-200/90 bg-orange-50/85 font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                  : "border-slate-200 bg-slate-50 font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              )}
+            >
+              {
+                item.isTopPick && (
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                    class="h-3.5 w-3.5 text-orange-500 dark:text-orange-400"
+                  >
+                    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+                  </svg>
+                )
+              }
+              <span>{scoreText}</span>
+            </span>
+          </div>
+        </div>
+
+        <h1
+          class="text-xl font-bold leading-snug tracking-tight text-slate-900 sm:text-2xl dark:text-white"
+        >
+          {item.title}
+        </h1>
+        {
+          origSubtitle && (
+            <p class="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+              {origSubtitle}
+            </p>
+          )
+        }
+
+        <div
+          class={cn(
+            "mt-5 space-y-3.5 rounded-xl border border-slate-200/80 border-l-4 bg-slate-50/90 p-4 text-[14.5px] leading-relaxed sm:p-5 dark:border-slate-800 dark:bg-slate-900/65",
+            borderLeftClass
+          )}
+        >
+          <div>
+            <div
+              class="mb-1 text-xs font-bold tracking-wide text-slate-500 dark:text-slate-400"
+            >
+              {lens.whatItIs}
+            </div>
+            <p class="text-slate-800 dark:text-slate-200">{item.whatItIs}</p>
+          </div>
+
+          <div
+            class="border-t border-slate-200/60 pt-3 dark:border-slate-800/80"
+          >
+            <div
+              class="mb-1 text-xs font-bold tracking-wide text-slate-500 dark:text-slate-400"
+            >
+              {lens.monetization}
+            </div>
+            <p class="text-slate-800 tabular-nums dark:text-slate-200">
+              {item.businessSignal}
+            </p>
+          </div>
+
+          <div
+            class="border-t border-slate-200/60 pt-3 dark:border-slate-800/80"
+          >
+            <div
+              class="mb-1 text-xs font-bold tracking-wide text-blue-700 dark:text-blue-400"
+            >
+              {lens.playbook}
+            </div>
+            <p class="font-medium text-slate-900 dark:text-white">
+              {item.indieTakeaway}
+            </p>
+          </div>
+        </div>
+
+        <div class="mt-5 flex flex-wrap items-center gap-1.5">
+          {
+            item.tags.map((tag) => (
+              <span class="select-none rounded bg-slate-100/90 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                {tag}
+              </span>
+            ))
+          }
+
+          {
+            item.tags.length > 0 && topicPills.length > 0 && (
+              <span
+                aria-hidden="true"
+                class="mx-1 h-3.5 w-px bg-slate-200 dark:bg-slate-700"
+              />
+            )
+          }
+
+          {
+            topicPills.map((slug) => {
+              const topicCopy = getTopicCopy(slug, locale);
+              return (
+                <a
+                  href={`/${locale}/topic/${slug}`}
+                  class="inline-flex items-center gap-1 rounded-full border border-blue-200/85 bg-blue-50/60 px-2.5 py-0.5 text-xs font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100/80 dark:border-blue-500/30 dark:bg-blue-950/35 dark:text-blue-300"
+                >
+                  <span>{topicCopy.label}</span>
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                    class="h-3 w-3 opacity-75"
+                  >
+                    <path d="M7 7h10v10" />
+                    <path d="M7 17 17 7" />
+                  </svg>
+                </a>
+              );
+            })
+          }
+        </div>
+
+        <SignalDetailActions
+          client:idle
+          section="actions"
+          locale={locale}
+          item={trimmed.item}
+          copy={detailCopy}
+          siteUrl={siteUrl}
+        />
+      </article>
+
+      {/* Fact Sheet & Corpus Percentile Benchmark Table (zero-JS server HTML) */}
+      <section
+        id="fact-sheet"
+        aria-labelledby="signal-factsheet-heading"
+        class="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
+      >
+        <h2
+          id="signal-factsheet-heading"
+          class="mb-3.5 text-base font-bold tracking-tight text-slate-900 dark:text-white"
+        >
+          {dict.signalDetail.factSheetHeading}
+        </h2>
+        <div
+          class="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800"
+        >
+          <table class="w-full border-collapse text-left text-[13px]">
+            <thead>
+              <tr
+                class="border-b border-slate-200/80 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400"
+              >
+                <th scope="col" class="w-44 px-3.5 py-2.5 sm:w-52">
+                  {dict.signalDetail.factColDimension}
+                </th>
+                <th scope="col" class="px-3.5 py-2.5">
+                  {dict.signalDetail.factColValue}
+                </th>
+              </tr>
+            </thead>
+            <tbody
+              class="divide-y divide-slate-100 bg-white dark:divide-slate-800/70 dark:bg-[#111827]"
+            >
+              {
+                factRows.map((row) => (
+                  <tr class="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
+                    <th
+                      scope="row"
+                      class="align-top px-3.5 py-2.5 font-semibold text-slate-700 whitespace-nowrap dark:text-slate-300"
+                    >
+                      {row.label}
+                    </th>
+                    <td class="px-3.5 py-2.5 leading-relaxed text-slate-800 tabular-nums dark:text-slate-200">
+                      {row.href ? (
+                        <a
+                          href={row.href}
+                          class="font-medium text-blue-700 transition-colors hover:underline dark:text-blue-400"
+                        >
+                          {row.value}
+                        </a>
+                      ) : (
+                        row.value
+                      )}
+                    </td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Visible FAQ section (1:1 symmetric with FAQPage JSON-LD) */}
+      <section
+        id="faq"
+        aria-labelledby="signal-faq-heading"
+        class="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
+      >
+        <h2
+          id="signal-faq-heading"
+          class="mb-4 text-base font-bold tracking-tight text-slate-900 dark:text-white"
+        >
+          {dict.signalDetail.faqHeading}
+        </h2>
+        <dl class="divide-y divide-slate-100 dark:divide-slate-800/80">
+          {
+            faqEntries.map((entry, idx) => (
+              <div
+                class={cn(
+                  idx > 0 && "pt-3.5",
+                  idx < faqEntries.length - 1 && "pb-3.5"
+                )}
+              >
+                <dt class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {entry.question}
+                </dt>
+                <dd class="mt-1.5 text-[13.5px] leading-relaxed text-slate-600 tabular-nums dark:text-slate-300">
+                  {entry.answer}
+                </dd>
+              </div>
+            ))
+          }
+        </dl>
+      </section>
+
+      {/* Related Same-Niche Signals */}
+      {
+        trimmed.relatedItems.length > 0 && (
+          <SignalDetailActions
+            client:idle
+            section="related"
+            locale={locale}
+            item={trimmed.item}
+            relatedItems={trimmed.relatedItems}
+            latestDateKey={latestDateKey}
+            copy={detailCopy}
+            siteUrl={siteUrl}
+          />
+        )
+      }
+
+      {/* Detail Bottom Newsletter Subscribe Card */}
+      <section class="mt-8">
+        <NewsletterCard
+          client:idle
+          copy={newsletterCopy}
+          locale={locale}
+          placement="detail"
+          turnstileSiteKey={turnstileSiteKey}
+        />
+      </section>
+
+      <HubDirectorySection
+        locale={locale}
+        hubDirectory={hubDirectory}
+        includeSources={false}
+        marginTopClass="mt-10"
+      />
+
+      <Footer
+        locale={locale}
+        llmsHref={`/${locale}/llms-full.txt`}
+        markdownTwinHref={`/${locale}/signal/${encodeURIComponent(canonicalSlug)}.md`}
+        feedbackPlacement="detail_footer"
+      />
+    </main>
+
+    <FeedbackModal
+      client:idle
+      locale={locale}
+      copy={feedbackCopy}
+      turnstileSiteKey={turnstileSiteKey}
+    />
+    <XShareModal
+      client:idle
+      locale={locale}
+      copy={xShareCopy}
+      siteUrl={siteUrl}
+    />
+  </div>
+</BaseLayout>

@@ -1,0 +1,644 @@
+import { Hono } from "hono";
+import {
+  detectPreferredLocale,
+  isPlausibleArchiveDate,
+  isValidLocale,
+  LOCALE_COOKIE,
+} from "@/i18n/config";
+import {
+  EDGE_TTL_EXPIRED_ASSET_404,
+  EDGE_TTL_FAST_404,
+  EDGE_VARIANT_CDN_CACHE_CONTROL,
+  EDGE_VARIANT_CLIENT_CACHE_CONTROL,
+  EDGE_VARIANT_VARY,
+  type EdgeCachePolicy,
+  getDefaultEdgeCache,
+  prefersMarkdownOverHtml,
+  resolveEdgeCachePolicy,
+  toVersionedEdgeCacheRequest,
+} from "@/lib/edge-cache";
+import {
+  DEV_SECURITY_HEADERS,
+  PROD_SECURITY_HEADERS,
+} from "@/lib/security-headers";
+import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
+import { resolveSignalSlugWithStatus } from "@/lib/signals-repo";
+import { extractCanonicalSignalId } from "@/lib/utils";
+import {
+  executeWatchdogCheck,
+  resolveScheduledWatchdogMode,
+} from "@/lib/watchdog";
+import { registerApiRoutes } from "@/worker/routes/api";
+import { registerFeedRoutes } from "@/worker/routes/feeds";
+import {
+  registerMarkdownRoutes,
+  renderSignalMarkdownTwinResponse,
+} from "@/worker/routes/markdown";
+import { registerOgRoutes } from "@/worker/routes/og";
+import {
+  RADAR_DEGRADED_HEADER,
+  readCookieFromHeader,
+  type HonoAppEnv,
+  type WorkerEnv,
+} from "@/worker/types";
+
+export interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException?(): void;
+}
+
+export interface ScheduledControllerLike {
+  scheduledTime: number;
+  cron: string;
+}
+
+export type FallbackSsrFetch = (
+  request: Request,
+  env: WorkerEnv,
+  ctx: ExecutionContextLike
+) => Promise<Response> | Response;
+
+const ALLOWED_OUTER_FIRST_SEGMENTS = new Set([
+  "api",
+  "robots.txt",
+  "sitemap.xml",
+  "sitemaps",
+  "manifest.webmanifest",
+  "llms.txt",
+  "llms-full.txt",
+  "feed.xml",
+  "rss.xml",
+  "favicon.ico",
+  "8f4c2e91b7d34a60c5e81239fa047b6d.txt",
+  "og",
+  "md",
+  "opengraph-image",
+  "icon",
+  "icon.svg",
+  "apple-icon",
+  "apple-icon.png",
+  "og-card-default.png",
+  "og-card-en.png",
+  "og-card-zh.png",
+  "og-card-zh-tw.png",
+  "og-card-ja.png",
+  "daily",
+  "topic",
+  "source",
+  "signal",
+  "about",
+  "privacy",
+]);
+
+function isLocalhostOrigin(rawUrl: string): boolean {
+  try {
+    const { hostname } = new URL(rawUrl);
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function decorateWithSecurityHeaders(
+  response: Response,
+  options: { isDev: boolean; requestUrl: string }
+): Response {
+  const secHeaders =
+    options.isDev || isLocalhostOrigin(options.requestUrl)
+      ? DEV_SECURITY_HEADERS
+      : PROD_SECURITY_HEADERS;
+
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(secHeaders)) {
+    if (!headers.has(key)) {
+      headers.set(key, value);
+    }
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function fastNotFoundResponse(isHead = false): Response {
+  return new Response(isHead ? null : "Not Found", {
+    status: 404,
+    headers: {
+      "Cache-Control": EDGE_TTL_FAST_404,
+      "CDN-Cache-Control": EDGE_TTL_FAST_404,
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+function expiredAstroAssetNotFoundResponse(isHead = false): Response {
+  return new Response(isHead ? null : "Not Found", {
+    status: 404,
+    headers: {
+      "Cache-Control": EDGE_TTL_EXPIRED_ASSET_404,
+      "CDN-Cache-Control": EDGE_TTL_EXPIRED_ASSET_404,
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+function buildNegotiated307Redirect(targetUrl: string): Response {
+  return new Response(null, {
+    status: 307,
+    headers: {
+      Location: targetUrl,
+      "Cache-Control": "private, no-store",
+      "CDN-Cache-Control": "no-store",
+      Vary: "Accept-Language, Cookie",
+    },
+  });
+}
+
+function resolveOuterFastRejectOrRedirect(
+  request: Request,
+  isDev: boolean
+): Response | null {
+  const method = request.method;
+  const isGetOrHead = method === "GET" || method === "HEAD";
+  const isHead = method === "HEAD";
+  const url = new URL(request.url);
+  const { pathname, searchParams } = url;
+
+  // 1. Stale/unmatched `/_astro/*` chunks falling through Static Assets:
+  //    Return 60s short-TTL 404 immediately, never invoking Astro SSR!
+  if (
+    !isDev &&
+    isGetOrHead &&
+    (pathname === "/_astro" || pathname.startsWith("/_astro/"))
+  ) {
+    return expiredAstroAssetNotFoundResponse(isHead);
+  }
+
+  // Allow Vite/Astro dev server internal module paths in local `astro dev`
+  if (
+    isDev &&
+    (pathname.startsWith("/@") ||
+      pathname.startsWith("/src/") ||
+      pathname.startsWith("/node_modules/") ||
+      pathname.startsWith("/_astro/"))
+  ) {
+    return null;
+  }
+
+  // 2. Locale-negotiated 307 redirects for `/`, `/feed.xml`, `/rss.xml`, and `/signal/[id].md`
+  if (isGetOrHead) {
+    const resolvePreferred = () =>
+      detectPreferredLocale(
+        request.headers.get("accept-language"),
+        readCookieFromHeader(request.headers.get("cookie"), LOCALE_COOKIE)
+      );
+
+    if (pathname === "/") {
+      const preferred = resolvePreferred();
+      const legacyDate = searchParams.get("date");
+      const nextUrl = new URL(url.toString());
+      nextUrl.pathname =
+        legacyDate && isPlausibleArchiveDate(legacyDate)
+          ? `/${preferred}/daily/${legacyDate}`
+          : `/${preferred}`;
+      nextUrl.searchParams.delete("date");
+      return buildNegotiated307Redirect(nextUrl.toString());
+    }
+
+    if (pathname === "/feed.xml" || pathname === "/rss.xml") {
+      const preferred = resolvePreferred();
+      const nextUrl = new URL(url.toString());
+      nextUrl.pathname = `/${preferred}/feed.xml`;
+      return buildNegotiated307Redirect(nextUrl.toString());
+    }
+
+    if (/^\/signal\/[^/]+\.md$/i.test(pathname)) {
+      const preferred = resolvePreferred();
+      const nextUrl = new URL(url.toString());
+      nextUrl.pathname = `/${preferred}${pathname}`;
+      return buildNegotiated307Redirect(nextUrl.toString());
+    }
+  }
+
+  // 3. Validate outer first path segment (< 0.05ms scanner / invalid locale rejection)
+  const segments = pathname.split("/").filter(Boolean);
+  const firstSegment = segments[0];
+  if (!firstSegment) {
+    return null;
+  }
+
+  if (
+    isGetOrHead &&
+    !isValidLocale(firstSegment) &&
+    !ALLOWED_OUTER_FIRST_SEGMENTS.has(firstSegment)
+  ) {
+    return fastNotFoundResponse(isHead);
+  }
+
+  // 4. Unprefixed content paths -> 307 locale negotiation
+  if (
+    isGetOrHead &&
+    (firstSegment === "daily" ||
+      firstSegment === "topic" ||
+      firstSegment === "source" ||
+      firstSegment === "signal" ||
+      firstSegment === "about" ||
+      firstSegment === "privacy")
+  ) {
+    const preferred = detectPreferredLocale(
+      request.headers.get("accept-language"),
+      readCookieFromHeader(request.headers.get("cookie"), LOCALE_COOKIE)
+    );
+    const nextUrl = new URL(url.toString());
+    nextUrl.pathname = `/${preferred}${pathname}`;
+    return buildNegotiated307Redirect(nextUrl.toString());
+  }
+
+  if (!isGetOrHead || !isValidLocale(firstSegment)) {
+    return null;
+  }
+
+  // 5. Local dev / direct Worker fallback for `/[locale]?date=YYYY-MM-DD` -> 308
+  if (segments.length === 1) {
+    const legacyDate = searchParams.get("date");
+    if (legacyDate && isPlausibleArchiveDate(legacyDate)) {
+      const nextUrl = new URL(url.toString());
+      nextUrl.pathname = `/${firstSegment}/daily/${legacyDate}`;
+      nextUrl.searchParams.delete("date");
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: `${nextUrl.pathname}${nextUrl.search}`,
+          "Cache-Control": "public, max-age=3600, s-maxage=2592000",
+        },
+      });
+    }
+    return null;
+  }
+
+  // 6. Strict subpath shape & Empty Hub 404 enforcement under `/[locale]/...`
+  const secondSegment = segments[1];
+
+  if (
+    secondSegment === "about" ||
+    secondSegment === "privacy" ||
+    secondSegment === "feed.xml" ||
+    secondSegment === "llms.txt" ||
+    secondSegment === "llms-full.txt"
+  ) {
+    return segments.length === 2 ? null : fastNotFoundResponse(isHead);
+  }
+
+  if (secondSegment === "daily") {
+    if (segments.length !== 3 || !isPlausibleArchiveDate(segments[2])) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
+  }
+
+  if (secondSegment === "topic") {
+    if (segments.length !== 3 || !isValidTopicSlug(segments[2])) {
+      return fastNotFoundResponse(isHead);
+    }
+    // In production, all non-empty Topic Hubs are emitted into Static Assets (`dist/client/[locale]/topic/[tag].html`).
+    // Any request falling through Static Assets into Worker is an empty Hub (`items.length === 0`) -> genuine 404!
+    if (!isDev) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
+  }
+
+  if (secondSegment === "source") {
+    if (segments.length !== 3 || !isValidSourcePlatform(segments[2])) {
+      return fastNotFoundResponse(isHead);
+    }
+    if (!isDev) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
+  }
+
+  if (secondSegment === "signal") {
+    if (segments.length !== 3) {
+      return fastNotFoundResponse(isHead);
+    }
+    const rawThird = segments[2]!;
+    let decoded = rawThird;
+    try {
+      decoded = decodeURIComponent(rawThird);
+    } catch {
+      return fastNotFoundResponse(isHead);
+    }
+    const cleanTarget = decoded.replace(/\.md$/i, "");
+    if (!extractCanonicalSignalId(cleanTarget)) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
+  }
+
+  return fastNotFoundResponse(isHead);
+}
+
+function buildInternalCacheResponse(
+  response: Response,
+  policy: EdgeCachePolicy
+): Response {
+  const headers = new Headers(response.headers);
+  headers.delete(RADAR_DEGRADED_HEADER);
+  const internalTtl =
+    response.status === 404 ? EDGE_TTL_FAST_404 : policy.cacheControl;
+  headers.set("Cache-Control", internalTtl);
+  headers.delete("CDN-Cache-Control");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function applyOutgoingEdgeCacheHeaders(
+  response: Response,
+  policy: EdgeCachePolicy,
+  cacheStatus: "HIT" | "MISS"
+): Response {
+  const headers = new Headers(response.headers);
+  headers.delete(RADAR_DEGRADED_HEADER);
+  const isNotFound = response.status === 404;
+
+  const clientCacheControl = policy.isHeaderNegotiatedVariant
+    ? (policy.clientCacheControl ?? EDGE_VARIANT_CLIENT_CACHE_CONTROL)
+    : isNotFound
+      ? EDGE_TTL_FAST_404
+      : (policy.clientCacheControl ?? policy.cacheControl);
+
+  const cdnCacheControl = policy.isHeaderNegotiatedVariant
+    ? (policy.cdnCacheControl ?? EDGE_VARIANT_CDN_CACHE_CONTROL)
+    : isNotFound
+      ? EDGE_TTL_FAST_404
+      : (policy.cdnCacheControl ?? policy.cacheControl);
+
+  headers.set("Cache-Control", clientCacheControl);
+  headers.set("CDN-Cache-Control", cdnCacheControl);
+  if (isNotFound) {
+    headers.set("X-Robots-Tag", "noindex");
+  }
+  if (policy.vary) {
+    headers.set("Vary", policy.vary);
+  }
+  headers.set("X-Radar-Edge-Cache", cacheStatus);
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function resolveSignalFastPathBeforeAstro(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response | null> {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const isHead = request.method === "HEAD";
+  const url = new URL(request.url);
+  const segments = url.pathname.split("/").filter(Boolean);
+  if (segments.length !== 3 || segments[1] !== "signal") return null;
+
+  const [locale, , rawSegment] = segments;
+  if (!isValidLocale(locale)) return null;
+
+  // 1. Explicit `/:locale/signal/:id.md` Markdown Twin (30-day public cache)
+  if (rawSegment!.toLowerCase().endsWith(".md")) {
+    return renderSignalMarkdownTwinResponse({
+      locale,
+      rawSegment: rawSegment!,
+      isHead,
+      isNegotiatedVariant: false,
+      env,
+    });
+  }
+
+  // 2. `Accept: text/markdown` content negotiation on `/:locale/signal/:id`
+  if (prefersMarkdownOverHtml(request.headers.get("accept"))) {
+    return renderSignalMarkdownTwinResponse({
+      locale,
+      rawSegment: rawSegment!,
+      isHead,
+      isNegotiatedVariant: true,
+      env,
+    });
+  }
+
+  // 3. Legacy Google-indexed pure short link `/:locale/signal/sig-<hash>` -> 1 scalar PK lookup -> 308
+  let decoded = rawSegment!;
+  try {
+    decoded = decodeURIComponent(rawSegment!);
+  } catch {
+    return fastNotFoundResponse(isHead);
+  }
+  const targetId = extractCanonicalSignalId(decoded);
+  if (!targetId) {
+    return fastNotFoundResponse(isHead);
+  }
+
+  if (decoded === targetId) {
+    const lookup = await resolveSignalSlugWithStatus(decoded, { env });
+    if (lookup.status === "not_found") {
+      return fastNotFoundResponse(isHead);
+    }
+    if (lookup.status === "error") {
+      return new Response(
+        isHead ? null : "Service Temporarily Unavailable",
+        {
+          status: 503,
+          headers: {
+            "Cache-Control": "no-store",
+            "CDN-Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex",
+          },
+        }
+      );
+    }
+    if (lookup.hit.canonicalSlug !== decoded) {
+      const targetPath = `/${locale}/signal/${encodeURIComponent(lookup.hit.canonicalSlug)}${url.search}`;
+      const headers: Record<string, string> = {
+        Location: targetPath,
+      };
+      if (lookup.degraded) {
+        headers[RADAR_DEGRADED_HEADER] = "1";
+      }
+      return new Response(null, {
+        status: 308,
+        headers,
+      });
+    }
+  }
+
+  return null;
+}
+
+export function createHonoApp(options: {
+  fallbackFetch: FallbackSsrFetch;
+}): Hono<HonoAppEnv> {
+  const app = new Hono<HonoAppEnv>();
+
+  registerApiRoutes(app);
+  registerFeedRoutes(app);
+  registerMarkdownRoutes(app);
+  registerOgRoutes(app);
+
+  app.all("*", (c) => {
+    const execCtx: ExecutionContextLike = (() => {
+      try {
+        return c.executionCtx;
+      } catch {
+        return { waitUntil: () => {} };
+      }
+    })();
+    return options.fallbackFetch(c.req.raw, c.env ?? {}, execCtx);
+  });
+
+  return app;
+}
+
+export function createRadarWorkerGateway(options: {
+  fallbackFetch: FallbackSsrFetch;
+  isDev?: boolean;
+}) {
+  const isDev = Boolean(options.isDev);
+  const app = createHonoApp({ fallbackFetch: options.fallbackFetch });
+
+  return {
+    async fetch(
+      request: Request,
+      env: WorkerEnv = {},
+      ctx: ExecutionContextLike = { waitUntil: () => {} }
+    ): Promise<Response> {
+      const wrapSec = (res: Response) =>
+        decorateWithSecurityHeaders(res, { isDev, requestUrl: request.url });
+
+      // 1. < 0.05ms outer fast-reject & locale-negotiated 307/308 redirects
+      const fastResponse = resolveOuterFastRejectOrRedirect(request, isDev);
+      if (fastResponse) {
+        return wrapSec(fastResponse);
+      }
+
+      // 2. Check Cloudflare Edge Cache (`caches.default`) for public GET routes (< 0.2ms CPU)
+      const policy = resolveEdgeCachePolicy(request);
+      const edgeCache =
+        !isDev && policy.cacheable ? getDefaultEdgeCache() : null;
+      const versionedCacheKey =
+        !isDev && policy.cacheable && policy.cacheKeyRequest
+          ? toVersionedEdgeCacheRequest(policy.cacheKeyRequest)
+          : null;
+
+      if (versionedCacheKey && edgeCache) {
+        try {
+          const hit = await edgeCache.match(versionedCacheKey);
+          if (hit) {
+            return wrapSec(applyOutgoingEdgeCacheHeaders(hit, policy, "HIT"));
+          }
+        } catch {
+          // Smoothly fall back to origin execution if Cache API errors
+        }
+      }
+
+      // 3. Resolve explicit `.md`, `Accept: text/markdown`, and `sig-<hash>` short-link 308 before Astro SSR
+      const fastSignalRes = await resolveSignalFastPathBeforeAstro(
+        request,
+        env
+      );
+      const rawResponse = fastSignalRes
+        ? fastSignalRes
+        : await app.fetch(request, env, ctx as ExecutionContext);
+
+      // 4. Anti-poisoning guard for degraded fallback (`X-Radar-Degraded: 1`) or 5xx errors
+      const isDegraded = rawResponse.headers.get(RADAR_DEGRADED_HEADER) === "1";
+
+      if (isDegraded || rawResponse.status >= 500) {
+        const headers = new Headers(rawResponse.headers);
+        headers.delete(RADAR_DEGRADED_HEADER);
+        headers.set(
+          "Cache-Control",
+          isDegraded ? "private, no-store" : "no-store"
+        );
+        headers.set("CDN-Cache-Control", "no-store");
+        if (policy.isHeaderNegotiatedVariant) {
+          headers.set("Vary", EDGE_VARIANT_VARY);
+        }
+        return wrapSec(
+          new Response(rawResponse.body, {
+            status: rawResponse.status,
+            statusText: rawResponse.statusText,
+            headers,
+          })
+        );
+      }
+
+      const isCacheableResponse =
+        !isDev &&
+        policy.cacheable &&
+        (rawResponse.status === 200 ||
+          rawResponse.status === 308 ||
+          rawResponse.status === 404) &&
+        !rawResponse.headers.has("set-cookie");
+
+      if (!isCacheableResponse) {
+        if (
+          policy.isHeaderNegotiatedVariant ||
+          prefersMarkdownOverHtml(request.headers.get("accept"))
+        ) {
+          const headers = new Headers(rawResponse.headers);
+          headers.delete(RADAR_DEGRADED_HEADER);
+          headers.set("Cache-Control", EDGE_VARIANT_CLIENT_CACHE_CONTROL);
+          headers.set("CDN-Cache-Control", EDGE_VARIANT_CDN_CACHE_CONTROL);
+          headers.set("Vary", EDGE_VARIANT_VARY);
+          return wrapSec(
+            new Response(rawResponse.body, {
+              status: rawResponse.status,
+              statusText: rawResponse.statusText,
+              headers,
+            })
+          );
+        }
+        return wrapSec(rawResponse);
+      }
+
+      // 5. Populate `caches.default` asynchronously with 30d/12h internal TTL, while applying safe outgoing headers
+      if (versionedCacheKey && edgeCache) {
+        const internalClone = buildInternalCacheResponse(
+          rawResponse.clone(),
+          policy
+        );
+        ctx.waitUntil(
+          edgeCache.put(versionedCacheKey, internalClone).catch(() => {})
+        );
+      }
+
+      return wrapSec(applyOutgoingEdgeCacheHeaders(rawResponse, policy, "MISS"));
+    },
+  };
+}
+
+export async function handleRadarScheduled(
+  controller: ScheduledControllerLike,
+  env: WorkerEnv,
+  ctx: ExecutionContextLike
+): Promise<void> {
+  const scheduledAt = new Date(controller.scheduledTime);
+  const mode = resolveScheduledWatchdogMode(scheduledAt);
+  ctx.waitUntil(
+    executeWatchdogCheck({
+      mode,
+      now: scheduledAt,
+      env,
+    })
+  );
+}

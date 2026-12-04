@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import { resolveEnvString } from "@/db/d1";
 import {
   getSiteUrl,
   HREFLANG_MAP,
@@ -21,11 +21,60 @@ import {
 import { getConfiguredXHandle } from "@/lib/x-share";
 import type { DailyOverview, SignalItem } from "@/types/signal";
 
+export interface PageSeoMetadata {
+  metadataBase: URL;
+  title: string;
+  description: string;
+  alternates: {
+    canonical: string;
+    languages: Record<string, string>;
+    types: Record<string, string>;
+  };
+  openGraph: {
+    title: string;
+    description: string;
+    url: string;
+    siteName: string;
+    locale: string;
+    type: "website" | "article";
+    images: Array<{
+      url: string;
+      width: number;
+      height: number;
+      alt: string;
+    }>;
+  };
+  twitter: {
+    card: "summary_large_image";
+    title: string;
+    description: string;
+    images: string[];
+    site?: string;
+    creator?: string;
+  };
+  robots: {
+    index: boolean;
+    follow: boolean;
+  };
+  verification?: {
+    google: string;
+  };
+}
+
 function buildTwitterAttribution(): { site?: string; creator?: string } {
   const handle = getConfiguredXHandle();
   if (!handle) return {};
   const tag = `@${handle}`;
   return { site: tag, creator: tag };
+}
+
+function resolveGoogleVerification(
+  env?: Record<string, unknown> | null
+): { verification: { google: string } } | Record<string, never> {
+  const google =
+    resolveEnvString(env, "PUBLIC_GOOGLE_SITE_VERIFICATION") ||
+    resolveEnvString(env, "NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION");
+  return google ? { verification: { google } } : {};
 }
 
 export function buildPublisherOrganization(siteUrl: string) {
@@ -53,6 +102,7 @@ interface BuildSeoParams {
   isArchiveRoute: boolean;
   overview: DailyOverview;
   items: SignalItem[];
+  env?: Record<string, unknown> | null;
 }
 
 export function buildRadarMetadata({
@@ -61,9 +111,10 @@ export function buildRadarMetadata({
   isArchiveRoute,
   overview,
   items,
-}: BuildSeoParams): Metadata {
+  env,
+}: BuildSeoParams): PageSeoMetadata {
   const dict = getDictionary(locale);
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(env);
 
   const canonicalPath = isArchiveRoute
     ? `/${locale}/daily/${dateKey}`
@@ -127,13 +178,7 @@ export function buildRadarMetadata({
       index: true,
       follow: true,
     },
-    ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim()
-      ? {
-          verification: {
-            google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION.trim(),
-          },
-        }
-      : {}),
+    ...resolveGoogleVerification(env),
   };
 }
 
@@ -164,9 +209,10 @@ export function buildRadarJsonLd({
   isArchiveRoute,
   overview,
   items,
+  env,
 }: BuildSeoParams) {
   const dict = getDictionary(locale);
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(env);
   const pageUrl = isArchiveRoute
     ? `${siteUrl}/${locale}/daily/${dateKey}`
     : `${siteUrl}/${locale}`;
@@ -224,6 +270,7 @@ export interface BuildSignalDetailSeoParams {
   locale: Locale;
   item: SignalItem;
   benchmark?: SignalBenchmarkStats;
+  env?: Record<string, unknown> | null;
 }
 
 function resolveCanonicalSignalSlug(item: SignalItem): string {
@@ -241,8 +288,9 @@ function resolveCanonicalSignalSlug(item: SignalItem): string {
 export function buildSignalDetailMetadata({
   locale,
   item,
-}: BuildSignalDetailSeoParams): Metadata {
-  const siteUrl = getSiteUrl();
+  env,
+}: BuildSignalDetailSeoParams): PageSeoMetadata {
+  const siteUrl = getSiteUrl(env);
   const slug = resolveCanonicalSignalSlug(item);
   const encodedSlug = encodeURIComponent(slug);
   const canonicalPath = `/${locale}/signal/${encodedSlug}`;
@@ -302,13 +350,7 @@ export function buildSignalDetailMetadata({
       index: true,
       follow: true,
     },
-    ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim()
-      ? {
-          verification: {
-            google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION.trim(),
-          },
-        }
-      : {}),
+    ...resolveGoogleVerification(env),
   };
 }
 
@@ -316,9 +358,10 @@ export function buildSignalDetailJsonLd({
   locale,
   item,
   benchmark,
+  env,
 }: BuildSignalDetailSeoParams) {
   const dict = getDictionary(locale);
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(env);
   const slug = resolveCanonicalSignalSlug(item);
   const encodedSlug = encodeURIComponent(slug);
   const homeUrl = `${siteUrl}/${locale}`;
@@ -433,6 +476,7 @@ export interface BuildHubSeoParams {
   breadcrumbLabel: string;
   latestDateKey: string;
   items: SignalItem[];
+  env?: Record<string, unknown> | null;
 }
 
 function formatLocalizedHubDescription(
@@ -461,8 +505,9 @@ export function buildHubMetadata({
   seoTitle,
   description,
   items,
-}: BuildHubSeoParams): Metadata {
-  const siteUrl = getSiteUrl();
+  env,
+}: BuildHubSeoParams): PageSeoMetadata {
+  const siteUrl = getSiteUrl(env);
   const canonicalPath = `/${locale}/${kind}/${slug}`;
   const ogImagePath = getStaticOgImagePath(locale);
 
@@ -517,13 +562,7 @@ export function buildHubMetadata({
       index: items.length > 0,
       follow: true,
     },
-    ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim()
-      ? {
-          verification: {
-            google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION.trim(),
-          },
-        }
-      : {}),
+    ...resolveGoogleVerification(env),
   };
 }
 
@@ -537,9 +576,10 @@ export function buildHubJsonLd({
   breadcrumbLabel,
   latestDateKey,
   items,
+  env,
 }: BuildHubSeoParams) {
   const dict = getDictionary(locale);
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(env);
   const homeUrl = `${siteUrl}/${locale}`;
   const pageUrl = `${siteUrl}/${locale}/${kind}/${slug}`;
 
@@ -609,6 +649,7 @@ export interface BuildStaticDocSeoParams {
   title: string;
   description: string;
   breadcrumbLabel: string;
+  env?: Record<string, unknown> | null;
 }
 
 export function buildStaticDocMetadata({
@@ -616,8 +657,9 @@ export function buildStaticDocMetadata({
   page,
   title,
   description,
-}: BuildStaticDocSeoParams): Metadata {
-  const siteUrl = getSiteUrl();
+  env,
+}: BuildStaticDocSeoParams): PageSeoMetadata {
+  const siteUrl = getSiteUrl(env);
   const canonicalPath = `/${locale}/${page}`;
   const ogImagePath = getStaticOgImagePath(locale);
 
@@ -665,13 +707,7 @@ export function buildStaticDocMetadata({
       index: true,
       follow: true,
     },
-    ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim()
-      ? {
-          verification: {
-            google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION.trim(),
-          },
-        }
-      : {}),
+    ...resolveGoogleVerification(env),
   };
 }
 
@@ -681,9 +717,10 @@ export function buildStaticDocJsonLd({
   title,
   description,
   breadcrumbLabel,
+  env,
 }: BuildStaticDocSeoParams) {
   const dict = getDictionary(locale);
-  const siteUrl = getSiteUrl();
+  const siteUrl = getSiteUrl(env);
   const homeUrl = `${siteUrl}/${locale}`;
   const pageUrl = `${siteUrl}/${locale}/${page}`;
 

@@ -3,18 +3,23 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { BrandLogoMark } from "../src/components/brand-logo-icon";
-import { SignalCard } from "../src/components/signal-card";
-import { SignalDetailView } from "../src/components/signal-detail-view";
-import { XShareModal } from "../src/components/x-share-modal";
+import { h } from "preact";
+import { renderToString } from "preact-render-to-string";
+import { SignalCard } from "../src/components/islands/SignalCard";
+import { SignalDetailActions } from "../src/components/islands/SignalDetailActions";
+import { XShareModal } from "../src/components/islands/XShareModal";
 import { LOCALES } from "../src/i18n/config";
 import { getCardLensLabels, getDictionary } from "../src/i18n/dictionaries";
+import {
+  buildCardIslandCopy,
+  buildDetailActionsIslandCopy,
+  buildXShareIslandCopy,
+} from "../src/i18n/island-copy";
 import { buildSignalDetailMetadata } from "../src/lib/seo";
 import {
   clearSignalsRepoMemoryCache,
   getSignalDetailPayload,
+  trimSignalDetailPayloadForClient,
 } from "../src/lib/signals-repo";
 import { buildSignalDetailUrl } from "../src/lib/utils";
 import {
@@ -76,7 +81,12 @@ function createLongSampleItem(
           : category === "pain_point"
             ? "pain"
             : "heat",
-      tags: ["#Micro-SaaS", "#Programmatic SEO", "#Creator Economy", "#中文泄露测试"],
+      tags: [
+        "#Micro-SaaS",
+        "#Programmatic SEO",
+        "#Creator Economy",
+        "#中文泄露测试",
+      ],
       topics: ["micro-saas", "seo-growth"],
       score: 9.4,
       isTopPick: true,
@@ -154,7 +164,7 @@ function createLongSampleItem(
   };
 }
 
-describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI Integration", () => {
+describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & Preact Islands", () => {
   beforeEach(() => {
     resetOfflineTestGuard();
     clearSignalsRepoMemoryCache();
@@ -173,9 +183,10 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
     assert.equal(normalizeXHandle("@way_too_long_handle_123"), null);
     assert.equal(normalizeXHandle("javascript:alert(1)"), null);
 
-    // Bare domains become middle-dot safe while numbers & code tokens remain intact
     assert.equal(
-      neutralizeBareDomainsForX("https://www.podnotes.app and Cal.com hit $14.2k with Node.js & /products.json"),
+      neutralizeBareDomainsForX(
+        "https://www.podnotes.app and Cal.com hit $14.2k with Node.js & /products.json"
+      ),
       "podnotes·app and Cal·com hit $14.2k with Node.js & /products.json"
     );
   });
@@ -188,16 +199,13 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
     const longUrl =
       "https://radar.aibuildon.com/zh/signal/sig-20261125-01?utm_source=x_share&utm_medium=social&utm_campaign=card_share";
     const urlMetrics = measureXTextWeight(`Check ${longUrl}`);
-    // "Check " (6) + URL (23) = 29
     assert.equal(urlMetrics.weighted, 6 + X_URL_WEIGHT);
     assert.equal(urlMetrics.hasUrl, true);
     assert.equal(urlMetrics.overFreeLimit, false);
 
-    // Trailing period should not collapse into URL
     const withDot = measureXTextWeight(`${longUrl}.`);
     assert.equal(withDot.weighted, X_URL_WEIGHT + 1);
 
-    // Truncate Latin on word boundary
     const cutEn = truncateToXWeight(
       "Build vertical micro SaaS workflows for busy accountants and bookkeepers",
       36
@@ -206,7 +214,6 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
     assert.ok(cutEn.endsWith("…"));
     assert.equal(cutEn.includes("account…"), false);
 
-    // Truncate CJK cleanly
     const cutZh = truncateToXWeight(
       "单人开发的播客工具靠长尾程序化网页稳定收款",
       20
@@ -232,7 +239,6 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
           xHandle: "@aifounderradar",
         });
 
-        // 0. Zero emoji icons across ALL 3 copied drafts, and NO "英文原题 / Original post" line
         for (const [modeName, text] of Object.entries(bundle.drafts)) {
           assert.equal(
             PICTO_ICON_RE.test(text),
@@ -243,9 +249,11 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
         assert.equal(bundle.drafts.no_link_post.includes("英文原题"), false);
         assert.equal(bundle.drafts.no_link_post.includes("英文原題"), false);
         assert.equal(bundle.drafts.no_link_post.includes("原題："), false);
-        assert.equal(bundle.drafts.no_link_post.includes("Original post:"), false);
+        assert.equal(
+          bundle.drafts.no_link_post.includes("Original post:"),
+          false
+        );
 
-        // 1. no_link_post MUST contain zero HTTP URLs AND zero bare domains (anti-throttle invariant)
         assert.equal(
           containsHttpUrl(bundle.drafts.no_link_post),
           false,
@@ -256,13 +264,18 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
           false,
           `no_link_post leaked t.co bare domain (${locale}/${category}): ${bundle.drafts.no_link_post}`
         );
-        assert.ok(bundle.drafts.no_link_post.includes(stripShareIcons(lens.whatItIs)));
         assert.ok(
-          bundle.drafts.no_link_post.includes(stripShareIcons(lens.monetization))
+          bundle.drafts.no_link_post.includes(stripShareIcons(lens.whatItIs))
         );
-        assert.ok(bundle.drafts.no_link_post.includes(stripShareIcons(lens.playbook)));
+        assert.ok(
+          bundle.drafts.no_link_post.includes(
+            stripShareIcons(lens.monetization)
+          )
+        );
+        assert.ok(
+          bundle.drafts.no_link_post.includes(stripShareIcons(lens.playbook))
+        );
 
-        // Product & source provenance MUST be visible in Post 1 so readers never wonder what product is discussed
         assert.ok(
           bundle.drafts.no_link_post.includes("podnotes·app"),
           `Post 1 missing product anchor in ${locale}/${category}: ${bundle.drafts.no_link_post}`
@@ -272,7 +285,6 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
           `Post 1 missing source platform in ${locale}/${category}`
         );
 
-        // Hook headline (first line) must not duplicate "[ $14.2k MRR ]" when already in title
         const hookLine = bundle.drafts.no_link_post.split("\n")[0] ?? "";
         const hookBadgeCount = hookLine.split("$14.2k MRR").length - 1;
         assert.equal(
@@ -281,11 +293,12 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
           `Duplicate metricsBadge detected in ${locale}/${category} hook: ${hookLine}`
         );
 
-        // 2. reply_cta MUST include direct productUrl, original discussionUrl, AND UTM-tracked Radar breakdown URL
         assert.equal(containsHttpUrl(bundle.drafts.reply_cta), true);
         assert.ok(bundle.drafts.reply_cta.includes("https://podnotes.app"));
         assert.ok(
-          bundle.drafts.reply_cta.includes("https://trustmrr.com/startup/podnotes")
+          bundle.drafts.reply_cta.includes(
+            "https://trustmrr.com/startup/podnotes"
+          )
         );
         assert.ok(
           bundle.drafts.reply_cta.includes(
@@ -293,11 +306,11 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
           )
         );
         assert.ok(
-          measureXTextWeight(bundle.drafts.reply_cta).weighted <= X_FREE_CHAR_LIMIT,
+          measureXTextWeight(bundle.drafts.reply_cta).weighted <=
+            X_FREE_CHAR_LIMIT,
           `reply_cta exceeded 280 weighted chars (${locale}/${category})`
         );
 
-        // 3. quick_intent MUST strictly fit <= 280 X weighted chars AND include product name + productUrl + discussionUrl + directUrl + via @handle
         const quickMetrics = measureXTextWeight(bundle.drafts.quick_intent);
         assert.ok(
           quickMetrics.weighted <= X_FREE_CHAR_LIMIT,
@@ -309,7 +322,9 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
         );
         assert.ok(bundle.drafts.quick_intent.includes("https://podnotes.app"));
         assert.ok(
-          bundle.drafts.quick_intent.includes("https://trustmrr.com/startup/podnotes")
+          bundle.drafts.quick_intent.includes(
+            "https://trustmrr.com/startup/podnotes"
+          )
         );
         assert.ok(
           bundle.drafts.quick_intent.includes(
@@ -318,7 +333,6 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
         );
         assert.ok(bundle.drafts.quick_intent.includes("via @aifounderradar"));
 
-        // 4. EN locale MUST have zero CJK leaks across all 3 modes & sanitized hashtags
         if (locale === "en") {
           for (const text of Object.values(bundle.drafts)) {
             assert.equal(
@@ -334,12 +348,12 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
       }
     }
 
-    // buildXIntentUrl encodes text cleanly
-    const intentUrl = buildXIntentUrl("Hello X\nhttps://radar.aibuildon.com/en/signal/sig-1");
+    const intentUrl = buildXIntentUrl(
+      "Hello X\nhttps://radar.aibuildon.com/en/signal/sig-1"
+    );
     assert.ok(intentUrl.startsWith("https://x.com/intent/post?text="));
     assert.ok(intentUrl.includes(encodeURIComponent("Hello X")));
 
-    // buildSignalDetailUrl backward-compatible & supports full UTM params
     assert.equal(
       buildSignalDetailUrl({
         siteUrl: "https://radar.aibuildon.com",
@@ -408,10 +422,10 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
       )
     );
     assert.ok(
-      measureXTextWeight(ghBundle.drafts.quick_intent).weighted <= X_FREE_CHAR_LIMIT
+      measureXTextWeight(ghBundle.drafts.quick_intent).weighted <=
+        X_FREE_CHAR_LIMIT
     );
 
-    // App Store item with colon in app name & developer in parentheses: strips developer suffix & omits 英文原题
     const appStoreItem: SignalItem = {
       id: "sig-app-mirror",
       dateKey: "2026-11-26",
@@ -450,7 +464,6 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
       false
     );
 
-    // Unnamed Reddit pain-point thread in EN: includes subreddit provenance with zero icons
     const painEnItem: SignalItem = {
       id: "sig-pain-calendly",
       dateKey: "2026-11-26",
@@ -461,8 +474,10 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
         "Is there a lightweight booking widget for local service businesses that doesn't charge $16/seat/month?",
       category: "pain_point",
       whatItIs: "Local service shops need a fast, flat-fee booking widget.",
-      businessSignal: "186+ comments demanding a $49-$99 buyout with SMS reminders.",
-      indieTakeaway: "Strip enterprise bloat and charge flat with anti-no-show deposits.",
+      businessSignal:
+        "186+ comments demanding a $49-$99 buyout with SMS reminders.",
+      indieTakeaway:
+        "Strip enterprise bloat and charge flat with anti-no-show deposits.",
       metricsBadge: "💬 186 Pain Points",
       metricType: "pain",
       tags: ["#SaaSAlternative", "#IndieHacker"],
@@ -470,7 +485,8 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
       isTopPick: true,
       sourcePlatform: "reddit",
       sourceSublabel: "r/SomebodyMakeThis",
-      sourceUrl: "https://www.reddit.com/r/SomebodyMakeThis/comments/1abcxyz/booking/",
+      sourceUrl:
+        "https://www.reddit.com/r/SomebodyMakeThis/comments/1abcxyz/booking/",
       publishedAt: "2026-11-26T05:00:00+08:00",
     };
 
@@ -587,9 +603,7 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
         xHandle: "aifounderradar",
       });
 
-      // Zero neon radial glow blobs
       assert.equal(radialGradientCalls, 0);
-      // Hero metric + product domain + 01/02 editorial columns rendered, without redundant origTitle line
       assert.ok(drawnTexts.includes("$14.2k MRR"));
       assert.ok(
         drawnTexts.some((t) => t.includes("podnotes.app")),
@@ -597,7 +611,6 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
       );
       assert.ok(drawnTexts.some((t) => t.startsWith("01   ")));
       assert.ok(drawnTexts.some((t) => t.startsWith("02   ")));
-      // Zero pictographic emojis anywhere on editorial Canvas card
       for (const t of drawnTexts) {
         assert.equal(
           PICTO_EMOJI_RE.test(t),
@@ -608,31 +621,29 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
     }
   });
 
-  it("renders X share trigger on SignalCard, SignalDetailView, XShareModal & attaches twitter handle metadata cleanly", async () => {
+  it("renders X share trigger on SignalCard, SignalDetailActions, XShareModal & attaches twitter handle metadata cleanly", async () => {
     for (const locale of LOCALES) {
       const dict = getDictionary(locale);
       const item = createLongSampleItem(locale, "revenue");
 
-      const cardHtml = renderToStaticMarkup(
-        React.createElement(SignalCard, {
+      const cardHtml = renderToString(
+        h(SignalCard, {
           item,
           locale,
-          dict: dict.card,
+          copy: buildCardIslandCopy(locale),
           isBookmarked: false,
           onToggleBookmark: () => undefined,
         })
       );
       assert.ok(cardHtml.includes(dict.card.shareXTooltip));
-      // Modal must stay unmounted until user clicks the X button
       assert.equal(cardHtml.includes('role="dialog"'), false);
 
-      const modalHtml = renderToStaticMarkup(
-        React.createElement(XShareModal, {
-          open: true,
-          onClose: () => undefined,
-          item,
+      const modalHtml = renderToString(
+        h(XShareModal, {
           locale,
-          placement: "card",
+          copy: buildXShareIslandCopy(locale),
+          initialItem: item,
+          initialPlacement: "card",
         })
       );
       assert.ok(modalHtml.includes('role="dialog"'));
@@ -642,25 +653,37 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
       assert.ok(modalHtml.includes(dict.xShare.modes.reply_cta.label));
       assert.ok(modalHtml.includes(dict.xShare.modes.quick_intent.label));
 
-      const detailPayload = await getSignalDetailPayload(locale, "sig-20261123-02");
+      const detailPayload = await getSignalDetailPayload(
+        locale,
+        "sig-20261123-02"
+      );
       assert.ok(detailPayload);
-      const detailHtml = renderToStaticMarkup(
-        React.createElement(SignalDetailView, { payload: detailPayload })
+      const trimmed = trimSignalDetailPayloadForClient(detailPayload);
+      const detailHtml = renderToString(
+        h(SignalDetailActions, {
+          section: "actions",
+          locale,
+          item: trimmed.item,
+          copy: buildDetailActionsIslandCopy(locale),
+        })
       );
       assert.ok(detailHtml.includes(dict.signalDetail.shareXCta));
 
       if (locale === "en") {
         assert.equal(CJK_RE.test(cardHtml), false, "EN SignalCard leaked CJK");
-        assert.equal(CJK_RE.test(modalHtml), false, "EN XShareModal leaked CJK");
+        assert.equal(
+          CJK_RE.test(modalHtml),
+          false,
+          "EN XShareModal leaked CJK"
+        );
         assert.equal(
           CJK_RE.test(detailHtml),
           false,
-          "EN SignalDetailView leaked CJK"
+          "EN SignalDetailActions leaked CJK"
         );
       }
     }
 
-    // Verify NEXT_PUBLIC_X_HANDLE attaches twitter.site & twitter.creator in metadata
     const sampleItem = createLongSampleItem("en", "revenue");
     const metaWithoutHandle = buildSignalDetailMetadata({
       locale: "en",
@@ -668,7 +691,7 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
     });
     assert.equal(metaWithoutHandle.twitter?.site, undefined);
 
-    await withEnv({ NEXT_PUBLIC_X_HANDLE: "@aifounderradar" }, async () => {
+    await withEnv({ PUBLIC_X_HANDLE: "@aifounderradar" }, async () => {
       const metaWithHandle = buildSignalDetailMetadata({
         locale: "en",
         item: sampleItem,
@@ -677,19 +700,22 @@ describe("X Share Studio: Copy Engine, 280-Char Weighting, Canvas Wrapping & UI 
       assert.equal(metaWithHandle.twitter?.creator, "@aifounderradar");
     });
 
-    // Verify dual-theme BrandLogoMark & adaptive prefers-color-scheme icon.svg (L2 Mint Paper Light + F5 Obsidian Dark)
+    // Verify adaptive prefers-color-scheme public/icon.svg + dual-theme BrandLogo.astro
     const iconSvg = readFileSync(
-      resolve(process.cwd(), "src/app/icon.svg"),
+      resolve(process.cwd(), "public/icon.svg"),
       "utf8"
     );
     assert.ok(iconSvg.includes("@media (prefers-color-scheme: dark)"));
     assert.ok(iconSvg.includes("#064E3B"));
     assert.ok(iconSvg.includes("#F8FAFC"));
 
-    const brandHtml = renderToStaticMarkup(React.createElement(BrandLogoMark));
-    assert.ok(brandHtml.includes("dark:hidden"));
-    assert.ok(brandHtml.includes("hidden dark:block"));
-    assert.ok(brandHtml.includes("fill-[#064E3B] dark:fill-[#F8FAFC]"));
-    assert.equal(CJK_RE.test(brandHtml), false);
+    const brandAstro = readFileSync(
+      resolve(process.cwd(), "src/components/astro/BrandLogo.astro"),
+      "utf8"
+    );
+    assert.ok(brandAstro.includes("dark:hidden"));
+    assert.ok(brandAstro.includes("hidden dark:block"));
+    assert.ok(brandAstro.includes("fill-[#064E3B] dark:fill-[#F8FAFC]"));
+    assert.equal(CJK_RE.test(brandAstro), false);
   });
 });
