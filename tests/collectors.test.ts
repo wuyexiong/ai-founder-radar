@@ -1074,6 +1074,7 @@ describe("Collectors & Jina Throttling Pool", () => {
           return jsonResponse({
             feed: {
               entry: [
+                makeEntry("100", "Snapchat", "Snap, Inc.", "Photo & video messaging giant"),
                 makeEntry("101", "CapCut - Video Editor", "Bytedance Pte. Ltd.", "Video editor"),
                 makeEntry("102", "Facetune AI", "Lightricks Ltd.", "Selfie editor"),
                 makeEntry("103", "Gimbal Pro Stabilizer", "ActionTech", "Bluetooth gimbal companion app"),
@@ -1156,7 +1157,7 @@ describe("Collectors & Jina Throttling Pool", () => {
         // Corporate giants & hardware apps across Photo, Health, Education, Business are 100% excluded
         assert.ok(
           !items.some((i) =>
-            /CapCut|Facetune|Gimbal|MyFitnessPal|Smart Scale|Duolingo|Slack|あすけん|スタディサプリ|マネーフォワード/i.test(
+            /Snapchat|CapCut|Facetune|Gimbal|MyFitnessPal|Smart Scale|Duolingo|Slack|あすけん|スタディサプリ|マネーフォワード/i.test(
               i.title
             )
           )

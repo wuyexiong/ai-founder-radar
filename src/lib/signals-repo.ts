@@ -591,6 +591,25 @@ export const DAILY_PRIORITY_PLATFORM_FLOORS: Readonly<
 > = {
   producthunt: 10,
   hackernews: 10,
+  appstore: 10,
+  github: 8,
+  reddit: 6,
+  trustmrr: 4,
+  acquire: 4,
+  indiehackers: 3,
+};
+
+export const DAILY_PLATFORM_SOFT_CAPS: Readonly<
+  Partial<Record<SourcePlatform, number>>
+> = {
+  producthunt: 12,
+  hackernews: 12,
+  appstore: 10,
+  github: 10,
+  reddit: 10,
+  trustmrr: 8,
+  acquire: 6,
+  indiehackers: 6,
 };
 
 export interface DailyBalanceCandidate {
@@ -607,12 +626,22 @@ export interface DailyBalanceCandidate {
 
 export interface SelectBalancedDailyOptions {
   platformFloors?: Readonly<Partial<Record<string, number>>>;
+  platformSoftCaps?: Readonly<Partial<Record<string, number>>>;
 }
 
 function getRowSourcePlatform(row: DailyBalanceCandidate): string {
   return String(row.sourcePlatform ?? row.source_platform ?? "")
     .trim()
     .toLowerCase();
+}
+
+export function detectAppStoreRegion(
+  row: DailyBalanceCandidate
+): "us" | "jp" | "other" {
+  const combined = `${row.sourceSublabel ?? row.source_sublabel ?? ""} ${row.metricsBadge ?? row.metrics_badge ?? ""}`;
+  if (/美区|美區|\bUS\b|米国/i.test(combined)) return "us";
+  if (/日区|日區|\bJP\b|日本/i.test(combined)) return "jp";
+  return "other";
 }
 
 function parseCompactCountToken(rawNum: string, suffix?: string): number {
@@ -626,7 +655,7 @@ function parseCompactCountToken(rawNum: string, suffix?: string): number {
 
 /**
  * Deterministic within-platform popularity tie-breaker for equal-score signals:
- * - Product Hunt: lower daily leaderboard rank (`#1` > `#15`) wins (`1000 - rank`);
+ * - Product Hunt / App Store: lower chart rank (`#1` > `#15`) wins (`1000 - rank`);
  * - Hacker News: higher engagement (`points + comments * 1.4`) wins.
  */
 export function computePlatformHeatTieBreaker(
@@ -637,7 +666,7 @@ export function computePlatformHeatTieBreaker(
   const badge = String(row.metricsBadge ?? row.metrics_badge ?? "");
   const combined = `${sublabel} ${badge}`;
 
-  if (platform === "producthunt") {
+  if (platform === "producthunt" || platform === "appstore") {
     const rankMatch = combined.match(/#\s*(\d+)/);
     if (rankMatch) {
       const rank = Number.parseInt(rankMatch[1]!, 10);
@@ -684,7 +713,13 @@ function orderDailyRowsWithPlatformHeat<T extends DailyBalanceCandidate>(
   for (let i = 0; i < scoreOrdered.length; i++) {
     const row = scoreOrdered[i]!;
     const platform = getRowSourcePlatform(row);
-    if (platform !== "producthunt" && platform !== "hackernews") continue;
+    if (
+      platform !== "producthunt" &&
+      platform !== "hackernews" &&
+      platform !== "appstore"
+    ) {
+      continue;
+    }
     const key = `${row.score}|${platform}`;
     const list = buckets.get(key);
     if (list) list.push(i);
@@ -711,13 +746,12 @@ function orderDailyRowsWithPlatformHeat<T extends DailyBalanceCandidate>(
 }
 
 /**
- * Dual-dimension (priority platforms + 4 categories) balanced daily sampler:
- * 1. Reserves priority platform floors (default: top 10 hottest Product Hunt + top 10 hottest
- *    Hacker News at `limit = 60`, scaled by `floor(limit / 6)` for smaller caps so categories
- *    never starve).
- * 2. Guarantees at least `floor(limit / 5)` items per non-empty category across all 4 categories
- *    (counting items already picked in step 1).
- * 3. Fills remaining slots by `score DESC` (with within-platform popularity tie-breaking).
+ * Dual-dimension (8-platform floors + soft caps + 4-category diversity) balanced daily sampler:
+ * 1. Reserves per-platform floors (at `limit = 60`: PH 10, HN 10, App Store 10 split 5 US + 5 JP,
+ *    GitHub 8, Reddit 6, TrustMRR 4, Acquire 4, Indie Hackers 3; proportionally scaled for smaller caps).
+ * 2. Guarantees at least `floor(limit / 6)` items per non-empty category across all 4 categories
+ *    while honoring per-platform soft caps (so App Store stays <= 10 instead of dominating Top Picks).
+ * 3. Fills remaining slots by `score DESC` within soft caps, then relaxes soft caps only if still `< cap`.
  */
 export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
   rows: readonly T[],
@@ -732,18 +766,44 @@ export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
 
   const pickedIds = new Set<string>();
   const categoryCounts = new Map<string, number>();
+  const platformCounts = new Map<string, number>();
 
   const markPicked = (row: T) => {
     pickedIds.add(row.id);
     categoryCounts.set(row.category, (categoryCounts.get(row.category) ?? 0) + 1);
+    const plat = getRowSourcePlatform(row);
+    if (plat) {
+      platformCounts.set(plat, (platformCounts.get(plat) ?? 0) + 1);
+    }
   };
 
-  // Pass 1: Reserve priority platform floors (PH & HN top-ranked / hottest entries first)
+  const scaleFactor = cap >= 55 ? 1 : cap / WORKER_DAILY_DISPLAY_ITEMS_LIMIT;
   const rawPlatformFloors =
     options?.platformFloors ?? DAILY_PRIORITY_PLATFORM_FLOORS;
   const shouldScaleDefaultFloors = options?.platformFloors === undefined;
-  const scaledDefaultMax = Math.max(1, Math.floor(cap / 6));
 
+  const rawSoftCaps = options?.platformSoftCaps ?? DAILY_PLATFORM_SOFT_CAPS;
+  const shouldScaleDefaultSoftCaps = options?.platformSoftCaps === undefined;
+  const effectiveSoftCaps = new Map<string, number>();
+  for (const [platformKey, configuredCap] of Object.entries(rawSoftCaps)) {
+    const numericCap = Number(configuredCap ?? 0);
+    if (!Number.isFinite(numericCap) || numericCap <= 0) continue;
+    const normPlat = platformKey.trim().toLowerCase();
+    const scaledCap = shouldScaleDefaultSoftCaps
+      ? Math.max(1, Math.ceil(numericCap * scaleFactor))
+      : Math.min(cap, Math.floor(numericCap));
+    effectiveSoftCaps.set(normPlat, scaledCap);
+  }
+
+  const isUnderSoftCap = (row: T): boolean => {
+    const plat = getRowSourcePlatform(row);
+    if (!plat) return true;
+    const platCap = effectiveSoftCaps.get(plat);
+    if (platCap === undefined) return true;
+    return (platformCounts.get(plat) ?? 0) < platCap;
+  };
+
+  // Pass 1: Reserve all configured platform floors (with App Store balanced US 5 + JP 5)
   for (const [platformKey, configuredFloor] of Object.entries(
     rawPlatformFloors
   )) {
@@ -753,8 +813,62 @@ export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
 
     const normalizedPlatform = platformKey.trim().toLowerCase();
     const targetFloor = shouldScaleDefaultFloors
-      ? Math.min(Math.floor(numericFloor), scaledDefaultMax)
+      ? Math.min(
+          cap,
+          scaleFactor === 1
+            ? Math.floor(numericFloor)
+            : Math.max(cap >= 12 ? 1 : 0, Math.floor(numericFloor * scaleFactor))
+        )
       : Math.min(Math.floor(numericFloor), cap);
+
+    if (targetFloor <= 0) continue;
+
+    if (normalizedPlatform === "appstore") {
+      const usTarget = Math.ceil(targetFloor / 2);
+      const jpTarget = targetFloor - usTarget;
+      let usPicked = 0;
+      let jpPicked = 0;
+      let appStorePicked = 0;
+
+      for (const row of orderedRows) {
+        if (pickedIds.size >= cap || usPicked >= usTarget) break;
+        if (
+          getRowSourcePlatform(row) === "appstore" &&
+          !pickedIds.has(row.id) &&
+          detectAppStoreRegion(row) === "us"
+        ) {
+          markPicked(row);
+          usPicked += 1;
+          appStorePicked += 1;
+        }
+      }
+
+      for (const row of orderedRows) {
+        if (pickedIds.size >= cap || jpPicked >= jpTarget) break;
+        if (
+          getRowSourcePlatform(row) === "appstore" &&
+          !pickedIds.has(row.id) &&
+          detectAppStoreRegion(row) === "jp"
+        ) {
+          markPicked(row);
+          jpPicked += 1;
+          appStorePicked += 1;
+        }
+      }
+
+      // Top up remaining appstore floor if one region had fewer entries or unlabeled region
+      for (const row of orderedRows) {
+        if (pickedIds.size >= cap || appStorePicked >= targetFloor) break;
+        if (
+          getRowSourcePlatform(row) === "appstore" &&
+          !pickedIds.has(row.id)
+        ) {
+          markPicked(row);
+          appStorePicked += 1;
+        }
+      }
+      continue;
+    }
 
     let platPicked = 0;
     for (const row of orderedRows) {
@@ -769,20 +883,34 @@ export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
     }
   }
 
-  // Pass 2: Reserve 4-category floors (incorporating Pass 1 selections)
-  const perCategoryFloor = Math.max(1, Math.floor(cap / 5));
+  // Pass 2: Reserve 4-category floors (incorporating Pass 1 selections & honoring platform soft caps)
+  const perCategoryFloor = Math.max(1, Math.floor(cap / 6));
   for (const cat of DAILY_BALANCED_CATEGORIES) {
     let catPicked = categoryCounts.get(cat) ?? 0;
     for (const row of orderedRows) {
       if (pickedIds.size >= cap || catPicked >= perCategoryFloor) break;
-      if (row.category === cat && !pickedIds.has(row.id)) {
+      if (
+        row.category === cat &&
+        !pickedIds.has(row.id) &&
+        isUnderSoftCap(row)
+      ) {
         markPicked(row);
         catPicked += 1;
       }
     }
   }
 
-  // Pass 3: Fill remaining seats by global score DESC
+  // Pass 3: Fill remaining seats by global score DESC while respecting platform soft caps
+  if (pickedIds.size < cap) {
+    for (const row of orderedRows) {
+      if (pickedIds.size >= cap) break;
+      if (!pickedIds.has(row.id) && isUnderSoftCap(row)) {
+        markPicked(row);
+      }
+    }
+  }
+
+  // Pass 4: Fallback relaxation if total < cap because active platforms exhausted their soft caps
   if (pickedIds.size < cap) {
     for (const row of orderedRows) {
       if (pickedIds.size >= cap) break;

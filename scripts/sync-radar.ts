@@ -1029,21 +1029,22 @@ async function main() {
   const syncPlan = buildIncrementalSyncPlan({
     historicalUrls,
     todayRows: Array.from(todayExistingByUrl.values()),
-    defaultAppStoreLimit: 12,
+    defaultAppStoreLimit: 10,
   });
 
   if (syncPlan.isSupplementRun) {
     console.log(
-      `🔄 [增量补采模式] 今日已收录 ${syncPlan.todayExistingCount} 条信号（自动并入去重池释放抓取配额${
+      `🔄 [${syncPlan.useCompactSupplementQuotas ? "美西精简补采模式" : "增量补采模式"}] 今日已收录 ${syncPlan.todayExistingCount} 条信号（自动并入去重池释放抓取配额${
         syncPlan.appStoreLimit === 0
           ? `；今日已有 ${syncPlan.todayAppStoreCount} 条 App Store 记录，跳过静态榜顺延翻页`
           : ""
-      }）。`
+      }；本轮配额 PH=${syncPlan.quotas.producthunt}, ShowHN=${syncPlan.quotas.showHn}, AskHN=${syncPlan.quotas.askHn}, GH=${syncPlan.quotas.githubTrending + syncPlan.quotas.githubBreakout}, Reddit=${syncPlan.quotas.redditTotal}）。`
     );
   }
 
   resetScannedCandidatesCount();
 
+  const { quotas } = syncPlan;
   const [
     phItems,
     hnItems,
@@ -1055,24 +1056,28 @@ async function main() {
     githubItems,
     redditItems,
   ] = await Promise.all([
-    fetchProductHuntFeed(15, syncPlan.collectorExcludeUrls),
-    fetchHackerNewsShowHN(10, syncPlan.collectorExcludeUrls),
-    fetchHackerNewsAskHN(4, syncPlan.collectorExcludeUrls),
-    fetchIndieHackers(4, syncPlan.collectorExcludeUrls),
-    fetchAcquireListings(4, syncPlan.collectorExcludeUrls),
-    fetchTrustMrr(10, syncPlan.collectorExcludeUrls),
-    syncPlan.appStoreLimit > 0
+    fetchProductHuntFeed(quotas.producthunt, syncPlan.collectorExcludeUrls),
+    fetchHackerNewsShowHN(quotas.showHn, syncPlan.collectorExcludeUrls),
+    fetchHackerNewsAskHN(quotas.askHn, syncPlan.collectorExcludeUrls),
+    fetchIndieHackers(quotas.indiehackers, syncPlan.collectorExcludeUrls),
+    fetchAcquireListings(quotas.acquire, syncPlan.collectorExcludeUrls),
+    fetchTrustMrr(quotas.trustmrr, syncPlan.collectorExcludeUrls),
+    quotas.appstore > 0
       ? fetchAppStoreTopGrossing(
-          syncPlan.appStoreLimit,
+          quotas.appstore,
           syncPlan.collectorExcludeUrls
         )
       : Promise.resolve([]),
-    fetchGitHubTrending(10, 4, syncPlan.collectorExcludeUrls),
+    fetchGitHubTrending(
+      quotas.githubTrending,
+      quotas.githubBreakout,
+      syncPlan.collectorExcludeUrls
+    ),
     fetchRedditSubreddits(
       DEFAULT_REDDIT_SUBREDDITS,
-      2,
+      quotas.redditPerSub,
       syncPlan.collectorExcludeUrls,
-      10
+      quotas.redditTotal
     ),
   ]);
 
@@ -1100,7 +1105,7 @@ async function main() {
       `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditItems.length})`
   );
 
-  const deduped = interleaveCandidateStreams(rawStreams, 92);
+  const deduped = interleaveCandidateStreams(rawStreams, quotas.interleaveMax);
   if (d1 && deduped.length > 0) {
     const uncheckedUrls = Array.from(
       new Set(

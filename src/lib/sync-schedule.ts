@@ -243,12 +243,59 @@ export function evaluateScheduleGate(params: {
   };
 }
 
+export interface SyncCollectorQuotas {
+  producthunt: number;
+  showHn: number;
+  askHn: number;
+  indiehackers: number;
+  acquire: number;
+  trustmrr: number;
+  appstore: number;
+  githubTrending: number;
+  githubBreakout: number;
+  redditPerSub: number;
+  redditTotal: number;
+  interleaveMax: number;
+}
+
+export const PRIMARY_SYNC_QUOTAS: Readonly<SyncCollectorQuotas> = {
+  producthunt: 15,
+  showHn: 10,
+  askHn: 4,
+  indiehackers: 6,
+  acquire: 6,
+  trustmrr: 8,
+  appstore: 10,
+  githubTrending: 7,
+  githubBreakout: 3,
+  redditPerSub: 2,
+  redditTotal: 8,
+  interleaveMax: 80,
+};
+
+export const SUPPLEMENT_SYNC_QUOTAS: Readonly<SyncCollectorQuotas> = {
+  producthunt: 5,
+  showHn: 4,
+  askHn: 2,
+  indiehackers: 2,
+  acquire: 2,
+  trustmrr: 3,
+  appstore: 0,
+  githubTrending: 3,
+  githubBreakout: 1,
+  redditPerSub: 1,
+  redditTotal: 4,
+  interleaveMax: 36,
+};
+
 export interface IncrementalSyncPlan {
   collectorExcludeUrls: Set<string>;
   appStoreLimit: number;
   todayExistingCount: number;
   todayAppStoreCount: number;
   isSupplementRun: boolean;
+  useCompactSupplementQuotas: boolean;
+  quotas: SyncCollectorQuotas;
 }
 
 /**
@@ -256,17 +303,23 @@ export interface IncrementalSyncPlan {
  * 1. Merges historical URLs + today's already-ingested URLs into `collectorExcludeUrls`
  *    so afternoon/late-night supplement runs spend 100% of collector quotas on newly
  *    emerged signals rather than re-fetching morning items.
- * 2. Caps static App Store Top Grossing charts to once per day once today already has
- *    App Store entries, avoiding pagination down into ranks #11-#20 on supplement runs.
+ * 2. Caps static App Store Top Grossing charts to once per day (5 US + 5 JP = 10) once
+ *    today already has App Store entries, avoiding pagination down into lower ranks.
+ * 3. Decouples morning primary quotas (~65 items) from US late-night compact supplement
+ *    quotas (~20 items) once today already met `MIN_HEALTHY_DAILY_SIGNALS`, saving ~35%
+ *    LLM/D1 writes while auto-healing PH/HN shortfalls if morning yielded < 10.
  */
 export function buildIncrementalSyncPlan(params: {
   historicalUrls: Iterable<string>;
   todayRows: ReadonlyArray<{ sourceUrl: string; sourcePlatform: string }>;
   defaultAppStoreLimit?: number;
 }): IncrementalSyncPlan {
-  const defaultAppStoreLimit = params.defaultAppStoreLimit ?? 10;
+  const defaultAppStoreLimit =
+    params.defaultAppStoreLimit ?? PRIMARY_SYNC_QUOTAS.appstore;
   const collectorExcludeUrls = new Set<string>(params.historicalUrls);
   let todayAppStoreCount = 0;
+  let todayPhCount = 0;
+  let todayHnCount = 0;
 
   for (const row of params.todayRows) {
     if (row.sourceUrl) {
@@ -274,12 +327,40 @@ export function buildIncrementalSyncPlan(params: {
     }
     if (row.sourcePlatform === "appstore") {
       todayAppStoreCount += 1;
+    } else if (row.sourcePlatform === "producthunt") {
+      todayPhCount += 1;
+    } else if (row.sourcePlatform === "hackernews") {
+      todayHnCount += 1;
     }
   }
 
   const todayExistingCount = params.todayRows.length;
   const isSupplementRun = todayExistingCount > 0;
+  const useCompactSupplementQuotas =
+    todayExistingCount >= MIN_HEALTHY_DAILY_SIGNALS;
   const appStoreLimit = todayAppStoreCount > 0 ? 0 : defaultAppStoreLimit;
+
+  const quotas: SyncCollectorQuotas = useCompactSupplementQuotas
+    ? {
+        ...SUPPLEMENT_SYNC_QUOTAS,
+        producthunt:
+          todayPhCount < 10
+            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.producthunt, 12 - todayPhCount)
+            : SUPPLEMENT_SYNC_QUOTAS.producthunt,
+        showHn:
+          todayHnCount < 10
+            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.showHn, 10 - todayHnCount)
+            : SUPPLEMENT_SYNC_QUOTAS.showHn,
+        appstore: appStoreLimit,
+        interleaveMax: Math.max(
+          SUPPLEMENT_SYNC_QUOTAS.interleaveMax,
+          appStoreLimit + 36
+        ),
+      }
+    : {
+        ...PRIMARY_SYNC_QUOTAS,
+        appstore: appStoreLimit,
+      };
 
   return {
     collectorExcludeUrls,
@@ -287,6 +368,8 @@ export function buildIncrementalSyncPlan(params: {
     todayExistingCount,
     todayAppStoreCount,
     isSupplementRun,
+    useCompactSupplementQuotas,
+    quotas,
   };
 }
 

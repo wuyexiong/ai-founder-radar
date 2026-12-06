@@ -29,7 +29,9 @@ import {
 import {
   clearSignalsRepoMemoryCache,
   computePlatformHeatTieBreaker,
+  DAILY_PLATFORM_SOFT_CAPS,
   DAILY_PRIORITY_PLATFORM_FLOORS,
+  detectAppStoreRegion,
   getRadarPayload,
   getRecentLocalizedSignals,
   resolveDailyArchivePayload,
@@ -174,13 +176,15 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
     }
   });
 
-  it("2. executes 4-in-1 d1.batch for /:locale/daily/:date, balances platform diversity with PH/HN top-10 floors, returns 404 on unarchived dates, and returns 503 on D1 failure", async () => {
+  it("2. executes 4-in-1 d1.batch for /:locale/daily/:date, balances 8-source floors/caps (PH>=10, HN>=10, AppStore US5+JP5), returns 404 on unarchived dates, and returns 503 on D1 failure", async () => {
     assert.equal(WORKER_DAILY_DISPLAY_ITEMS_LIMIT, 60);
     assert.ok(WORKER_DAILY_SCAN_ITEMS_LIMIT >= 140);
     assert.equal(DAILY_PRIORITY_PLATFORM_FLOORS.producthunt, 10);
     assert.equal(DAILY_PRIORITY_PLATFORM_FLOORS.hackernews, 10);
+    assert.equal(DAILY_PRIORITY_PLATFORM_FLOORS.appstore, 10);
+    assert.equal(DAILY_PLATFORM_SOFT_CAPS.appstore, 10);
 
-    // Verify platform heat tie-breaker parses PH ranks and HN points/comments accurately
+    // Verify platform heat tie-breaker parses PH ranks, AppStore ranks, and HN points/comments accurately
     assert.ok(
       computePlatformHeatTieBreaker({
         id: "ph-1",
@@ -195,6 +199,22 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
           score: 7.8,
           sourcePlatform: "producthunt",
           sourceSublabel: "PH Top #15",
+        })
+    );
+    assert.ok(
+      computePlatformHeatTieBreaker({
+        id: "as-2",
+        category: "revenue",
+        score: 8.7,
+        sourcePlatform: "appstore",
+        sourceSublabel: "日区健康畅销 #2",
+      }) >
+        computePlatformHeatTieBreaker({
+          id: "as-41",
+          category: "revenue",
+          score: 8.7,
+          sourcePlatform: "appstore",
+          sourceSublabel: "日区效率畅销 #41",
         })
     );
     assert.ok(
@@ -234,14 +254,51 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
       "Balanced daily selector must reserve slots for minority categories"
     );
 
-    // Verify production-like 95-row day with high-score revenue/ai_trend + flat 7.8 PH/HN rows:
-    // PH and HN must each get at least their top 10 hottest entries, while all 4 categories keep >= 12!
+    // Verify Pass 4 soft-cap relaxation: single-platform corpus still fills all 60 slots cleanly
+    const singlePlatform70 = Array.from({ length: 70 }, (_, i) => ({
+      id: `only-gh-${i + 1}`,
+      category: "ai_trend",
+      score: Number((9.5 - i * 0.02).toFixed(2)),
+      source_platform: "github",
+    }));
+    assert.equal(selectBalancedDailyRows(singlePlatform70, 60).length, 60);
+
+    // Verify production-like 110-row day across all 8 sources:
+    // - 16 high-score App Store rows (8 US + 8 JP) must be capped at 10 (exact 5 US + 5 JP)
+    // - PH and HN must each get >= 10 with top-10 hottest entries
+    // - TrustMRR, Acquire, IH, GitHub, Reddit all keep their floors & 4 categories >= 10
     const realisticDay = [
-      ...Array.from({ length: 20 }, (_, i) => ({
-        id: `rev-${i + 1}`,
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `as-us-${i + 1}`,
         category: "revenue",
-        score: Number((9.4 - i * 0.03).toFixed(2)),
-        source_platform: i < 12 ? "appstore" : "trustmrr",
+        score: Number((9.3 - i * 0.02).toFixed(2)),
+        source_platform: "appstore",
+        source_sublabel: `美区效率畅销 #${i + 1}`,
+      })),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `as-jp-${i + 1}`,
+        category: "revenue",
+        score: Number((9.25 - i * 0.02).toFixed(2)),
+        source_platform: "appstore",
+        source_sublabel: `日区健康畅销 #${i + 1}`,
+      })),
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: `tm-${i + 1}`,
+        category: "revenue",
+        score: Number((8.9 - i * 0.05).toFixed(2)),
+        source_platform: "trustmrr",
+      })),
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `acq-${i + 1}`,
+        category: "revenue",
+        score: Number((9.4 - i * 0.08).toFixed(2)),
+        source_platform: "acquire",
+      })),
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `ih-${i + 1}`,
+        category: i % 2 === 0 ? "revenue" : "pain_point",
+        score: Number((8.6 - i * 0.1).toFixed(2)),
+        source_platform: "indiehackers",
       })),
       ...Array.from({ length: 18 }, (_, i) => ({
         id: `gh-${i + 1}`,
@@ -280,12 +337,6 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
           metrics_badge: `▲ ${pts} HN · 💬 ${cmts}`,
         };
       }),
-      ...Array.from({ length: 13 }, (_, i) => ({
-        id: `ih-${i + 1}`,
-        category: "pain_point",
-        score: Number((7.1 - i * 0.04).toFixed(2)),
-        source_platform: "indiehackers",
-      })),
     ];
 
     const balanced60 = selectBalancedDailyRows(
@@ -300,6 +351,16 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
     const pickedHn = balanced60.filter(
       (r) => r.source_platform === "hackernews"
     );
+    const pickedAppStore = balanced60.filter(
+      (r) => r.source_platform === "appstore"
+    );
+    const pickedAppStoreUs = pickedAppStore.filter(
+      (r) => detectAppStoreRegion(r) === "us"
+    );
+    const pickedAppStoreJp = pickedAppStore.filter(
+      (r) => detectAppStoreRegion(r) === "jp"
+    );
+
     assert.ok(
       pickedPh.length >= 10,
       `Expected >= 10 Product Hunt items, got ${pickedPh.length}`
@@ -308,6 +369,18 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
       pickedHn.length >= 10,
       `Expected >= 10 Hacker News items, got ${pickedHn.length}`
     );
+    assert.equal(
+      pickedAppStore.length,
+      10,
+      "App Store soft cap must hold at 10 when other sources can fill remaining slots"
+    );
+    assert.equal(pickedAppStoreUs.length, 5, "App Store must select exact 5 US items");
+    assert.equal(pickedAppStoreJp.length, 5, "App Store must select exact 5 JP items");
+    assert.ok(balanced60.filter((r) => r.source_platform === "trustmrr").length >= 4);
+    assert.ok(balanced60.filter((r) => r.source_platform === "acquire").length >= 4);
+    assert.ok(balanced60.filter((r) => r.source_platform === "indiehackers").length >= 3);
+    assert.ok(balanced60.filter((r) => r.source_platform === "github").length >= 8);
+    assert.ok(balanced60.filter((r) => r.source_platform === "reddit").length >= 6);
 
     const phTop10Ids = new Set(pickedPh.slice(0, 10).map((r) => r.id));
     for (let rank = 1; rank <= 10; rank += 1) {
@@ -328,23 +401,61 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
     for (const cat of ["revenue", "launch", "pain_point", "ai_trend"]) {
       const catCount = balanced60.filter((r) => r.category === cat).length;
       assert.ok(
-        catCount >= 12,
-        `Expected category ${cat} to keep >= 12 slots at cap=60, got ${catCount}`
+        catCount >= 10,
+        `Expected category ${cat} to keep >= 10 slots at cap=60, got ${catCount}`
       );
     }
 
     const testD1 = createTestD1();
     await testD1.seedSignals([
-      ...Array.from({ length: 18 }, (_, i) =>
-        makeProdSignal(`sig-d1-rev-${i + 1}`, {
+      ...Array.from({ length: 7 }, (_, i) =>
+        makeProdSignal(`sig-d1-asus-${i + 1}`, {
           dateKey: "2026-12-04",
           category: "revenue",
           metricType: "revenue",
           sourcePlatform: "appstore",
+          sourceSublabel: `美区工具畅销 #${i + 1}`,
           score: Number((9.3 - i * 0.03).toFixed(2)),
         })
       ),
-      ...Array.from({ length: 16 }, (_, i) =>
+      ...Array.from({ length: 7 }, (_, i) =>
+        makeProdSignal(`sig-d1-asjp-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "revenue",
+          metricType: "revenue",
+          sourcePlatform: "appstore",
+          sourceSublabel: `日区健康畅销 #${i + 1}`,
+          score: Number((9.2 - i * 0.03).toFixed(2)),
+        })
+      ),
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeProdSignal(`sig-d1-tm-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "revenue",
+          metricType: "revenue",
+          sourcePlatform: "trustmrr",
+          score: Number((8.9 - i * 0.04).toFixed(2)),
+        })
+      ),
+      ...Array.from({ length: 4 }, (_, i) =>
+        makeProdSignal(`sig-d1-acq-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "revenue",
+          metricType: "revenue",
+          sourcePlatform: "acquire",
+          score: Number((9.0 - i * 0.05).toFixed(2)),
+        })
+      ),
+      ...Array.from({ length: 3 }, (_, i) =>
+        makeProdSignal(`sig-d1-ih-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "pain_point",
+          metricType: "pain",
+          sourcePlatform: "indiehackers",
+          score: Number((8.3 - i * 0.05).toFixed(2)),
+        })
+      ),
+      ...Array.from({ length: 14 }, (_, i) =>
         makeProdSignal(`sig-d1-gh-${i + 1}`, {
           dateKey: "2026-12-04",
           category: "ai_trend",
@@ -406,6 +517,22 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
       dayOk.payload.items.filter((i) => i.sourcePlatform === "hackernews")
         .length >= 10,
       "D1 daily archive must guarantee >= 10 Hacker News items when available"
+    );
+    const d1AppStore = dayOk.payload.items.filter(
+      (i) => i.sourcePlatform === "appstore"
+    );
+    assert.equal(
+      d1AppStore.length,
+      10,
+      "D1 daily archive must enforce App Store soft cap of 10 (5 US + 5 JP)"
+    );
+    assert.equal(
+      d1AppStore.filter((i) => detectAppStoreRegion(i) === "us").length,
+      5
+    );
+    assert.equal(
+      d1AppStore.filter((i) => detectAppStoreRegion(i) === "jp").length,
+      5
     );
     const trimmedDay = trimRadarPayloadForClient(dayOk.payload);
     assert.equal(
