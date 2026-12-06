@@ -261,12 +261,12 @@ const HN_COMMERCIAL_PATTERN =
   /\b(saas|pricing|stripe|customer|b2b|api|sdk|cli|agent|workflow|automation|analytics|crm|monitor|deploy|postgres|database|scraping|email|marketing|seo|invoice|billing|pdf|editor|studio|workspace|mac|ios|chrome extension|copilot|assistant|webhook|auth)\b/i;
 
 export async function fetchHackerNewsShowHN(
-  limit = 4,
+  limit = 10,
   excludeUrls?: Set<string>
 ): Promise<RawFetchedItem[]> {
   try {
-    const sinceSec = Math.floor(Date.now() / 1000) - 48 * 3600;
-    const algoliaUrl = `https://hn.algolia.com/api/v1/search?tags=show_hn&numericFilters=created_at_i>${sinceSec},points>=5&hitsPerPage=30`;
+    const sinceSec = Math.floor(Date.now() / 1000) - 72 * 3600;
+    const algoliaUrl = `https://hn.algolia.com/api/v1/search?tags=show_hn&numericFilters=created_at_i>${sinceSec},points>=5&hitsPerPage=60`;
     const res = await fetchWithTimeout(algoliaUrl, {}, 10000);
 
     if (res.ok) {
@@ -302,7 +302,12 @@ export async function fetchHackerNewsShowHN(
         })
         .map((h) => {
           const textBlob = `${h.title} ${h.story_text ?? ""} ${h.url ?? ""}`;
-          const commercialMatches = textBlob.match(new RegExp(HN_COMMERCIAL_PATTERN.source, "gi"))?.length ?? 0;
+          const uniqueCommercialTerms = new Set(
+            (textBlob.match(new RegExp(HN_COMMERCIAL_PATTERN.source, "gi")) ?? []).map(
+              (m) => m.toLowerCase()
+            )
+          );
+          const commercialBonus = Math.min(4, uniqueCommercialTerms.size) * 5;
           const isCustomDomain =
             Boolean(h.url) &&
             !/github\.com|gitlab\.com|gist\.github|youtube\.com|arxiv\.org/i.test(h.url!);
@@ -312,17 +317,23 @@ export async function fetchHackerNewsShowHN(
           );
           const pts = h.points ?? 0;
           const cmts = h.num_comments ?? 0;
-          const velocity = (pts + cmts * 1.4) / Math.pow(ageHours, 0.55);
+          const engagement = pts + cmts * 1.4;
+          const velocity = engagement / Math.pow(ageHours, 0.55);
           const rankScore =
-            velocity * 4 + commercialMatches * 10 + (isCustomDomain ? 12 : 0);
+            velocity * 5 +
+            Math.log2(1 + engagement) * 12 +
+            commercialBonus +
+            (isCustomDomain ? 8 : 0);
 
           return { hit: h, rankScore };
         })
         .sort((a, b) => b.rankScore - a.rankScore)
         .slice(0, limit);
 
-      const enriched = await Promise.all(
-        scored.map(async ({ hit }) => {
+      const enriched = await mapWithConcurrency(
+        scored,
+        5,
+        async ({ hit }) => {
           const hnThreadUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
           const targetUrl = hit.url || hnThreadUrl;
           const externalProductUrl =
@@ -385,7 +396,7 @@ export async function fetchHackerNewsShowHN(
               discussionUrl: hnThreadUrl,
             },
           };
-        })
+        }
       );
 
       if (enriched.length > 0) return enriched;
@@ -399,10 +410,13 @@ export async function fetchHackerNewsShowHN(
     );
     if (!idsRes.ok) return [];
     const ids = (await idsRes.json()) as number[];
-    addScannedCount(Math.min(ids.length, 20));
+    const fallbackCap = Math.min(32, Math.max(24, limit * 3));
+    addScannedCount(Math.min(ids.length, fallbackCap));
 
-    const stories = await Promise.all(
-      ids.slice(0, 16).map(async (id) => {
+    const stories = await mapWithConcurrency(
+      ids.slice(0, fallbackCap),
+      6,
+      async (id) => {
         const sRes = await fetchWithTimeout(
           `https://hacker-news.firebaseio.com/v0/item/${id}.json`,
           {},
@@ -418,7 +432,7 @@ export async function fetchHackerNewsShowHN(
           descendants?: number;
           time?: number;
         };
-      })
+      }
     );
 
     return stories
@@ -429,6 +443,12 @@ export async function fetchHackerNewsShowHN(
         if (excludeUrls?.has(url)) return false;
         return !HN_TOY_PATTERN.test(s.title) || HN_COMMERCIAL_PATTERN.test(s.title);
       })
+      .sort(
+        (a, b) =>
+          (b.score ?? 0) +
+          (b.descendants ?? 0) * 1.4 -
+          ((a.score ?? 0) + (a.descendants ?? 0) * 1.4)
+      )
       .slice(0, limit)
       .map((s) => {
         const hnThreadUrl = `https://news.ycombinator.com/item?id=${s.id}`;
@@ -464,24 +484,24 @@ export async function fetchHackerNewsShowHN(
 // 1b. Ask HN 独立高优痛点流（技术决策者求购、高价 SaaS 吐槽与自建平替需求）
 // ============================================================================
 const ASK_HN_NOISE_PATTERN =
-  /\b(who\s+is\s+hiring|wants\s+to\s+be\s+hired|freelancer\?\s+seeking|career\s+advice|burnout|layoff|laid\s+off|take-home|job\s+offer|recruiter|salary|compensation|equity|employer|coworker|visa|h1b|interview\s+prep|leetcode|phd|ergonomic\s+chair|standing\s+desk|favorite\s+books?|book\s+recommendations?|politics|geopolitics|tariff|rig|rigs|motherboard|ram\s+upgrade|used\s+server)\b/i;
+  /\b(who\s+is\s+hiring|wants\s+to\s+be\s+hired|freelancer\?\s+seeking|career\s+advice|burnout|layoff|laid\s+off|take-home|job\s+offer|recruiter|salary|compensation|equity|employer|coworker|visa|h1b|interview\s+prep|leetcode|phd|ergonomic\s+chair|standing\s+desk|favorite\s+books?|book\s+recommendations?|politics|geopolitics|tariff|pirat\w*|piracy|rig|rigs|motherboard|ram\s+upgrade|used\s+server)\b/i;
 
 const ASK_HN_SOFTWARE_DOMAIN_PATTERN =
-  /\b(saas|software|tool|tools|app|apps|plugin|extension|service|platform|api|sdk|cli|hosting|database|postgres|auth|billing|stripe|analytics|monitoring|logging|crm|erp|email|newsletter|seo|scraping|browser|agent|workflow|automate|automation|b2b|invoice|bookkeeping|compliance|security|vendor)\b/i;
+  /\b(saas|software|tool|tools|devtool\w*|app|apps|plugin|extension|service|platform|api|sdk|cli|hosting|cloud|deploy\w*|docker|kubernetes|database|postgres|auth|billing|stripe|payment\w*|subscription\w*|pricing|analytics|monitoring|logging|crm|erp|email|newsletter|seo|marketing|distribution|scraping|browser|ai|llm|mcp|rag|agent|agents|coding|ide|workflow|automate|automation|b2b|startup|founder|indie|bootstrap\w*|open[\s-]source|self[\s-]host\w*|invoice|bookkeeping|compliance|security|vendor|customer\w*|agency|ecommerce|shopify|slack|github|notion|spreadsheet|excel|pdf|voice|video|search)\b/i;
 
 const ASK_HN_PAIN_INTENT_PATTERN =
-  /\b(alternative|replace\w*|migrating|switched\s+from|overpriced|expensive|paying\s+for|happily\s+paying|worth\s+paying|internal\s+tool|pain\s+point|frustrat\w*|hate\s+using|wish\s+existed|missing\s+tool|what\s+(?:software|saas|tool|tools|app|service|crm|platform)s?\b|best\s+(?:software|saas|tool|app|alternative)|how\s+(?:do|are)\s+you\s+(?:handling|managing|automating))\b/i;
+  /\b(alternative|replace\w*|migrating|switched\s+from|overpriced|expensive|paying\s+for|happily\s+paying|worth\s+paying|willing\s+to\s+pay|internal\s+tool|pain\s+point|frustrat\w*|hate\s+using|wish\s+existed|missing\s+tool|looking\s+for|recommend\w*|suggest\w*|struggl\w*|tedious|manual(?:ly)?|broken|bottleneck|monetiz\w*|pricing|first\s+\d*\s*(?:paying\s+)?customers?|what\s+(?:software|saas|tool|tools|app|service|crm|platform|stack|are\s+you\s+using|do\s+you\s+use)\b|which\s+(?:software|saas|tool|tools|app|service|platform|provider)s?\b|best\s+(?:software|saas|tool|app|alternative|stack|way\s+to)|how\s+(?:do|are|did)\s+you\s+(?:handle|handling|manage|managing|automate|automating|build|building|sell|market|monetize|price|host|deploy|track|get\s+customers))\b/i;
 
 const ASK_HN_HIGH_INTENT_BOOST_PATTERN =
-  /\b(paying\s+for|happily\s+paying|worth\s+paying|overpriced|too\s+expensive|alternative\s+to|replace\w*|internal\s+tool|wish\s+existed|hate\s+using|frustrat\w+|pain\s+point|switched\s+from|migrating\s+away)\b/i;
+  /\b(paying\s+for|happily\s+paying|worth\s+paying|willing\s+to\s+pay|overpriced|too\s+expensive|alternative\s+to|replace\w*|internal\s+tool|wish\s+existed|hate\s+using|frustrat\w+|pain\s+point|switched\s+from|migrating\s+away|monetiz\w*|first\s+\d*\s*(?:paying\s+)?customers?)\b/i;
 
 export async function fetchHackerNewsAskHN(
-  limit = 3,
+  limit = 4,
   excludeUrls?: Set<string>
 ): Promise<RawFetchedItem[]> {
   try {
-    const sinceSec = Math.floor(Date.now() / 1000) - 96 * 3600;
-    const algoliaUrl = `https://hn.algolia.com/api/v1/search?tags=ask_hn&numericFilters=created_at_i>${sinceSec},points>=4,num_comments>=3&hitsPerPage=50`;
+    const sinceSec = Math.floor(Date.now() / 1000) - 120 * 3600;
+    const algoliaUrl = `https://hn.algolia.com/api/v1/search?tags=ask_hn&numericFilters=created_at_i>${sinceSec},points>=3,num_comments>=2&hitsPerPage=100`;
     const res = await fetchWithTimeout(algoliaUrl, {}, 10000);
 
     if (res.ok) {
@@ -534,8 +554,10 @@ export async function fetchHackerNewsAskHN(
         .sort((a, b) => b.rankScore - a.rankScore)
         .slice(0, limit);
 
-      const enriched = await Promise.all(
-        scored.map(async ({ hit }) => {
+      const enriched = await mapWithConcurrency(
+        scored,
+        4,
+        async ({ hit }) => {
           const hnThreadUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
           const questionBody = hit.story_text
             ? decodeXmlEntities(hit.story_text)
@@ -591,7 +613,7 @@ export async function fetchHackerNewsAskHN(
               discussionUrl: hnThreadUrl,
             },
           };
-        })
+        }
       );
 
       if (enriched.length > 0) return enriched;
@@ -605,10 +627,13 @@ export async function fetchHackerNewsAskHN(
     );
     if (!idsRes.ok) return [];
     const ids = (await idsRes.json()) as number[];
-    addScannedCount(Math.min(ids.length, 20));
+    const fallbackCap = Math.min(36, Math.max(24, limit * 6));
+    addScannedCount(Math.min(ids.length, fallbackCap));
 
-    const stories = await Promise.all(
-      ids.slice(0, 16).map(async (id) => {
+    const stories = await mapWithConcurrency(
+      ids.slice(0, fallbackCap),
+      6,
+      async (id) => {
         const sRes = await fetchWithTimeout(
           `https://hacker-news.firebaseio.com/v0/item/${id}.json`,
           {},
@@ -623,7 +648,7 @@ export async function fetchHackerNewsAskHN(
           descendants?: number;
           time?: number;
         };
-      })
+      }
     );
 
     return stories
@@ -632,7 +657,7 @@ export async function fetchHackerNewsAskHN(
           !s ||
           !s.title ||
           !/^Ask HN:/i.test(s.title.trim()) ||
-          (s.score ?? 0) < 4 ||
+          (s.score ?? 0) < 3 ||
           (s.descendants ?? 0) < 2
         ) {
           return false;
@@ -646,6 +671,12 @@ export async function fetchHackerNewsAskHN(
           ASK_HN_PAIN_INTENT_PATTERN.test(blob)
         );
       })
+      .sort(
+        (a, b) =>
+          (b.score ?? 0) * 1.1 +
+          (b.descendants ?? 0) * 1.8 -
+          ((a.score ?? 0) * 1.1 + (a.descendants ?? 0) * 1.8)
+      )
       .slice(0, limit)
       .map((s) => {
         const hnThreadUrl = `https://news.ycombinator.com/item?id=${s.id}`;

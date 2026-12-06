@@ -142,8 +142,8 @@ interface RawDailyOverviewRecord {
 export const ARCHIVE_DATES_LIMIT = 365;
 export const RECENT_CORPUS_CACHE_LIMIT = 360;
 export const HUB_DISPLAY_ITEMS_LIMIT = 60;
-export const WORKER_DAILY_DISPLAY_ITEMS_LIMIT = 36;
-export const WORKER_DAILY_SCAN_ITEMS_LIMIT = 80;
+export const WORKER_DAILY_DISPLAY_ITEMS_LIMIT = 60;
+export const WORKER_DAILY_SCAN_ITEMS_LIMIT = 140;
 export const SITEMAP_SIGNALS_LIMIT = 5000;
 export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
 
@@ -586,43 +586,213 @@ const DAILY_BALANCED_CATEGORIES: readonly SignalCategory[] = [
   "ai_trend",
 ];
 
+export const DAILY_PRIORITY_PLATFORM_FLOORS: Readonly<
+  Partial<Record<SourcePlatform, number>>
+> = {
+  producthunt: 10,
+  hackernews: 10,
+};
+
+export interface DailyBalanceCandidate {
+  id: string;
+  category: string;
+  score: number;
+  sourcePlatform?: string | null;
+  source_platform?: string | null;
+  sourceSublabel?: string | null;
+  source_sublabel?: string | null;
+  metricsBadge?: string | null;
+  metrics_badge?: string | null;
+}
+
+export interface SelectBalancedDailyOptions {
+  platformFloors?: Readonly<Partial<Record<string, number>>>;
+}
+
+function getRowSourcePlatform(row: DailyBalanceCandidate): string {
+  return String(row.sourcePlatform ?? row.source_platform ?? "")
+    .trim()
+    .toLowerCase();
+}
+
+function parseCompactCountToken(rawNum: string, suffix?: string): number {
+  const base = Number(rawNum.replace(/,/g, ""));
+  if (!Number.isFinite(base)) return 0;
+  const unit = (suffix ?? "").toLowerCase();
+  if (unit === "k") return base * 1_000;
+  if (unit === "m") return base * 1_000_000;
+  return base;
+}
+
 /**
- * Balanced 4-category daily sampler:
- * Guarantees at least `floor(limit / 5)` items per non-empty category before filling remaining
- * slots by `score DESC`, preventing high-score `revenue` items from starving `launch`/`pain_point`/`ai_trend`.
+ * Deterministic within-platform popularity tie-breaker for equal-score signals:
+ * - Product Hunt: lower daily leaderboard rank (`#1` > `#15`) wins (`1000 - rank`);
+ * - Hacker News: higher engagement (`points + comments * 1.4`) wins.
  */
-export function selectBalancedDailyRows<
-  T extends { id: string; category: string; score: number },
->(rows: readonly T[], limit = WORKER_DAILY_DISPLAY_ITEMS_LIMIT): T[] {
-  const cap = Math.max(1, Math.floor(limit));
-  if (rows.length <= cap) {
-    return [...rows];
+export function computePlatformHeatTieBreaker(
+  row: DailyBalanceCandidate
+): number {
+  const platform = getRowSourcePlatform(row);
+  const sublabel = String(row.sourceSublabel ?? row.source_sublabel ?? "");
+  const badge = String(row.metricsBadge ?? row.metrics_badge ?? "");
+  const combined = `${sublabel} ${badge}`;
+
+  if (platform === "producthunt") {
+    const rankMatch = combined.match(/#\s*(\d+)/);
+    if (rankMatch) {
+      const rank = Number.parseInt(rankMatch[1]!, 10);
+      if (Number.isFinite(rank) && rank > 0) {
+        return Math.max(1, 1000 - Math.min(999, rank));
+      }
+    }
+    return 0;
   }
 
-  const perCategoryFloor = Math.max(1, Math.floor(cap / 5));
-  const pickedIds = new Set<string>();
+  if (platform === "hackernews") {
+    const ptsMatch = combined.match(/[▲△]\s*([\d,.]+)\s*([kKmM])?/);
+    const cmtMatch =
+      combined.match(/💬\s*([\d,.]+)\s*([kKmM])?/) ??
+      combined.match(
+        /\b([\d,.]+)\s*([kKmM])?\s*(?:comments?|痛点讨论|痛點討論|pain|議論)/i
+      );
+    const pts = ptsMatch
+      ? parseCompactCountToken(ptsMatch[1]!, ptsMatch[2])
+      : 0;
+    const cmts = cmtMatch
+      ? parseCompactCountToken(cmtMatch[1]!, cmtMatch[2])
+      : 0;
+    return pts + cmts * 1.4;
+  }
 
+  return 0;
+}
+
+/**
+ * Orders daily candidates by `score DESC` while re-ranking equal-score ties *within* each
+ * platform by popularity (`computePlatformHeatTieBreaker DESC`) without distorting relative
+ * cross-platform ordering at equal scores.
+ */
+function orderDailyRowsWithPlatformHeat<T extends DailyBalanceCandidate>(
+  rows: readonly T[]
+): T[] {
+  const scoreOrdered = rows
+    .map((row, origIdx) => ({ row, origIdx }))
+    .sort((a, b) => b.row.score - a.row.score || a.origIdx - b.origIdx)
+    .map((entry) => entry.row);
+
+  const buckets = new Map<string, number[]>();
+  for (let i = 0; i < scoreOrdered.length; i++) {
+    const row = scoreOrdered[i]!;
+    const platform = getRowSourcePlatform(row);
+    if (platform !== "producthunt" && platform !== "hackernews") continue;
+    const key = `${row.score}|${platform}`;
+    const list = buckets.get(key);
+    if (list) list.push(i);
+    else buckets.set(key, [i]);
+  }
+
+  for (const indices of buckets.values()) {
+    if (indices.length <= 1) continue;
+    const sortedRows = indices
+      .map((slotIdx, order) => ({
+        row: scoreOrdered[slotIdx]!,
+        heat: computePlatformHeatTieBreaker(scoreOrdered[slotIdx]!),
+        order,
+      }))
+      .sort((a, b) => b.heat - a.heat || a.order - b.order)
+      .map((entry) => entry.row);
+
+    for (let k = 0; k < indices.length; k++) {
+      scoreOrdered[indices[k]!] = sortedRows[k]!;
+    }
+  }
+
+  return scoreOrdered;
+}
+
+/**
+ * Dual-dimension (priority platforms + 4 categories) balanced daily sampler:
+ * 1. Reserves priority platform floors (default: top 10 hottest Product Hunt + top 10 hottest
+ *    Hacker News at `limit = 60`, scaled by `floor(limit / 6)` for smaller caps so categories
+ *    never starve).
+ * 2. Guarantees at least `floor(limit / 5)` items per non-empty category across all 4 categories
+ *    (counting items already picked in step 1).
+ * 3. Fills remaining slots by `score DESC` (with within-platform popularity tie-breaking).
+ */
+export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
+  rows: readonly T[],
+  limit = WORKER_DAILY_DISPLAY_ITEMS_LIMIT,
+  options?: SelectBalancedDailyOptions
+): T[] {
+  const cap = Math.max(1, Math.floor(limit));
+  const orderedRows = orderDailyRowsWithPlatformHeat(rows);
+  if (orderedRows.length <= cap) {
+    return orderedRows;
+  }
+
+  const pickedIds = new Set<string>();
+  const categoryCounts = new Map<string, number>();
+
+  const markPicked = (row: T) => {
+    pickedIds.add(row.id);
+    categoryCounts.set(row.category, (categoryCounts.get(row.category) ?? 0) + 1);
+  };
+
+  // Pass 1: Reserve priority platform floors (PH & HN top-ranked / hottest entries first)
+  const rawPlatformFloors =
+    options?.platformFloors ?? DAILY_PRIORITY_PLATFORM_FLOORS;
+  const shouldScaleDefaultFloors = options?.platformFloors === undefined;
+  const scaledDefaultMax = Math.max(1, Math.floor(cap / 6));
+
+  for (const [platformKey, configuredFloor] of Object.entries(
+    rawPlatformFloors
+  )) {
+    if (pickedIds.size >= cap) break;
+    const numericFloor = Number(configuredFloor ?? 0);
+    if (!Number.isFinite(numericFloor) || numericFloor <= 0) continue;
+
+    const normalizedPlatform = platformKey.trim().toLowerCase();
+    const targetFloor = shouldScaleDefaultFloors
+      ? Math.min(Math.floor(numericFloor), scaledDefaultMax)
+      : Math.min(Math.floor(numericFloor), cap);
+
+    let platPicked = 0;
+    for (const row of orderedRows) {
+      if (pickedIds.size >= cap || platPicked >= targetFloor) break;
+      if (
+        getRowSourcePlatform(row) === normalizedPlatform &&
+        !pickedIds.has(row.id)
+      ) {
+        markPicked(row);
+        platPicked += 1;
+      }
+    }
+  }
+
+  // Pass 2: Reserve 4-category floors (incorporating Pass 1 selections)
+  const perCategoryFloor = Math.max(1, Math.floor(cap / 5));
   for (const cat of DAILY_BALANCED_CATEGORIES) {
-    let catPicked = 0;
-    for (const row of rows) {
+    let catPicked = categoryCounts.get(cat) ?? 0;
+    for (const row of orderedRows) {
       if (pickedIds.size >= cap || catPicked >= perCategoryFloor) break;
       if (row.category === cat && !pickedIds.has(row.id)) {
-        pickedIds.add(row.id);
+        markPicked(row);
         catPicked += 1;
       }
     }
   }
 
+  // Pass 3: Fill remaining seats by global score DESC
   if (pickedIds.size < cap) {
-    for (const row of rows) {
+    for (const row of orderedRows) {
       if (pickedIds.size >= cap) break;
       if (!pickedIds.has(row.id)) {
-        pickedIds.add(row.id);
+        markPicked(row);
       }
     }
   }
 
-  return rows.filter((row) => pickedIds.has(row.id));
+  return orderedRows.filter((row) => pickedIds.has(row.id));
 }
 
 export function getLocalRawRecords(): RawSignalRecord[] {

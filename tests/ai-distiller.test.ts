@@ -94,6 +94,10 @@ describe("AI Distiller Engine (ai-distiller.ts)", () => {
         const promptText = parsedBody.contents?.[0]?.parts?.[0]?.text ?? "";
         assert.ok(systemText.includes("NAMING RULE:"));
         assert.ok(
+          systemText.includes("Product Hunt Top 5"),
+          "Scoring rubric must allow breakout Product Hunt / Show HN launches into top-pick band"
+        );
+        assert.ok(
           promptText.includes("Source URL: https://trustmrr.com/startup/invoicepilot")
         );
         assert.ok(promptText.includes("Product URL: https://invoicepilot.io"));

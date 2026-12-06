@@ -1056,8 +1056,8 @@ async function main() {
     redditItems,
   ] = await Promise.all([
     fetchProductHuntFeed(15, syncPlan.collectorExcludeUrls),
-    fetchHackerNewsShowHN(4, syncPlan.collectorExcludeUrls),
-    fetchHackerNewsAskHN(3, syncPlan.collectorExcludeUrls),
+    fetchHackerNewsShowHN(10, syncPlan.collectorExcludeUrls),
+    fetchHackerNewsAskHN(4, syncPlan.collectorExcludeUrls),
     fetchIndieHackers(4, syncPlan.collectorExcludeUrls),
     fetchAcquireListings(4, syncPlan.collectorExcludeUrls),
     fetchTrustMrr(10, syncPlan.collectorExcludeUrls),
@@ -1100,7 +1100,7 @@ async function main() {
       `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditItems.length})`
   );
 
-  const deduped = interleaveCandidateStreams(rawStreams, 84);
+  const deduped = interleaveCandidateStreams(rawStreams, 92);
   if (d1 && deduped.length > 0) {
     const uncheckedUrls = Array.from(
       new Set(

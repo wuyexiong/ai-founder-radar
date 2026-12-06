@@ -402,6 +402,109 @@ describe("Collectors & Jina Throttling Pool", () => {
         fbMock.restore();
       }
     });
+
+    it("defaults Show HN to top 10 hottest signals from 60-hit Algolia pool and captures broadened founder Ask HN pain points", async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const showHits = [
+        ...Array.from({ length: 14 }, (_, i) => ({
+          objectID: String(81000 + i),
+          author: `founder_${i}`,
+          title: `Show HN: CloudKit ${i + 1} – B2B API workflow automation`,
+          story_text:
+            "Production-ready B2B SaaS SDK with Stripe billing and transparent pricing for small teams.",
+          url: `https://cloudkit-${i + 1}.example.com`,
+          points: 10 + i * 25,
+          num_comments: 3 + i * 6,
+          created_at: new Date((nowSec - 4 * 3600) * 1000).toISOString(),
+          created_at_i: nowSec - 4 * 3600,
+        })),
+        {
+          objectID: "81998",
+          title: "Show HN: KeywordStuffed SaaS API SDK CLI Agent Workflow Automation CRM",
+          story_text:
+            "SaaS pricing stripe customer b2b api sdk cli agent workflow automation analytics crm monitor deploy postgres database email marketing seo invoice billing pdf editor studio workspace copilot assistant webhook auth",
+          url: "https://keyword-stuffed.example.com",
+          points: 6,
+          num_comments: 0,
+          created_at_i: nowSec - 2 * 3600,
+        },
+        {
+          objectID: "81999",
+          title: "Show HN: Retro Gameboy shader raytracer",
+          story_text: "Weekend hobby demo.",
+          url: "https://github.com/hobby/gb-raytracer",
+          points: 999,
+          num_comments: 200,
+          created_at_i: nowSec - 3600,
+        },
+      ];
+
+      let seenShowUrl = "";
+      let seenAskUrl = "";
+      const mock = installFetchMock((url) => {
+        if (url.startsWith("https://hn.algolia.com/api/v1/search?tags=show_hn")) {
+          seenShowUrl = url;
+          return jsonResponse({ hits: showHits });
+        }
+        if (url.startsWith("https://hn.algolia.com/api/v1/search?tags=ask_hn")) {
+          seenAskUrl = url;
+          return jsonResponse({
+            hits: [
+              {
+                objectID: "93001",
+                title: "Ask HN: Looking for a self-hosted AI monitoring stack recommendation?",
+                story_text:
+                  "Our startup is struggling with manual LLM observability and cloud costs.",
+                points: 45,
+                num_comments: 32,
+                created_at_i: nowSec - 6 * 3600,
+              },
+              {
+                objectID: "93002",
+                title: "Ask HN: How did you get your first 10 paying customers for a B2B devtool?",
+                story_text:
+                  "Bootstrapped indie founder looking for repeatable distribution and pricing lessons.",
+                points: 68,
+                num_comments: 54,
+                created_at_i: nowSec - 5 * 3600,
+              },
+              {
+                objectID: "93003",
+                title: "Ask HN: Best ergonomic chair and standing desk for home office?",
+                story_text: "Looking for recommendations.",
+                points: 200,
+                num_comments: 150,
+                created_at_i: nowSec - 3 * 3600,
+              },
+            ],
+          });
+        }
+        throw new Error(`Unexpected HN URL: ${url}`);
+      });
+
+      try {
+        const showItems = await fetchHackerNewsShowHN();
+        assert.ok(seenShowUrl.includes("hitsPerPage=60"));
+        assert.equal(showItems.length, 10);
+        // Highest-engagement Show HN (#14, 335 pts) must rank first, keyword-stuffed 6-pt post cannot beat top 10, and hobby raytracer must be filtered
+        assert.equal(showItems[0].url, "https://cloudkit-14.example.com");
+        assert.ok(!showItems.some((it) => it.url.includes("gb-raytracer")));
+        assert.ok(!showItems.some((it) => it.url.includes("keyword-stuffed")));
+
+        const askItems = await fetchHackerNewsAskHN();
+        assert.ok(seenAskUrl.includes("hitsPerPage=100"));
+        assert.equal(askItems.length, 2);
+        assert.deepEqual(
+          askItems.map((it) => it.url),
+          [
+            "https://news.ycombinator.com/item?id=93002",
+            "https://news.ycombinator.com/item?id=93001",
+          ]
+        );
+      } finally {
+        mock.restore();
+      }
+    });
   });
 
   describe("2. Product Hunt", () => {

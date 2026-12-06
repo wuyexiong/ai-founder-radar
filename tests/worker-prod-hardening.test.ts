@@ -28,6 +28,8 @@ import {
 } from "../src/lib/revalidate";
 import {
   clearSignalsRepoMemoryCache,
+  computePlatformHeatTieBreaker,
+  DAILY_PRIORITY_PLATFORM_FLOORS,
   getRadarPayload,
   getRecentLocalizedSignals,
   resolveDailyArchivePayload,
@@ -172,9 +174,45 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
     }
   });
 
-  it("2. executes 4-in-1 d1.batch for /:locale/daily/:date, balances platform diversity, returns 404 on unarchived dates, and returns 503 on D1 failure", async () => {
-    assert.ok(WORKER_DAILY_DISPLAY_ITEMS_LIMIT <= 60);
-    assert.ok(WORKER_DAILY_SCAN_ITEMS_LIMIT >= WORKER_DAILY_DISPLAY_ITEMS_LIMIT);
+  it("2. executes 4-in-1 d1.batch for /:locale/daily/:date, balances platform diversity with PH/HN top-10 floors, returns 404 on unarchived dates, and returns 503 on D1 failure", async () => {
+    assert.equal(WORKER_DAILY_DISPLAY_ITEMS_LIMIT, 60);
+    assert.ok(WORKER_DAILY_SCAN_ITEMS_LIMIT >= 140);
+    assert.equal(DAILY_PRIORITY_PLATFORM_FLOORS.producthunt, 10);
+    assert.equal(DAILY_PRIORITY_PLATFORM_FLOORS.hackernews, 10);
+
+    // Verify platform heat tie-breaker parses PH ranks and HN points/comments accurately
+    assert.ok(
+      computePlatformHeatTieBreaker({
+        id: "ph-1",
+        category: "launch",
+        score: 7.8,
+        sourcePlatform: "producthunt",
+        sourceSublabel: "PH Top #1",
+      }) >
+        computePlatformHeatTieBreaker({
+          id: "ph-15",
+          category: "launch",
+          score: 7.8,
+          sourcePlatform: "producthunt",
+          sourceSublabel: "PH Top #15",
+        })
+    );
+    assert.ok(
+      computePlatformHeatTieBreaker({
+        id: "hn-hot",
+        category: "launch",
+        score: 7.8,
+        source_platform: "hackernews",
+        metrics_badge: "▲ 280 HN · 💬 90",
+      }) >
+        computePlatformHeatTieBreaker({
+          id: "hn-cold",
+          category: "launch",
+          score: 7.8,
+          source_platform: "hackernews",
+          metrics_badge: "▲ 12 HN · 💬 3",
+        })
+    );
 
     // Verify selectBalancedDailyRows preserves diverse categories instead of letting 1 category monopolize
     const skewed = [
@@ -196,13 +234,156 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
       "Balanced daily selector must reserve slots for minority categories"
     );
 
+    // Verify production-like 95-row day with high-score revenue/ai_trend + flat 7.8 PH/HN rows:
+    // PH and HN must each get at least their top 10 hottest entries, while all 4 categories keep >= 12!
+    const realisticDay = [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        id: `rev-${i + 1}`,
+        category: "revenue",
+        score: Number((9.4 - i * 0.03).toFixed(2)),
+        source_platform: i < 12 ? "appstore" : "trustmrr",
+      })),
+      ...Array.from({ length: 18 }, (_, i) => ({
+        id: `gh-${i + 1}`,
+        category: "ai_trend",
+        score: Number((9.2 - i * 0.04).toFixed(2)),
+        source_platform: "github",
+      })),
+      ...Array.from({ length: 15 }, (_, i) => ({
+        id: `rd-${i + 1}`,
+        category: "pain_point",
+        score: Number((8.5 - i * 0.08).toFixed(2)),
+        source_platform: "reddit",
+      })),
+      // Deliberately reverse PH ranks (#15 down to #1) all tied at 7.8 to prove top #1..#10 win
+      ...Array.from({ length: 15 }, (_, i) => {
+        const rank = 15 - i;
+        return {
+          id: `ph-rank-${rank}`,
+          category: "launch",
+          score: 7.8,
+          source_platform: "producthunt",
+          source_sublabel: `PH Top #${rank}`,
+          metrics_badge: `PH Daily #${rank}`,
+        };
+      }),
+      // Deliberately put low-heat HN first and hottest HN last, all tied at 7.8
+      ...Array.from({ length: 14 }, (_, i) => {
+        const pts = (i + 1) * 20;
+        const cmts = (i + 1) * 5;
+        return {
+          id: `hn-pts-${pts}`,
+          category: "launch",
+          score: 7.8,
+          source_platform: "hackernews",
+          source_sublabel: "Show HN",
+          metrics_badge: `▲ ${pts} HN · 💬 ${cmts}`,
+        };
+      }),
+      ...Array.from({ length: 13 }, (_, i) => ({
+        id: `ih-${i + 1}`,
+        category: "pain_point",
+        score: Number((7.1 - i * 0.04).toFixed(2)),
+        source_platform: "indiehackers",
+      })),
+    ];
+
+    const balanced60 = selectBalancedDailyRows(
+      realisticDay,
+      WORKER_DAILY_DISPLAY_ITEMS_LIMIT
+    );
+    assert.equal(balanced60.length, 60);
+
+    const pickedPh = balanced60.filter(
+      (r) => r.source_platform === "producthunt"
+    );
+    const pickedHn = balanced60.filter(
+      (r) => r.source_platform === "hackernews"
+    );
+    assert.ok(
+      pickedPh.length >= 10,
+      `Expected >= 10 Product Hunt items, got ${pickedPh.length}`
+    );
+    assert.ok(
+      pickedHn.length >= 10,
+      `Expected >= 10 Hacker News items, got ${pickedHn.length}`
+    );
+
+    const phTop10Ids = new Set(pickedPh.slice(0, 10).map((r) => r.id));
+    for (let rank = 1; rank <= 10; rank += 1) {
+      assert.ok(
+        phTop10Ids.has(`ph-rank-${rank}`),
+        `Expected PH Top #${rank} to be selected among top 10 PH slots`
+      );
+    }
+
+    const hnTop10Ids = new Set(pickedHn.slice(0, 10).map((r) => r.id));
+    for (let idx = 5; idx <= 14; idx += 1) {
+      assert.ok(
+        hnTop10Ids.has(`hn-pts-${idx * 20}`),
+        `Expected hot HN (${idx * 20} pts) to be selected among top 10 HN slots`
+      );
+    }
+
+    for (const cat of ["revenue", "launch", "pain_point", "ai_trend"]) {
+      const catCount = balanced60.filter((r) => r.category === cat).length;
+      assert.ok(
+        catCount >= 12,
+        `Expected category ${cat} to keep >= 12 slots at cap=60, got ${catCount}`
+      );
+    }
+
     const testD1 = createTestD1();
     await testD1.seedSignals([
-      makeProdSignal("sig-d1-day-1", { dateKey: "2026-12-04" }),
-      makeProdSignal("sig-d1-day-2", {
-        dateKey: "2026-12-04",
-        sourcePlatform: "reddit",
-      }),
+      ...Array.from({ length: 18 }, (_, i) =>
+        makeProdSignal(`sig-d1-rev-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "revenue",
+          metricType: "revenue",
+          sourcePlatform: "appstore",
+          score: Number((9.3 - i * 0.03).toFixed(2)),
+        })
+      ),
+      ...Array.from({ length: 16 }, (_, i) =>
+        makeProdSignal(`sig-d1-gh-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "ai_trend",
+          metricType: "heat",
+          sourcePlatform: "github",
+          score: Number((9.1 - i * 0.04).toFixed(2)),
+        })
+      ),
+      ...Array.from({ length: 14 }, (_, i) =>
+        makeProdSignal(`sig-d1-rd-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "pain_point",
+          metricType: "pain",
+          sourcePlatform: "reddit",
+          score: Number((8.5 - i * 0.05).toFixed(2)),
+        })
+      ),
+      ...Array.from({ length: 13 }, (_, i) =>
+        makeProdSignal(`sig-d1-ph-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "launch",
+          metricType: "heat",
+          sourcePlatform: "producthunt",
+          sourceSublabel: `PH Top #${13 - i}`,
+          metricsBadge: `PH Daily #${13 - i}`,
+          score: 7.8,
+        })
+      ),
+      ...Array.from({ length: 12 }, (_, i) =>
+        makeProdSignal(`sig-d1-hn-${i + 1}`, {
+          dateKey: "2026-12-04",
+          category: "launch",
+          metricType: "heat",
+          sourcePlatform: "hackernews",
+          sourceSublabel: "Show HN",
+          metricsBadge: `▲ ${(i + 1) * 25} HN · 💬 ${(i + 1) * 4}`,
+          score: 7.8,
+        })
+      ),
     ]);
     setD1ForTests(testD1.executor);
     testD1.resetStats();
@@ -215,7 +396,17 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
       "Daily archive SSR must execute in a single 4-in-1 d1.batch RTT"
     );
     assert.equal(testD1.stats.queryCount, 0);
-    assert.equal(dayOk.payload.items.length, 2);
+    assert.equal(dayOk.payload.items.length, 60);
+    assert.ok(
+      dayOk.payload.items.filter((i) => i.sourcePlatform === "producthunt")
+        .length >= 10,
+      "D1 daily archive must guarantee >= 10 Product Hunt items when available"
+    );
+    assert.ok(
+      dayOk.payload.items.filter((i) => i.sourcePlatform === "hackernews")
+        .length >= 10,
+      "D1 daily archive must guarantee >= 10 Hacker News items when available"
+    );
     const trimmedDay = trimRadarPayloadForClient(dayOk.payload);
     assert.equal(
       CJK_RE.test(JSON.stringify(trimmedDay.items)),

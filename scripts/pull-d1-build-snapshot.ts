@@ -169,7 +169,7 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
   // Batch 2: narrow ID-only queries for homepage + weekly revenue + 12 topics + 8 sources (22 statements <= 40)
   const idStatements: D1StatementSpec[] = [
     {
-      sql: `SELECT id, category, score
+      sql: `SELECT id, category, score, source_platform, source_sublabel, metrics_badge
             FROM signal_items
             WHERE date_key = ?1
             ORDER BY score DESC
@@ -212,6 +212,9 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
     id: String(r.id),
     category: String(r.category),
     score: Number(r.score),
+    sourcePlatform: String(r.source_platform ?? ""),
+    sourceSublabel: String(r.source_sublabel ?? ""),
+    metricsBadge: String(r.metrics_badge ?? ""),
   }));
   const balancedHome = selectBalancedDailyRows(
     homeCandidates,
