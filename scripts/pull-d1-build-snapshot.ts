@@ -140,8 +140,7 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
     {
       sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
             FROM hub_stats
-            ORDER BY signal_count DESC
-            LIMIT 32`,
+            LIMIT 64`,
     },
   ]);
 
@@ -166,7 +165,7 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
       }>
     ) ?? { topics: [], sources: [] };
 
-  // Batch 2: narrow ID-only queries for homepage + weekly revenue + 12 topics + 8 sources (22 statements <= 40)
+  // Batch 2: narrow ID-only queries for homepage + weekly revenue (7d + all-time indexed) + 12 topics + 8 sources (23 statements <= 40)
   const idStatements: D1StatementSpec[] = [
     {
       sql: `SELECT id, category, score, source_platform, source_sublabel, metrics_badge
@@ -177,14 +176,21 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
       params: [activeDate, WORKER_DAILY_SCAN_ITEMS_LIMIT],
     },
     {
+      sql: `SELECT id, date_key, score
+            FROM signal_items
+            WHERE (category = 'revenue' OR metric_type = 'revenue')
+              AND date_key >= date(?1, '-7 days')
+              AND date_key != ?1
+            ORDER BY date_key DESC, score DESC
+            LIMIT 60`,
+      params: [activeDate],
+    },
+    {
       sql: `SELECT id
             FROM signal_items
             WHERE (category = 'revenue' OR metric_type = 'revenue')
               AND date_key != ?1
-            ORDER BY
-              CASE WHEN date_key >= date(?1, '-7 days') THEN 0 ELSE 1 END ASC,
-              score DESC,
-              date_key DESC
+            ORDER BY score DESC, date_key DESC
             LIMIT 5`,
       params: [activeDate],
     },
@@ -222,13 +228,28 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
   );
   const homeItemIds = balancedHome.map((r) => r.id);
 
-  const crossRevIds = (idBatchResults[1]?.results ?? []).map((r) =>
+  const recentRevRows = (idBatchResults[1]?.results ?? [])
+    .map((r) => ({
+      id: String(r.id),
+      dateKey: String(r.date_key ?? ""),
+      score: Number(r.score ?? 0),
+    }))
+    .sort((a, b) => b.score - a.score || b.dateKey.localeCompare(a.dateKey));
+  const fallbackRevIds = (idBatchResults[2]?.results ?? []).map((r) =>
     String(r.id)
   );
+  const crossRevIds: string[] = [];
+  const seenCrossRev = new Set<string>();
+  for (const id of [...recentRevRows.map((r) => r.id), ...fallbackRevIds]) {
+    if (crossRevIds.length >= 5) break;
+    if (seenCrossRev.has(id)) continue;
+    seenCrossRev.add(id);
+    crossRevIds.push(id);
+  }
 
   const topicItemIds: Partial<Record<TopicSlug, string[]>> = {};
   TOPIC_SLUGS.forEach((slug, idx) => {
-    const ids = (idBatchResults[2 + idx]?.results ?? []).map((r) =>
+    const ids = (idBatchResults[3 + idx]?.results ?? []).map((r) =>
       String(r.id)
     );
     if (ids.length > 0) {
@@ -236,7 +257,7 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
     }
   });
 
-  const sourceOffset = 2 + TOPIC_SLUGS.length;
+  const sourceOffset = 3 + TOPIC_SLUGS.length;
   const sourceItemIds: Partial<Record<SourcePlatform, string[]>> = {};
   SOURCE_PLATFORMS.forEach((platform, idx) => {
     const ids = (idBatchResults[sourceOffset + idx]?.results ?? []).map((r) =>

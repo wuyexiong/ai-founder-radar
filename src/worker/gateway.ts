@@ -543,7 +543,17 @@ export function createRadarWorkerGateway(options: {
         try {
           const hit = await edgeCache.match(versionedCacheKey);
           if (hit) {
-            return wrapSec(applyOutgoingEdgeCacheHeaders(hit, policy, "HIT"));
+            const matchedResponse =
+              request.method === "HEAD"
+                ? new Response(null, {
+                    status: hit.status,
+                    statusText: hit.statusText,
+                    headers: hit.headers,
+                  })
+                : hit;
+            return wrapSec(
+              applyOutgoingEdgeCacheHeaders(matchedResponse, policy, "HIT")
+            );
           }
         } catch {
           // Smoothly fall back to origin execution if Cache API errors
@@ -611,8 +621,8 @@ export function createRadarWorkerGateway(options: {
         return wrapSec(rawResponse);
       }
 
-      // 5. Populate `caches.default` asynchronously with 30d/12h internal TTL, while applying safe outgoing headers
-      if (versionedCacheKey && edgeCache) {
+      // 5. Populate `caches.default` asynchronously with 30d/12h internal TTL (GET only — never poison GET key with HEAD empty body!)
+      if (request.method === "GET" && versionedCacheKey && edgeCache) {
         const internalClone = buildInternalCacheResponse(
           rawResponse.clone(),
           policy

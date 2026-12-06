@@ -9,6 +9,14 @@ import {
 } from "@/db/d1";
 import { DEFAULT_LOCALE, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
+import {
+  buildSitemapShardSummaryFromDates,
+  computeScorePercentileFromSnapshot,
+  CORPUS_RUNTIME_SNAPSHOT_KEY,
+  type CorpusRuntimeSnapshot,
+  estimateFallbackScorePercentile,
+  parseCorpusRuntimeSnapshot,
+} from "@/lib/corpus-meta";
 import { buildSafeFts5MatchQuery } from "@/lib/fts";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
 import {
@@ -148,6 +156,8 @@ export const SITEMAP_SIGNALS_LIMIT = 5000;
 export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
 
 const CORPUS_MEMORY_TTL_MS = 60_000;
+const CORPUS_META_MEMORY_TTL_MS = 10 * 60_000;
+const CORPUS_META_MEMORY_KEY = "afr-corpus-runtime-snapshot:d1";
 const MAX_REPO_MEMORY_CACHE_ENTRIES = 32;
 
 interface MemoryCacheEntry {
@@ -161,6 +171,68 @@ const nodeInFlightCache = new Map<string, Promise<unknown>>();
 export function clearSignalsRepoMemoryCache(): void {
   repoMemoryCache.clear();
   nodeInFlightCache.clear();
+}
+
+function canUseRepoMemoryCache(ctx?: RepoQueryContext): boolean {
+  return !isTestD1OverrideActive() && ctx?.d1 === undefined;
+}
+
+function readCachedCorpusSnapshotSync(
+  ctx?: RepoQueryContext
+): CorpusRuntimeSnapshot | null {
+  if (!canUseRepoMemoryCache(ctx) || !isD1Ready(ctx)) return null;
+  const hit = repoMemoryCache.get(CORPUS_META_MEMORY_KEY);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value as CorpusRuntimeSnapshot;
+  }
+  return null;
+}
+
+function writeCachedCorpusSnapshotSync(
+  snapshot: CorpusRuntimeSnapshot,
+  ctx?: RepoQueryContext
+): void {
+  if (!canUseRepoMemoryCache(ctx) || !isD1Ready(ctx)) return;
+  if (
+    !repoMemoryCache.has(CORPUS_META_MEMORY_KEY) &&
+    repoMemoryCache.size >= MAX_REPO_MEMORY_CACHE_ENTRIES
+  ) {
+    const oldestKey = repoMemoryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      repoMemoryCache.delete(oldestKey);
+    }
+  }
+  repoMemoryCache.set(CORPUS_META_MEMORY_KEY, {
+    expiresAt: Date.now() + CORPUS_META_MEMORY_TTL_MS,
+    value: snapshot,
+  });
+}
+
+export async function getCorpusRuntimeSnapshot(
+  ctx?: RepoQueryContext
+): Promise<CorpusRuntimeSnapshot | null> {
+  const cached = readCachedCorpusSnapshotSync(ctx);
+  if (cached) return cached;
+
+  const d1 = getEffectiveD1(ctx);
+  if (!d1 || !isD1Ready(ctx)) return null;
+
+  try {
+    const row = await d1.first<{ payload_json?: string }>(
+      `SELECT payload_json
+       FROM corpus_meta
+       WHERE meta_key = ?1
+       LIMIT 1`,
+      [CORPUS_RUNTIME_SNAPSHOT_KEY]
+    );
+    const parsed = parseCorpusRuntimeSnapshot(row?.payload_json);
+    if (parsed) {
+      writeCachedCorpusSnapshotSync(parsed, ctx);
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 function getEffectiveD1(ctx?: RepoQueryContext): D1Executor | null {
@@ -1048,12 +1120,19 @@ export async function getSeoHubIndex(
     async () => {
       const d1 = getEffectiveD1(ctx);
       if (d1 && isD1Ready(ctx)) {
+        const snapshot = await getCorpusRuntimeSnapshot(ctx);
+        if (
+          snapshot &&
+          (snapshot.hubDirectory.topics.length > 0 ||
+            snapshot.hubDirectory.sources.length > 0)
+        ) {
+          return snapshot.hubDirectory;
+        }
         try {
           const res = await d1.query<D1HubStatRow>(
             `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
              FROM hub_stats
-             ORDER BY signal_count DESC
-             LIMIT 32`
+             LIMIT 64`
           );
           const parsed = parseD1HubStatsRows(res.results);
           if (parsed) return parsed;
@@ -1098,6 +1177,10 @@ export async function getAllAvailableDates(
     async () => {
       const d1 = getEffectiveD1(ctx);
       if (d1 && isD1Ready(ctx)) {
+        const snapshot = await getCorpusRuntimeSnapshot(ctx);
+        if (snapshot && snapshot.availableDates.length > 0) {
+          return [...snapshot.availableDates];
+        }
         try {
           const res = await d1.query<{ date_key: string }>(
             `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
@@ -1343,9 +1426,11 @@ export async function resolveDailyArchivePayload(
   if (d1 && isD1Ready(ctx)) {
     try {
       const selectCols = buildNarrowSignalSelectSql(locale);
-      const [overviewRes, itemsRes, datesRes, hubsRes] = await d1.batch<
-        Record<string, unknown>
-      >([
+      const cachedMeta = readCachedCorpusSnapshotSync(ctx);
+      const batchStmts: Array<{
+        sql: string;
+        params?: readonly D1ScalarParam[];
+      }> = [
         {
           sql: `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
                        summary_note, summary_translations_json
@@ -1362,23 +1447,36 @@ export async function resolveDailyArchivePayload(
                 LIMIT ?2`,
           params: [requestedDate, WORKER_DAILY_SCAN_ITEMS_LIMIT],
         },
-        {
-          sql: `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
-          params: [ARCHIVE_DATES_LIMIT],
-        },
-        {
-          sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
-                FROM hub_stats
-                ORDER BY signal_count DESC
-                LIMIT 32`,
-        },
-      ]);
+      ];
+      if (!cachedMeta) {
+        batchStmts.push({
+          sql: `SELECT payload_json
+                FROM corpus_meta
+                WHERE meta_key = ?1
+                LIMIT 1`,
+          params: [CORPUS_RUNTIME_SNAPSHOT_KEY],
+        });
+      }
+
+      const [overviewRes, itemsRes, metaRes] = await d1.batch<
+        Record<string, unknown>
+      >(batchStmts);
 
       const rawOverviewRow = overviewRes?.results?.[0] as unknown as
         | D1DailyOverviewRow
         | undefined;
       const rawDayRows = (itemsRes?.results ??
         []) as unknown as NarrowD1SignalRow[];
+
+      const loadedMeta = cachedMeta
+        ? cachedMeta
+        : parseCorpusRuntimeSnapshot(
+            (metaRes?.results?.[0] as { payload_json?: string } | undefined)
+              ?.payload_json
+          );
+      if (!cachedMeta && loadedMeta) {
+        writeCachedCorpusSnapshotSync(loadedMeta, ctx);
+      }
 
       if (!rawOverviewRow && rawDayRows.length === 0) {
         return { status: "not_found", degraded: false };
@@ -1392,9 +1490,9 @@ export async function resolveDailyArchivePayload(
         resolveLocalizedSignal(mapNarrowD1RowToRawRecord(r, locale), locale)
       );
 
-      const availableDates = (datesRes?.results ?? []).map((r) =>
-        String((r as { date_key: string }).date_key)
-      );
+      const availableDates = loadedMeta?.availableDates
+        ? [...loadedMeta.availableDates]
+        : [];
       if (!availableDates.includes(requestedDate)) {
         availableDates.push(requestedDate);
         availableDates.sort((a, b) => b.localeCompare(a));
@@ -1411,10 +1509,10 @@ export async function resolveDailyArchivePayload(
             summaryTranslations: undefined,
           };
 
-      const hubDirectory =
-        parseD1HubStatsRows(
-          (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
-        ) ?? { topics: [], sources: [] };
+      const hubDirectory: HubDirectory = loadedMeta?.hubDirectory ?? {
+        topics: [],
+        sources: [],
+      };
 
       return {
         status: "ok",
@@ -1510,7 +1608,7 @@ export async function getRadarPayload(
         const activeDate = activeOverview.dateKey;
         const selectCols = buildNarrowSignalSelectSql(locale);
 
-        const [dayItemsRes, revLeadersRes, hubsRes] = await d1.batch<
+        const [dayItemsRes, recentRevRes, allRevRes, hubsRes] = await d1.batch<
           Record<string, unknown>
         >([
           {
@@ -1525,19 +1623,25 @@ export async function getRadarPayload(
             sql: `SELECT ${selectCols}
                   FROM signal_items
                   WHERE (category = 'revenue' OR metric_type = 'revenue')
+                    AND date_key >= date(?1, '-7 days')
                     AND date_key != ?1
-                  ORDER BY
-                    CASE WHEN date_key >= date(?1, '-7 days') THEN 0 ELSE 1 END ASC,
-                    score DESC,
-                    date_key DESC
+                  ORDER BY date_key DESC, score DESC
+                  LIMIT 60`,
+            params: [activeDate],
+          },
+          {
+            sql: `SELECT ${selectCols}
+                  FROM signal_items
+                  WHERE (category = 'revenue' OR metric_type = 'revenue')
+                    AND date_key != ?1
+                  ORDER BY score DESC, date_key DESC
                   LIMIT 5`,
             params: [activeDate],
           },
           {
             sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
                   FROM hub_stats
-                  ORDER BY signal_count DESC
-                  LIMIT 32`,
+                  LIMIT 64`,
           },
         ]);
 
@@ -1551,11 +1655,30 @@ export async function getRadarPayload(
 
         let weeklyRevenueLeaders: SignalItem[] | undefined;
         if (!isArchiveRoute) {
-          const crossMapped = (
-            (revLeadersRes?.results ?? []) as unknown as NarrowD1SignalRow[]
-          ).map((r) =>
-            resolveLocalizedSignal(mapNarrowD1RowToRawRecord(r, locale), locale)
-          );
+          const recentRevRows = (
+            (recentRevRes?.results ?? []) as unknown as NarrowD1SignalRow[]
+          )
+            .slice()
+            .sort(
+              (a, b) =>
+                Number(b.score) - Number(a.score) ||
+                String(b.date_key).localeCompare(String(a.date_key))
+            );
+          const allRevRows = (allRevRes?.results ??
+            []) as unknown as NarrowD1SignalRow[];
+          const seenRevIds = new Set<string>();
+          const crossMapped: SignalItem[] = [];
+          for (const row of [...recentRevRows, ...allRevRows]) {
+            if (crossMapped.length >= 5) break;
+            if (seenRevIds.has(row.id)) continue;
+            seenRevIds.add(row.id);
+            crossMapped.push(
+              resolveLocalizedSignal(
+                mapNarrowD1RowToRawRecord(row, locale),
+                locale
+              )
+            );
+          }
           if (crossMapped.length < 5) {
             const seen = new Set(crossMapped.map((it) => it.id));
             const sameDayFill = mappedItems
@@ -1716,8 +1839,7 @@ export async function getTopicHubPayload(
         {
           sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
                 FROM hub_stats
-                ORDER BY signal_count DESC
-                LIMIT 32`,
+                LIMIT 64`,
         },
         {
           sql: `SELECT ${selectCols}
@@ -1796,8 +1918,7 @@ export async function getSourceHubPayload(
         {
           sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
                 FROM hub_stats
-                ORDER BY signal_count DESC
-                LIMIT 32`,
+                LIMIT 64`,
         },
         {
           sql: `SELECT ${selectCols}
@@ -2119,8 +2240,9 @@ export interface SitemapSignalShardSummary {
 }
 
 /**
- * Covering-index window summary over `signal_items_indexable_covering_idx(date_key DESC, score DESC, id, seo_slug)`
- * — zero table page lookups (< 1ms Worker CPU).
+ * O(1) sitemap shard summary from pre-aggregated single-row `corpus_meta` (`runtime_snapshot`),
+ * falling back to a single zero-temp-B-tree covering-index scan if a custom `shardSize` is requested
+ * or `corpus_meta` has not been populated yet.
  */
 export async function getIndexableSignalShardSummary(
   shardSize = 1000,
@@ -2136,33 +2258,36 @@ export async function getIndexableSignalShardSummary(
     return await runWithMemoryCache(
       `afr-sitemap-shard-summary-d1:${safeShardSize}`,
       async () => {
-        const res = await d1.query<{
-          total_count: number;
-          date_key: string;
-          rn: number;
-        }>(
-          `WITH ranked AS (
-             SELECT
-               date_key,
-               row_number() OVER (ORDER BY date_key DESC, score DESC) AS rn,
-               count(*) OVER () AS total_count
-             FROM signal_items
-             WHERE score >= 6.3 AND seo_slug != ''
-             LIMIT ?1
-           )
-           SELECT total_count, date_key, rn
-           FROM ranked
-           WHERE (rn - 1) % ?2 = 0
-           ORDER BY rn ASC`,
-          [SITEMAP_SIGNALS_LIMIT, safeShardSize]
+        const snapshot = await getCorpusRuntimeSnapshot(ctx);
+        if (
+          snapshot &&
+          snapshot.sitemapShardSummary.shardSize === safeShardSize &&
+          (snapshot.sitemapShardSummary.totalCount > 0 ||
+            snapshot.corpusSize === 0)
+        ) {
+          return {
+            totalCount: snapshot.sitemapShardSummary.totalCount,
+            shardDates: [...snapshot.sitemapShardSummary.shardDates],
+          };
+        }
+
+        const res = await d1.query<{ date_key: string }>(
+          `SELECT date_key
+           FROM signal_items
+           WHERE score >= 6.3 AND seo_slug != ''
+           ORDER BY date_key DESC, score DESC
+           LIMIT ?1`,
+          [SITEMAP_SIGNALS_LIMIT]
         );
 
-        if (res.results.length === 0) {
-          return { totalCount: 0, shardDates: [] };
-        }
-        const totalCount = Number(res.results[0]?.total_count ?? 0);
-        const shardDates = res.results.map((r) => String(r.date_key ?? ""));
-        return { totalCount, shardDates };
+        const summary = buildSitemapShardSummaryFromDates(
+          res.results.map((r) => String(r.date_key ?? "")),
+          safeShardSize
+        );
+        return {
+          totalCount: summary.totalCount,
+          shardDates: summary.shardDates,
+        };
       },
       ctx
     );
@@ -2448,12 +2573,11 @@ export type SignalDetailResolution =
   | { status: "error"; degraded: true };
 
 /**
- * 5-in-1 `env.DB.batch([...])` single-RTT signal detail resolver:
- * 1. Target signal narrow PK lookup (with `topics_json`);
- * 2. 6 related same-category narrow rows via scalar subquery;
- * 3. Latest `date_key` from `daily_stats`;
- * 4. Full `hub_stats` (<=20 rows) for internal link directory & primary topic peer stats;
- * 5. Exact corpus percentile scalar scan (`signal_items_date_score_idx`).
+ * O(1) single-RTT `env.DB.batch([...])` signal detail resolver (~8–9 rows_read, zero full-table/index scans!):
+ * 1. Target signal narrow PK lookup (1 row_read);
+ * 2. 6 related same-category narrow rows via composite index (~7 rows_read);
+ * 3. On cold Worker isolate only: single-row `corpus_meta` (`runtime_snapshot`, 1 row_read) cached 10m
+ *    in isolate memory for exact score-histogram percentile, `hubDirectory`, and `latestDateKey`.
  */
 export async function resolveSignalDetailPayload(
   locale: Locale,
@@ -2478,38 +2602,48 @@ export async function resolveSignalDetailPayload(
   if (d1 && isD1Ready(ctx)) {
     try {
       const selectCols = buildNarrowSignalSelectSql(locale);
-      const [targetRes, relatedRes, latestDateRes, hubsRes, percentileRes] =
-        await d1.batch<Record<string, unknown>>([
-          {
-            sql: `SELECT ${selectCols} FROM signal_items WHERE id = ?1 LIMIT 1`,
-            params: [targetId],
-          },
-          {
-            sql: `SELECT ${selectCols}
-                  FROM signal_items
-                  WHERE category = (SELECT category FROM signal_items WHERE id = ?1)
-                    AND id != ?1
-                  ORDER BY date_key DESC, score DESC
-                  LIMIT 6`,
-            params: [targetId],
-          },
-          {
-            sql: `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 1`,
-          },
-          {
-            sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
-                  FROM hub_stats
-                  ORDER BY signal_count DESC
-                  LIMIT 32`,
-          },
-          {
-            sql: `SELECT
-                    COUNT(*) AS total,
-                    SUM(CASE WHEN score > (SELECT score FROM signal_items WHERE id = ?1) THEN 1 ELSE 0 END) AS higher_count
-                  FROM signal_items`,
-            params: [targetId],
-          },
-        ]);
+      const cachedMeta = readCachedCorpusSnapshotSync(ctx);
+      const batchStmts: Array<{
+        sql: string;
+        params?: readonly D1ScalarParam[];
+      }> = [
+        {
+          sql: `SELECT ${selectCols} FROM signal_items WHERE id = ?1 LIMIT 1`,
+          params: [targetId],
+        },
+        {
+          sql: `SELECT ${selectCols}
+                FROM signal_items
+                WHERE category = (SELECT category FROM signal_items WHERE id = ?1)
+                  AND id != ?1
+                ORDER BY date_key DESC, score DESC
+                LIMIT 6`,
+          params: [targetId],
+        },
+      ];
+      if (!cachedMeta) {
+        batchStmts.push({
+          sql: `SELECT payload_json
+                FROM corpus_meta
+                WHERE meta_key = ?1
+                LIMIT 1`,
+          params: [CORPUS_RUNTIME_SNAPSHOT_KEY],
+        });
+      }
+
+      const [targetRes, relatedRes, metaRes] = await d1.batch<
+        Record<string, unknown>
+      >(batchStmts);
+
+      const loadedMeta = cachedMeta
+        ? cachedMeta
+        : parseCorpusRuntimeSnapshot(
+            (metaRes?.results?.[0] as { payload_json?: string } | undefined)
+              ?.payload_json
+          );
+      if (!cachedMeta && loadedMeta) {
+        writeCachedCorpusSnapshotSync(loadedMeta, ctx);
+      }
 
       const rawTargetRow = targetRes?.results?.[0] as unknown as
         | NarrowD1SignalRow
@@ -2531,26 +2665,21 @@ export async function resolveSignalDetailPayload(
         resolveLocalizedSignal(r, locale)
       );
 
-      const latestDateRow = latestDateRes?.results?.[0] as
-        | { date_key?: string }
-        | undefined;
-      const latestDateKey = latestDateRow?.date_key || targetRecord.dateKey;
+      const latestDateKey = loadedMeta?.latestDateKey || targetRecord.dateKey;
+      const hubDirectory: HubDirectory = loadedMeta?.hubDirectory ?? {
+        topics: [],
+        sources: [],
+      };
 
-      const hubDirectory =
-        parseD1HubStatsRows(
-          (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
-        ) ?? { topics: [], sources: [] };
-
-      const pctRow = percentileRes?.results?.[0] as
-        | { total?: number; higher_count?: number }
-        | undefined;
-      const corpusSize = Math.max(1, Number(pctRow?.total ?? 1));
-      const higherCount = Math.max(0, Number(pctRow?.higher_count ?? 0));
-      const higherOrEqualRank = Math.min(corpusSize, higherCount + 1);
-      const topPercentile = Math.min(
-        99,
-        Math.max(1, Math.round((higherOrEqualRank / corpusSize) * 100))
-      );
+      const samplePeers = [targetRecord, ...relatedRecords];
+      const computedPct =
+        loadedMeta && loadedMeta.corpusSize > 0
+          ? computeScorePercentileFromSnapshot(targetRecord.score, loadedMeta)
+          : estimateFallbackScorePercentile(
+              targetRecord.score,
+              samplePeers.length
+            );
+      const { corpusSize, higherOrEqualRank, topPercentile } = computedPct;
 
       const primaryTopicSlug: TopicSlug | null = targetRecord.topics[0] ?? null;
       const primaryTopicHubStat = primaryTopicSlug
@@ -2560,7 +2689,6 @@ export async function resolveSignalDetailPayload(
         (s) => s.platform === targetRecord.sourcePlatform
       );
 
-      const samplePeers = [targetRecord, ...relatedRecords];
       const peerAvgScore =
         Math.round(
           (samplePeers.reduce((acc, r) => acc + r.score, 0) /

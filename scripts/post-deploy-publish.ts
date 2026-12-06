@@ -7,6 +7,10 @@ import {
   type SyncOutcomeFile,
 } from "../src/lib/build-snapshot";
 import {
+  CORPUS_RUNTIME_SNAPSHOT_KEY,
+  parseCorpusRuntimeSnapshot,
+} from "../src/lib/corpus-meta";
+import {
   expandEdgePurgeUrls,
   purgeCloudflareZoneUrls,
 } from "../src/lib/edge-cache";
@@ -162,7 +166,7 @@ async function main() {
     }
   }
 
-  const [recentStatsRes, indexableCountRow] = await Promise.all([
+  const [recentStatsRes, corpusMetaRow] = await Promise.all([
     d1.query<{
       date_key: string;
       summary_note: string;
@@ -173,12 +177,28 @@ async function main() {
        ORDER BY date_key DESC
        LIMIT 2`
     ),
-    d1.first<{ cnt: number }>(
-      `SELECT COUNT(*) AS cnt
-       FROM signal_items
-       WHERE score >= 6.3 AND seo_slug != ''`
-    ),
+    d1
+      .first<{ payload_json?: string }>(
+        `SELECT payload_json
+         FROM corpus_meta
+         WHERE meta_key = ?1
+         LIMIT 1`,
+        [CORPUS_RUNTIME_SNAPSHOT_KEY]
+      )
+      .catch(() => null),
   ]);
+  const parsedMeta = parseCorpusRuntimeSnapshot(corpusMetaRow?.payload_json);
+  const indexableCount =
+    parsedMeta?.sitemapShardSummary.totalCount ??
+    Number(
+      (
+        await d1.first<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt
+           FROM signal_items
+           WHERE score >= 6.3 AND seo_slug != ''`
+        )
+      )?.cnt ?? 0
+    );
 
   const activeDate =
     outcomeHint?.dateKey ||
@@ -197,10 +217,7 @@ async function main() {
     {}
   );
 
-  const cappedIndexable = Math.min(
-    Number(indexableCountRow?.cnt ?? 0),
-    SITEMAP_SIGNALS_LIMIT
-  );
+  const cappedIndexable = Math.min(indexableCount, SITEMAP_SIGNALS_LIMIT);
   const signalShardCount = Math.max(
     1,
     Math.ceil(cappedIndexable / SIGNAL_SITEMAP_SHARD_SIZE)

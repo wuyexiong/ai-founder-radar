@@ -65,7 +65,10 @@ export interface EdgeCachePolicy {
  *   to prevent outer free-tier CDN cross-representation poisoning.
  */
 export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
-  if (request.method !== "GET" || request.headers.has("authorization")) {
+  if (
+    (request.method !== "GET" && request.method !== "HEAD") ||
+    request.headers.has("authorization")
+  ) {
     return { cacheable: false, cacheControl: "no-store" };
   }
 

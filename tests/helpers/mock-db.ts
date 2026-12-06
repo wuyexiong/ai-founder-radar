@@ -7,12 +7,16 @@ import type {
   D1ScalarParam,
   D1StatementSpec,
 } from "../../src/db/d1";
-import { createSqliteD1Executor } from "../../src/db/d1-cli";
+import {
+  createSqliteD1Executor,
+  loadAllMigrationSqlFiles,
+} from "../../src/db/d1-cli";
 import {
   buildHubStatsRefreshStatements,
   buildSignalUpsertStatements,
   type D1SignalWriteRecord,
   executeGroupedStatementsInBatches,
+  refreshCorpusRuntimeSnapshot,
   toUtcIsoString,
 } from "../../src/lib/d1-write-helpers";
 import type { EdgeCacheLike } from "../../src/lib/edge-cache";
@@ -23,9 +27,8 @@ import {
 } from "../../src/worker/gateway";
 import type { WorkerEnv } from "../../src/worker/types";
 
-const CACHED_MIGRATION_SQL = readFileSync(
-  resolve(process.cwd(), "migrations/0001_init.sql"),
-  "utf8"
+const CACHED_MIGRATION_SQLS = loadAllMigrationSqlFiles(
+  resolve(process.cwd(), "migrations")
 );
 
 export interface SeedSubscriberInput {
@@ -162,7 +165,9 @@ export function createTestD1(
   options: { throwOnQuery?: boolean } = {}
 ): TestD1Harness {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(CACHED_MIGRATION_SQL);
+  for (const sql of CACHED_MIGRATION_SQLS) {
+    sqlite.exec(sql);
+  }
   const rawExecutor = createSqliteD1Executor(sqlite);
 
   let throwOnQuery = Boolean(options.throwOnQuery);
@@ -293,6 +298,7 @@ export function createTestD1(
 
       if (seedOpts?.refreshHubs !== false) {
         await rawExecutor.batch(buildHubStatsRefreshStatements());
+        await refreshCorpusRuntimeSnapshot(rawExecutor);
       }
     },
     async seedSubscribers(rows) {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -102,12 +102,25 @@ export function createSqliteD1Executor(sqliteDb: DatabaseSync): D1Executor {
   };
 }
 
+export function loadAllMigrationSqlFiles(
+  migrationsPath = resolve(process.cwd(), "migrations")
+): string[] {
+  if (existsSync(migrationsPath) && statSync(migrationsPath).isDirectory()) {
+    return readdirSync(migrationsPath)
+      .filter((f) => f.endsWith(".sql"))
+      .sort()
+      .map((f) => readFileSync(resolve(migrationsPath, f), "utf8"));
+  }
+  return [readFileSync(migrationsPath, "utf8")];
+}
+
 export function createInMemoryD1Executor(
-  migrationSqlPath = resolve(process.cwd(), "migrations/0001_init.sql")
+  migrationsPath = resolve(process.cwd(), "migrations")
 ): { db: DatabaseSync; executor: D1Executor } {
   const db = new DatabaseSync(":memory:");
-  const schemaSql = readFileSync(migrationSqlPath, "utf8");
-  db.exec(schemaSql);
+  for (const schemaSql of loadAllMigrationSqlFiles(migrationsPath)) {
+    db.exec(schemaSql);
+  }
   return { db, executor: createSqliteD1Executor(db) };
 }
 

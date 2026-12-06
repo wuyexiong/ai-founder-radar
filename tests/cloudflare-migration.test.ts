@@ -11,6 +11,11 @@ import {
 } from "../src/db/d1";
 import { LOCALES } from "../src/i18n/config";
 import {
+  computeScorePercentileFromSnapshot,
+  CORPUS_RUNTIME_SNAPSHOT_KEY,
+  parseCorpusRuntimeSnapshot,
+} from "../src/lib/corpus-meta";
+import {
   buildSignalUpsertStatements,
   type D1SignalWriteRecord,
   executeGroupedStatementsInBatches,
@@ -45,6 +50,7 @@ import {
 } from "../src/lib/revalidate";
 import {
   clearSignalsRepoMemoryCache,
+  getIndexableSignalShardSummary,
   resetSearchRateLimitForTests,
   resolveSignalDetailPayload,
   resolveSignalSlugWithStatus,
@@ -666,5 +672,162 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
       maxSubrequests: 12,
     });
     assert.ok(memCache.stats.deletes <= 12);
+  });
+
+  it("Criterion 10 (D1 rows_read O(1) hardening): eliminates full-table percentile scans, hub_stats temp sorts, 6x sitemap CTEs, and HEAD cache bypass", async () => {
+    const testD1 = createTestD1();
+    const scores = [9.8, 9.5, 9.5, 9.1, 8.7, 8.4, 8.4, 7.9, 7.2, 6.5];
+    await testD1.seedSignals(
+      scores.map((score, idx) =>
+        makeSampleD1Signal(`sig-opt-${idx + 1}`, {
+          dateKey: idx < 5 ? "2026-12-06" : "2026-12-05",
+          score,
+          category: idx % 2 === 0 ? "revenue" : "launch",
+          metricType: idx % 2 === 0 ? "revenue" : "heat",
+          sourcePlatform: idx % 2 === 0 ? "trustmrr" : "producthunt",
+          sourceUrl: `https://example.com/opt-${idx + 1}`,
+        })
+      )
+    );
+
+    // 1. Verify corpus_meta single-row runtime snapshot was persisted & matches exact SQL percentile 100%
+    const metaRow = testD1.sqlite
+      .prepare("SELECT payload_json FROM corpus_meta WHERE meta_key = ?")
+      .get(CORPUS_RUNTIME_SNAPSHOT_KEY) as { payload_json: string } | undefined;
+    assert.ok(metaRow?.payload_json, "corpus_meta runtime_snapshot must be populated");
+    const parsedMeta = parseCorpusRuntimeSnapshot(metaRow.payload_json);
+    assert.ok(parsedMeta);
+    assert.equal(parsedMeta.corpusSize, scores.length);
+    assert.equal(parsedMeta.sitemapShardSummary.totalCount, scores.length);
+    assert.deepEqual(parsedMeta.sitemapShardSummary.shardDates, ["2026-12-06"]);
+
+    for (const s of scores) {
+      const expectedHigher = scores.filter((x) => x > s).length;
+      const computed = computeScorePercentileFromSnapshot(s, parsedMeta);
+      assert.equal(computed.higherCount, expectedHigher);
+      assert.equal(computed.corpusSize, scores.length);
+      assert.equal(
+        computed.topPercentile,
+        Math.min(
+          99,
+          Math.max(1, Math.round(((expectedHigher + 1) / scores.length) * 100))
+        )
+      );
+    }
+
+    // 2. Verify resolveSignalDetailPayload NEVER runs COUNT(*)/SUM full-index scan or hub_stats query
+    setD1ForTests(testD1.executor);
+    testD1.resetStats();
+    const detail = await resolveSignalDetailPayload("en", "sig-opt-4");
+    assert.equal(detail.status, "redirect");
+    assert.equal(testD1.stats.batchCount, 1);
+    assert.equal(testD1.stats.queryCount, 0);
+    assert.equal(detail.payload.benchmark.corpusSize, scores.length);
+    assert.equal(detail.payload.benchmark.higherOrEqualRank, 4); // 9.8, 9.5, 9.5 > 9.1 -> rank 4
+    assert.equal(detail.payload.benchmark.topPercentile, 40);
+    assert.ok(detail.payload.hubDirectory.sources.length >= 2);
+    for (const sql of testD1.stats.sqlLog) {
+      assert.equal(
+        /COUNT\(\*\)|FROM\s+hub_stats/i.test(sql),
+        false,
+        `Signal detail must never execute full-table COUNT(*) or hub_stats scan: ${sql}`
+      );
+    }
+
+    // 3. Verify getIndexableSignalShardSummary hits corpus_meta (1 PK row, zero window-function CTE!)
+    testD1.resetStats();
+    const shardSum = await getIndexableSignalShardSummary(1000);
+    assert.deepEqual(shardSum, {
+      totalCount: scores.length,
+      shardDates: ["2026-12-06"],
+    });
+    for (const sql of testD1.stats.sqlLog) {
+      assert.equal(
+        /row_number\(\)|OVER\s*\(/i.test(sql),
+        false,
+        `Sitemap shard summary must never run 6x-amplified window CTE: ${sql}`
+      );
+    }
+
+    // Custom shardSize fallback also works cleanly without window functions
+    testD1.resetStats();
+    const customShardSum = await getIndexableSignalShardSummary(4);
+    assert.ok(customShardSum);
+    assert.equal(customShardSum.totalCount, scores.length);
+    assert.equal(customShardSum.shardDates.length, 3);
+    for (const sql of testD1.stats.sqlLog) {
+      assert.equal(/row_number\(\)|OVER\s*\(/i.test(sql), false);
+    }
+
+    // 4. Verify EXPLAIN QUERY PLAN for new indexes has ZERO USE TEMP B-TREE
+    const eqpChecks: Array<[string, string, string]> = [
+      [
+        "seo_slug_empty",
+        "SELECT * FROM signal_items WHERE seo_slug = '' LIMIT 200",
+        "signal_items_missing_seo_slug_idx",
+      ],
+      [
+        "weekly_rev_7d",
+        "SELECT id FROM signal_items WHERE (category = 'revenue' OR metric_type = 'revenue') AND date_key >= date('2026-12-06', '-7 days') AND date_key != '2026-12-06' ORDER BY date_key DESC, score DESC LIMIT 60",
+        "signal_items_revenue_date_score_idx",
+      ],
+      [
+        "weekly_rev_all",
+        "SELECT id FROM signal_items WHERE (category = 'revenue' OR metric_type = 'revenue') AND date_key != '2026-12-06' ORDER BY score DESC, date_key DESC LIMIT 5",
+        "signal_items_revenue_score_date_idx",
+      ],
+    ];
+    for (const [label, sql, expectedIdx] of eqpChecks) {
+      const plan = (
+        testD1.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{
+          detail: string;
+        }>
+      )
+        .map((r) => r.detail)
+        .join(" | ");
+      assert.ok(plan.includes(expectedIdx), `${label} expected ${expectedIdx}, got: ${plan}`);
+      assert.equal(plan.includes("USE TEMP B-TREE"), false, `${label} had temp B-tree: ${plan}`);
+    }
+
+    // 5. Verify HEAD reuses cached GET entries (0 D1 reads) & HEAD miss NEVER poisons GET cache with empty body
+    const memCache = createMemoryEdgeCache();
+    setEdgeCacheForTests(memCache);
+    const worker = createTestWorkerHarness();
+
+    // HEAD miss first -> must NOT populate caches.default
+    const headMiss = await worker.fetch("/en/signal/sig-opt-1.md", {
+      method: "HEAD",
+    });
+    assert.equal(headMiss.status, 200);
+    assert.equal(await headMiss.text(), "");
+    assert.equal(
+      memCache.stats.puts,
+      0,
+      "HEAD cache miss must NEVER write an empty body into caches.default"
+    );
+
+    // Subsequent GET populates caches.default with real non-empty Markdown body
+    const getMiss = await worker.fetch("/en/signal/sig-opt-1.md", {
+      method: "GET",
+    });
+    assert.equal(getMiss.status, 200);
+    assert.equal(getMiss.headers.get("x-radar-edge-cache"), "MISS");
+    const mdBody = await getMiss.text();
+    assert.ok(mdBody.length > 50, "GET body must not be poisoned by prior HEAD");
+    assert.equal(memCache.stats.puts, 1);
+
+    // Subsequent HEAD hits caches.default with 0 D1 queries & empty body
+    testD1.resetStats();
+    const headHit = await worker.fetch("/en/signal/sig-opt-1.md", {
+      method: "HEAD",
+    });
+    assert.equal(headHit.status, 200);
+    assert.equal(headHit.headers.get("x-radar-edge-cache"), "HIT");
+    assert.equal(await headHit.text(), "");
+    assert.equal(
+      testD1.stats.batchCount + testD1.stats.queryCount + testD1.stats.firstCount,
+      0,
+      "Cached HEAD request must execute 0 D1 queries"
+    );
   });
 });

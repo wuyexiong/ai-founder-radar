@@ -35,6 +35,7 @@ import {
   buildSignalUpsertStatements,
   executeGroupedStatementsInBatches,
   normalizeSignalWriteMetadata,
+  refreshCorpusRuntimeSnapshot,
 } from "../src/lib/d1-write-helpers";
 import { sendOpsAlert } from "../src/lib/ops-alert";
 import {
@@ -411,9 +412,10 @@ async function backfillSignalMetadataAndHubStats(
 
   const hubRefreshStmts = buildHubStatsRefreshStatements();
   await d1.batch(hubRefreshStmts);
+  await refreshCorpusRuntimeSnapshot(d1);
 
   console.log(
-    `🧭 已完成离线元数据与 Hub 预聚合（检查 ${scannedMetaCount} 行 / 更新 ${updatedMetaCount} 行 topics+seo_slug+FTS5，SQL 原地刷新 hub_stats）`
+    `🧭 已完成离线元数据与 Hub/Corpus 预聚合（检查 ${scannedMetaCount} 行 / 更新 ${updatedMetaCount} 行 topics+seo_slug+FTS5，SQL 原地刷新 hub_stats + corpus_meta）`
   );
 
   return updatedMetaCount;
@@ -816,6 +818,7 @@ function acquireOrEmpty<T>(arr: T[]): T[] {
 async function main() {
   const backfillOnly = process.argv.includes("--backfill-only");
   const backfillMetadataOnly = process.argv.includes("--backfill-metadata");
+  const refreshMetaOnly = process.argv.includes("--refresh-meta");
   const enrichLocal = process.argv.includes("--enrich-local");
   const useLocal = process.argv.includes("--local");
   const dryRunNoDb = process.argv.includes("--dry-run-no-db");
@@ -831,6 +834,7 @@ async function main() {
   if (
     !backfillOnly &&
     !backfillMetadataOnly &&
+    !refreshMetaOnly &&
     !enrichLocal &&
     !scheduleGate.shouldRun
   ) {
@@ -862,6 +866,20 @@ async function main() {
 
   if (enrichLocal) {
     await enrichLocalDatasetFile();
+  }
+
+  if (refreshMetaOnly) {
+    if (!d1) {
+      console.log("ℹ️ 未检测到 Cloudflare D1 执行器，跳过元数据快照刷新。");
+      process.exit(0);
+    }
+    const nowIso = new Date().toISOString();
+    await d1.batch(buildHubStatsRefreshStatements(nowIso));
+    const snap = await refreshCorpusRuntimeSnapshot(d1, { nowIso });
+    console.log(
+      `✅ 已刷新 D1 hub_stats 与 corpus_meta 快照（corpusSize=${snap.corpusSize}, buckets=${Object.keys(snap.scoreBuckets).length}, dates=${snap.availableDates.length}, sitemapTotal=${snap.sitemapShardSummary.totalCount}）`
+    );
+    process.exit(0);
   }
 
   if (backfillMetadataOnly) {
@@ -1357,6 +1375,11 @@ async function main() {
       existingStaticDeployedAt,
     ]
   );
+
+  // Refresh single-row corpus_meta runtime snapshot AFTER daily_stats upsert so latestDateKey & availableDates include today
+  if (contentChanged) {
+    await refreshCorpusRuntimeSnapshot(d1, { nowIso });
+  }
 
   const recentDatesRes = await d1.query<{ date_key: string }>(
     `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 2`

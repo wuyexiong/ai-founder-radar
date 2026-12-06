@@ -3,8 +3,17 @@ import {
   type D1Executor,
   type D1StatementSpec,
 } from "@/db/d1";
+import {
+  buildSitemapShardSummaryFromDates,
+  CORPUS_RUNTIME_SNAPSHOT_KEY,
+  type CorpusHubSourceStat,
+  type CorpusHubTopicStat,
+  type CorpusRuntimeSnapshot,
+  DEFAULT_CORPUS_SITEMAP_SHARD_SIZE,
+} from "@/lib/corpus-meta";
 import { buildSignalFtsColumns } from "@/lib/fts";
 import {
+  isValidSourcePlatform,
   isValidTopicSlug,
   matchCanonicalTopics,
   type TopicSlug,
@@ -376,4 +385,116 @@ export function buildHubStatsRefreshStatements(
       params: [nowIso],
     },
   ];
+}
+
+/**
+ * Offline aggregator that builds and persists the single-row `corpus_meta` (`runtime_snapshot`) JSON.
+ * Eliminates runtime O(N) full-index percentile scans, 40-row `hub_stats` temp-sort reads,
+ * and 6x-amplified sitemap window-function CTEs on Worker SSR.
+ */
+export async function refreshCorpusRuntimeSnapshot(
+  d1: D1Executor,
+  options?: {
+    nowIso?: string;
+    archiveDatesLimit?: number;
+    sitemapLimit?: number;
+    shardSize?: number;
+  }
+): Promise<CorpusRuntimeSnapshot> {
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const archiveDatesLimit = Math.max(1, options?.archiveDatesLimit ?? 365);
+  const sitemapLimit = Math.max(1, options?.sitemapLimit ?? 5000);
+  const shardSize = Math.max(
+    1,
+    options?.shardSize ?? DEFAULT_CORPUS_SITEMAP_SHARD_SIZE
+  );
+
+  const [scoreRes, datesRes, hubsRes, sitemapDatesRes] = await d1.batch<
+    Record<string, unknown>
+  >([
+    {
+      sql: `SELECT score, COUNT(*) AS cnt FROM signal_items GROUP BY score`,
+    },
+    {
+      sql: `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
+      params: [archiveDatesLimit],
+    },
+    {
+      sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
+            FROM hub_stats
+            LIMIT 64`,
+    },
+    {
+      sql: `SELECT date_key
+            FROM signal_items
+            WHERE score >= 6.3 AND seo_slug != ''
+            ORDER BY date_key DESC, score DESC
+            LIMIT ?1`,
+      params: [sitemapLimit],
+    },
+  ]);
+
+  const scoreBuckets: Record<string, number> = {};
+  let corpusSize = 0;
+  for (const row of scoreRes?.results ?? []) {
+    const scoreNum = Number(row.score);
+    const cnt = Math.floor(Number(row.cnt ?? 0));
+    if (Number.isFinite(scoreNum) && Number.isFinite(cnt) && cnt > 0) {
+      const key = String(scoreNum);
+      scoreBuckets[key] = (scoreBuckets[key] ?? 0) + cnt;
+      corpusSize += cnt;
+    }
+  }
+
+  const availableDates = (datesRes?.results ?? [])
+    .map((r) => String(r.date_key ?? "").trim())
+    .filter(Boolean);
+
+  const topics: CorpusHubTopicStat[] = [];
+  const sources: CorpusHubSourceStat[] = [];
+  for (const r of hubsRes?.results ?? []) {
+    const count = Math.floor(Number(r.signal_count ?? 0));
+    if (!Number.isFinite(count) || count <= 0) continue;
+    const revenueCount = Math.max(0, Math.floor(Number(r.revenue_count ?? 0)));
+    const lastModifiedDate = String(r.last_modified_date ?? "");
+    const kind = String(r.kind ?? "");
+    const slug = String(r.slug ?? "");
+    if (kind === "topic" && isValidTopicSlug(slug)) {
+      topics.push({ slug, count, revenueCount, lastModifiedDate });
+    } else if (kind === "source" && isValidSourcePlatform(slug)) {
+      sources.push({ platform: slug, count, revenueCount, lastModifiedDate });
+    }
+  }
+  topics.sort((a, b) => b.count - a.count);
+  sources.sort((a, b) => b.count - a.count);
+
+  const orderedIndexableDates = (sitemapDatesRes?.results ?? []).map((r) =>
+    String(r.date_key ?? "")
+  );
+  const sitemapShardSummary = buildSitemapShardSummaryFromDates(
+    orderedIndexableDates,
+    shardSize
+  );
+
+  const snapshot: CorpusRuntimeSnapshot = {
+    version: 1,
+    updatedAt: nowIso,
+    corpusSize,
+    scoreBuckets,
+    latestDateKey: availableDates[0] ?? orderedIndexableDates[0] ?? "",
+    availableDates,
+    hubDirectory: { topics, sources },
+    sitemapShardSummary,
+  };
+
+  await d1.run(
+    `INSERT INTO corpus_meta (meta_key, payload_json, updated_at)
+     VALUES (?1, ?2, ?3)
+     ON CONFLICT(meta_key) DO UPDATE SET
+       payload_json = excluded.payload_json,
+       updated_at = excluded.updated_at`,
+    [CORPUS_RUNTIME_SNAPSHOT_KEY, JSON.stringify(snapshot), nowIso]
+  );
+
+  return snapshot;
 }
