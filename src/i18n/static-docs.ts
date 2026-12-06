@@ -561,7 +561,7 @@ const EN_PRIVACY: PrivacyDocCopy = {
     {
       title: "4. Aggregated Analytics & Outbound Links",
       paragraphs: [
-        "We use privacy-focused web analytics (Vercel Web Analytics and, when configured, PostHog, Google Analytics 4, or Microsoft Clarity) to measure aggregate page views, outbound click trends, and feature usability.",
+        "We use privacy-focused web analytics (Cloudflare Web Analytics and, when configured, PostHog, Google Analytics 4, or Microsoft Clarity) to measure aggregate page views, outbound click trends, and feature usability.",
         "Signal cards and the Zero-Cost Indie Stack sidebar link to external third-party websites (such as Product Hunt, Reddit, GitHub, TrustMRR, and developer infrastructure providers) with standard UTM attribution parameters (utm_source=radar.aibuildon.com). Once you leave our domain, the destination site's own terms and privacy policies apply.",
       ],
     },
@@ -620,7 +620,7 @@ const ZH_PRIVACY: PrivacyDocCopy = {
     {
       title: "4. 匿名访问统计与外部链接归因说明",
       paragraphs: [
-        "为评估页面加载性能与热门商业赛道需求，本站使用 Vercel Web Analytics 以及按需启用的统计工具（如 PostHog、Google Analytics 4、Microsoft Clarity）收集聚合维度的访问与交互统计。",
+        "为评估页面加载性能与热门商业赛道需求，本站使用 Cloudflare Web Analytics 以及按需启用的统计工具（如 PostHog、Google Analytics 4、Microsoft Clarity）收集聚合维度的访问与交互统计。",
         "本站信号卡片与侧边栏出海工具箱包含指向第三方一手社区（如 Product Hunt、Reddit、GitHub、TrustMRR）及云服务官网的外部链接，并带有标准的来源统计参数（utm_source=radar.aibuildon.com）。跳转至外部站点后，其数据处理受对应网站自身隐私政策约束。",
       ],
     },
@@ -679,7 +679,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
     {
       title: "4. 聚合流量統計與外部連結歸因說明",
       paragraphs: [
-        "本站使用 Vercel Web Analytics 及按需啟用的統計服務（PostHog、Google Analytics 4、Microsoft Clarity）進行匿名聚合流量與互動分析。",
+        "本站使用 Cloudflare Web Analytics 及按需啟用的統計服務（PostHog、Google Analytics 4、Microsoft Clarity）進行匿名聚合流量與互動分析。",
         "信號卡片與側邊欄工具箱包含連往第三方平台（Product Hunt、Reddit、GitHub、TrustMRR 及開發者工具官網）的外部連結，並附帶標準來源參數（utm_source=radar.aibuildon.com）。離開本站網域後，請參閱各目標網站之隱私權政策。",
       ],
     },
@@ -738,7 +738,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
     {
       title: "4. 匿名アクセス解析と外部リンク計測パラメータ",
       paragraphs: [
-        "パフォーマンス改善および人気領域の把握のため、Vercel Web Analyticsおよび環境設定に応じた解析ツール（PostHog、Google Analytics 4、Microsoft Clarity）で集計ベースのアクセス状況を計測する場合があります。",
+        "パフォーマンス改善および人気領域の把握のため、Cloudflare Web Analyticsおよび環境設定に応じた解析ツール（PostHog、Google Analytics 4、Microsoft Clarity）で集計ベースのアクセス状況を計測する場合があります。",
         "各シグナルカードおよびサイドバーの開発ツール箱には外部サイト（Product Hunt、Reddit、GitHub、TrustMRR、各種クラウドサービス等）へのリンクが含まれ、標準的な参照元パラメータ（utm_source=radar.aibuildon.com）が付与されています。外部サイト移動後のデータ取扱いは遷移先サイトの規約に準拠します。",
       ],
     },

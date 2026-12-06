@@ -48,6 +48,7 @@
     "NEXT_PUBLIC_X_HANDLE": "wuyexiong",
     "NEXT_PUBLIC_POSTHOG_KEY": "phc_trNYgZUBGWMPArwArE5jbxREYQDZNZ9Z8umhehe8CMNm",
     "NEXT_PUBLIC_POSTHOG_HOST": "https://us.i.posthog.com",
+    "NEXT_PUBLIC_CF_BEACON_TOKEN": "951b08b335184641b9dba9807271c5ce",
     "TURNSTILE_EXPECTED_HOSTNAMES": "radar.aibuildon.com",
     "GITHUB_REPOSITORY": "wuyexiong/ai-founder-radar"
   }
