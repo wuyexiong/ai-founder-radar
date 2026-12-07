@@ -167,6 +167,7 @@ export interface Dictionary {
     rssLabel: string;
     llmsLabel: string;
     githubLabel: string;
+    backToTop: string;
   };
   feedback: {
     triggerLabel: string;
@@ -489,6 +490,7 @@ const EN_DICT: Dictionary = {
     rssLabel: "RSS Feed",
     llmsLabel: "llms.txt (AI Index)",
     githubLabel: "GitHub (MIT)",
+    backToTop: "Back to top",
   },
   feedback: {
     triggerLabel: "Feedback",
@@ -824,6 +826,7 @@ const ZH_DICT: Dictionary = {
     rssLabel: "RSS 订阅源",
     llmsLabel: "llms.txt (AI 索引)",
     githubLabel: "GitHub 开源仓库",
+    backToTop: "回到顶部",
   },
   feedback: {
     triggerLabel: "反馈",
@@ -1155,6 +1158,7 @@ const ZH_TW_DICT: Dictionary = {
     rssLabel: "RSS 訂閱源",
     llmsLabel: "llms.txt (AI 索引)",
     githubLabel: "GitHub 開源專案",
+    backToTop: "回到頂部",
   },
   feedback: {
     triggerLabel: "回饋",
@@ -1488,6 +1492,7 @@ const JA_DICT: Dictionary = {
     rssLabel: "RSS フィード",
     llmsLabel: "llms.txt (AI 索引)",
     githubLabel: "GitHub (OSS)",
+    backToTop: "トップへ戻る",
   },
   feedback: {
     triggerLabel: "ご意見",

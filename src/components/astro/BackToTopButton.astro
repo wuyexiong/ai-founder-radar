@@ -1,0 +1,45 @@
+---
+import type { Locale } from "@/i18n/config";
+import { getDictionary } from "@/i18n/dictionaries";
+
+interface Props {
+  locale: Locale;
+  thresholdPx?: number;
+}
+
+const { locale, thresholdPx = 360 } = Astro.props;
+const dict = getDictionary(locale);
+const label = dict.footer.backToTop;
+
+const backToTopInlineScript = `(function(){var b=document.getElementById("afr-back-to-top");if(!b||b.dataset.bound==="1")return;b.dataset.bound="1";var t=Number(b.dataset.threshold)||360,v=false,p=false;function s(){p=false;var n=(window.scrollY||document.documentElement.scrollTop||0)>t;if(n===v)return;v=n;if(!v&&document.activeElement===b)b.blur();b.dataset.visible=v?"true":"false";b.setAttribute("aria-hidden",v?"false":"true");b.tabIndex=v?0:-1}function q(){if(p)return;p=true;window.requestAnimationFrame(s)}b.addEventListener("click",function(){var rm=typeof window.matchMedia==="function"&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;window.scrollTo({top:0,left:0,behavior:rm?"auto":"smooth"})});window.addEventListener("scroll",q,{passive:true});window.addEventListener("resize",q,{passive:true});s()})();`;
+---
+
+<button
+  id="afr-back-to-top"
+  type="button"
+  data-visible="false"
+  data-threshold={String(thresholdPx)}
+  aria-label={label}
+  title={label}
+  aria-hidden="true"
+  tabindex="-1"
+  class="group fixed right-4 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-40 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-slate-200/90 bg-white/90 text-slate-700 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:bg-white hover:text-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 active:scale-95 data-[visible=false]:pointer-events-none data-[visible=false]:translate-y-3 data-[visible=false]:opacity-0 motion-reduce:transition-none sm:right-6 sm:bottom-[max(1.5rem,env(safe-area-inset-bottom))] sm:h-10 sm:w-auto sm:gap-1.5 sm:px-3.5 dark:border-slate-700/80 dark:bg-[#111827]/90 dark:text-slate-200 dark:shadow-black/40 dark:hover:border-blue-500/50 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+>
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2.25"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+    class="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:-translate-y-0.5 motion-reduce:transition-none"
+  >
+    <path d="m5 12 7-7 7 7" />
+    <path d="M12 19V5" />
+  </svg>
+  <span class="hidden text-xs font-semibold sm:inline">{label}</span>
+</button>
+
+<script is:inline set:html={backToTopInlineScript} />

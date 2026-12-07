@@ -1189,3 +1189,111 @@ test("buildSignalPermalink, formatSignalShareBrief, and corpus memory cache beha
   assert.ok(day1.items.every((i) => i.dateKey === dates[1]));
   assert.ok(elapsedMs < 50, `Expected <50ms warm date switch, got ${elapsedMs}ms`);
 });
+
+test("homepage-only floating back-to-top button supports all 4 locales, smooth scroll, reduced motion, and a11y", () => {
+  for (const locale of LOCALES) {
+    const dict = getDictionary(locale);
+    assert.ok(dict.footer.backToTop.length > 0);
+    if (locale === "en") {
+      assert.equal(dict.footer.backToTop, "Back to top");
+      assert.equal(
+        /[\u3040-\u30ff\u3400-\u9fff]/.test(dict.footer.backToTop),
+        false
+      );
+    }
+  }
+
+  const homeSrc = readFileSync("src/pages/[locale]/index.astro", "utf8");
+  const dailySrc = readFileSync("src/pages/[locale]/daily/[date].astro", "utf8");
+  const topicSrc = readFileSync("src/pages/[locale]/topic/[tag].astro", "utf8");
+  const sourceSrc = readFileSync("src/pages/[locale]/source/[platform].astro", "utf8");
+  assert.match(homeSrc, /showBackToTop=\{true\}/);
+  assert.equal(dailySrc.includes("showBackToTop"), false);
+  assert.equal(topicSrc.includes("showBackToTop"), false);
+  assert.equal(sourceSrc.includes("showBackToTop"), false);
+
+  const componentSrc = readFileSync(
+    "src/components/astro/BackToTopButton.astro",
+    "utf8"
+  );
+  const scriptMatch = componentSrc.match(
+    /const backToTopInlineScript = `([\s\S]*?)`;/
+  );
+  assert.ok(scriptMatch?.[1], "Expected backToTopInlineScript in BackToTopButton.astro");
+
+  const runScript = (reduceMotion: boolean) => {
+    const attrs = new Map<string, string>([["aria-hidden", "true"]]);
+    const btnListeners = new Map<string, () => void>();
+    const winListeners = new Map<string, () => void>();
+    let blurred = false;
+    const scrollCalls: Array<{ top: number; left: number; behavior: string }> = [];
+
+    const btn = {
+      dataset: { visible: "false", threshold: "360" } as Record<string, string>,
+      tabIndex: -1,
+      setAttribute(name: string, val: string) {
+        attrs.set(name, val);
+      },
+      blur() {
+        blurred = true;
+      },
+      addEventListener(type: string, fn: () => void) {
+        btnListeners.set(type, fn);
+      },
+    };
+
+    const doc = {
+      activeElement: null as unknown,
+      documentElement: { scrollTop: 0 },
+      getElementById(id: string) {
+        return id === "afr-back-to-top" ? btn : null;
+      },
+    };
+
+    const win = {
+      scrollY: 0,
+      requestAnimationFrame(cb: () => void) {
+        cb();
+        return 1;
+      },
+      matchMedia() {
+        return { matches: reduceMotion };
+      },
+      scrollTo(opts: { top: number; left: number; behavior: string }) {
+        scrollCalls.push(opts);
+      },
+      addEventListener(type: string, fn: () => void) {
+        winListeners.set(type, fn);
+      },
+    };
+
+    const fn = new Function("window", "document", scriptMatch[1]);
+    fn(win, doc);
+
+    assert.equal(btn.dataset.visible, "false");
+    assert.equal(attrs.get("aria-hidden"), "true");
+    assert.equal(btn.tabIndex, -1);
+
+    win.scrollY = 420;
+    winListeners.get("scroll")?.();
+    assert.equal(btn.dataset.visible, "true");
+    assert.equal(attrs.get("aria-hidden"), "false");
+    assert.equal(btn.tabIndex, 0);
+
+    doc.activeElement = btn;
+    btnListeners.get("click")?.();
+    assert.deepEqual(scrollCalls, [
+      { top: 0, left: 0, behavior: reduceMotion ? "auto" : "smooth" },
+    ]);
+
+    win.scrollY = 0;
+    winListeners.get("scroll")?.();
+    assert.equal(blurred, true);
+    assert.equal(btn.dataset.visible, "false");
+    assert.equal(attrs.get("aria-hidden"), "true");
+    assert.equal(btn.tabIndex, -1);
+  };
+
+  runScript(false);
+  runScript(true);
+});
