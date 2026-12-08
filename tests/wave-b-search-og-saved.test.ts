@@ -375,17 +375,25 @@ describe("Package B: D1 FTS5 Full-Corpus Search API, Safe OG Renderer & Decouple
           "https://radar.aibuildon.com/"
         );
 
-        const expectedStaticOg = getStaticOgImagePath(locale);
+        const expectedStaticOgPath = getStaticOgImagePath(locale);
+        const expectedStaticOgUrl = `https://radar.aibuildon.com${expectedStaticOgPath}`;
         assert.deepEqual(
           [
             homeMeta.openGraph.images[0]!.url,
             archiveMeta.openGraph.images[0]!.url,
             topicMeta.openGraph.images[0]!.url,
             sourceMeta.openGraph.images[0]!.url,
+            homeMeta.twitter.images[0],
           ],
-          [expectedStaticOg, expectedStaticOg, expectedStaticOg, expectedStaticOg]
+          [
+            expectedStaticOgUrl,
+            expectedStaticOgUrl,
+            expectedStaticOgUrl,
+            expectedStaticOgUrl,
+            expectedStaticOgUrl,
+          ]
         );
-        assert.equal(expectedStaticOg.startsWith("/api/"), false);
+        assert.equal(expectedStaticOgPath.startsWith("/api/"), false);
       }
     });
 

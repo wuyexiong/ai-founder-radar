@@ -116,12 +116,12 @@ export function NewsletterCard({
   return (
     <div
       className={cn(
-        "rounded-xl border p-4",
+        "border",
         placement === "detail"
           ? "rounded-2xl border-blue-200/90 bg-gradient-to-br from-blue-50/75 via-white to-white p-5 sm:p-6 dark:border-blue-500/30 dark:from-blue-950/25 dark:via-[#111827] dark:to-[#111827]"
           : placement === "inline"
-            ? "border-blue-200/90 bg-gradient-to-br from-blue-50/70 to-white dark:border-blue-500/30 dark:from-blue-950/25 dark:to-[#111827]"
-            : "border-slate-200/90 bg-white dark:border-slate-800 dark:bg-[#111827]"
+            ? "rounded-xl border-blue-200/90 bg-gradient-to-br from-blue-50/70 to-white p-4 dark:border-blue-500/30 dark:from-blue-950/25 dark:to-[#111827]"
+            : "rounded-xl border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]"
       )}
     >
       <div
@@ -215,8 +215,8 @@ export function NewsletterCard({
                 type="submit"
                 disabled={status === "submitting"}
                 className={cn(
-                  "shrink-0 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500 cursor-pointer",
-                  placement === "detail" ? "h-9 px-3.5" : "h-8"
+                  "shrink-0 rounded-lg bg-slate-900 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500 cursor-pointer",
+                  placement === "detail" ? "h-9 px-3.5" : "h-8 px-3"
                 )}
               >
                 {status === "submitting"

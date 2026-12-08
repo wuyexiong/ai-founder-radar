@@ -1,7 +1,7 @@
 ---
 import Footer from "@/components/astro/Footer.astro";
 import Header from "@/components/astro/Header.astro";
-import { FeedbackModal } from "@/components/islands/FeedbackModal";
+import { LazyFeedbackModal } from "@/components/islands/LazyFeedbackModal";
 import { LOCALES, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 import { buildFeedbackIslandCopy } from "@/i18n/island-copy";
@@ -77,8 +77,8 @@ const switcherHrefs = Object.fromEntries(
     />
   </main>
 
-  <FeedbackModal
-    client:idle
+  <LazyFeedbackModal
+    client:only="preact"
     locale={locale}
     copy={feedbackCopy}
     turnstileSiteKey={turnstileSiteKey}

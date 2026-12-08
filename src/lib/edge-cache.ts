@@ -1,5 +1,9 @@
 import { resolveEnvString } from "@/db/d1";
-import { isPlausibleArchiveDate, isValidLocale } from "@/i18n/config";
+import {
+  DEFAULT_LOCALE,
+  isPlausibleArchiveDate,
+  isValidLocale,
+} from "@/i18n/config";
 import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
 import { extractCanonicalSignalId } from "@/lib/utils";
 
@@ -17,13 +21,60 @@ export const EDGE_VARIANT_CLIENT_CACHE_CONTROL = "private, no-cache";
 export const EDGE_VARIANT_CDN_CACHE_CONTROL = "no-store";
 export const EDGE_VARIANT_VARY = "Accept, Accept-Encoding";
 
+const SEARCH_CACHE_VALID_CATEGORIES = new Set([
+  "launch",
+  "revenue",
+  "pain_point",
+  "ai_trend",
+]);
+const SEARCH_CACHE_DEFAULT_LIMIT = 24;
+const SEARCH_CACHE_MAX_LIMIT = 30;
+
+function parseAcceptQuality(params: readonly string[]): number {
+  for (const rawParam of params) {
+    const trimmed = rawParam.trim();
+    if (!trimmed.startsWith("q=")) continue;
+    const val = Number.parseFloat(trimmed.slice(2));
+    if (!Number.isFinite(val)) return 0;
+    return Math.max(0, Math.min(1, val));
+  }
+  return 1;
+}
+
 export function prefersMarkdownOverHtml(acceptHeader: string | null): boolean {
   if (!acceptHeader) return false;
   const lower = acceptHeader.toLowerCase();
   if (!lower.includes("text/markdown")) return false;
-  const mdIdx = lower.indexOf("text/markdown");
-  const htmlIdx = lower.indexOf("text/html");
-  return htmlIdx === -1 || mdIdx < htmlIdx;
+
+  let bestMdQ = -1;
+  let bestMdIdx = Number.POSITIVE_INFINITY;
+  let bestHtmlQ = -1;
+  let bestHtmlIdx = Number.POSITIVE_INFINITY;
+
+  const parts = lower.split(",");
+  for (let i = 0; i < parts.length; i += 1) {
+    const segments = parts[i]!.split(";");
+    const mediaType = segments[0]?.trim();
+    if (!mediaType) continue;
+    if (mediaType === "text/markdown") {
+      const q = parseAcceptQuality(segments.slice(1));
+      if (q > bestMdQ) {
+        bestMdQ = q;
+        bestMdIdx = i;
+      }
+    } else if (mediaType === "text/html") {
+      const q = parseAcceptQuality(segments.slice(1));
+      if (q > bestHtmlQ) {
+        bestHtmlQ = q;
+        bestHtmlIdx = i;
+      }
+    }
+  }
+
+  if (bestMdQ <= 0) return false;
+  if (bestHtmlQ <= 0) return true;
+  if (bestMdQ !== bestHtmlQ) return bestMdQ > bestHtmlQ;
+  return bestMdIdx < bestHtmlIdx;
 }
 
 export interface EdgeCacheLike {
@@ -75,20 +126,43 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   const url = new URL(request.url);
   const { pathname } = url;
 
-  // 1. Public FTS5 search API: normalize query params and cache for 60s
+  // 1. Public FTS5 search API: normalize/validate query params and cache for 60s
   if (pathname === "/api/signals/search") {
+    const normQ = (url.searchParams.get("q") ?? "")
+      .trim()
+      .toLowerCase()
+      .slice(0, 64);
+    if (normQ.length < 2) {
+      return { cacheable: false, cacheControl: EDGE_TTL_SEARCH };
+    }
     const keyUrl = new URL(url.origin + pathname);
-    const rawQ = url.searchParams.get("q");
-    if (rawQ !== null) {
-      const normQ = rawQ.trim().toLowerCase().slice(0, 64);
-      if (normQ) keyUrl.searchParams.set("q", normQ);
-    }
+    keyUrl.searchParams.set("q", normQ);
+
     const rawLocale = url.searchParams.get("locale")?.trim();
-    if (rawLocale) keyUrl.searchParams.set("locale", rawLocale);
-    for (const param of ["category", "platform", "limit"] as const) {
-      const val = url.searchParams.get(param)?.trim().toLowerCase();
-      if (val) keyUrl.searchParams.set(param, val);
+    keyUrl.searchParams.set(
+      "locale",
+      isValidLocale(rawLocale) ? rawLocale : DEFAULT_LOCALE
+    );
+
+    const rawCategory = url.searchParams.get("category")?.trim().toLowerCase();
+    if (rawCategory && SEARCH_CACHE_VALID_CATEGORIES.has(rawCategory)) {
+      keyUrl.searchParams.set("category", rawCategory);
     }
+
+    const rawPlatform = url.searchParams.get("platform")?.trim().toLowerCase();
+    if (rawPlatform && isValidSourcePlatform(rawPlatform)) {
+      keyUrl.searchParams.set("platform", rawPlatform);
+    }
+
+    const rawLimit = url.searchParams.get("limit")?.trim();
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : Number.NaN;
+    const normalizedLimit = Number.isFinite(parsedLimit)
+      ? Math.min(SEARCH_CACHE_MAX_LIMIT, Math.max(1, parsedLimit))
+      : SEARCH_CACHE_DEFAULT_LIMIT;
+    if (normalizedLimit !== SEARCH_CACHE_DEFAULT_LIMIT) {
+      keyUrl.searchParams.set("limit", String(normalizedLimit));
+    }
+
     return {
       cacheable: true,
       cacheControl: EDGE_TTL_SEARCH,
@@ -256,7 +330,10 @@ export function toVersionedEdgeCacheRequest(cacheKeyRequest: Request): Request {
 }
 
 function getPurgeVariantsForPath(rawPath: string): ReadonlyArray<"html" | "md"> {
-  if (/^\/[^/]+\/signal\/[^/]+$/i.test(rawPath) && !rawPath.toLowerCase().endsWith(".md")) {
+  if (/^\/[^/]+\/signal\/[^/]+\.md$/i.test(rawPath)) {
+    return ["md"];
+  }
+  if (/^\/[^/]+\/signal\/[^/]+$/i.test(rawPath)) {
     return ["html", "md"];
   }
   return ["html"];

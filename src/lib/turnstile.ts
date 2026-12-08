@@ -90,12 +90,7 @@ export async function verifyOptionalTurnstileToken(params: {
     return { ok: false, code: "TURNSTILE_FAILED", status: 403 };
   }
 
-  if (
-    params.expectedAction &&
-    typeof data.action === "string" &&
-    data.action.length > 0 &&
-    data.action !== params.expectedAction
-  ) {
+  if (params.expectedAction && data.action !== params.expectedAction) {
     return { ok: false, code: "TURNSTILE_FAILED", status: 403 };
   }
 

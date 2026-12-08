@@ -16,8 +16,26 @@ const { locale, seo, jsonLd, env } = Astro.props;
 const htmlLang = HTML_LANG_MAP[locale] ?? "en";
 
 const robotsContent = `${seo.robots.index ? "index" : "noindex"}, ${seo.robots.follow ? "follow" : "nofollow"}`;
+
+function toAbsoluteMetaUrl(
+  raw: string | undefined,
+  base: URL
+): string | undefined {
+  if (!raw) return undefined;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  try {
+    return new URL(raw, base).toString();
+  } catch {
+    return raw;
+  }
+}
+
 const ogImage = seo.openGraph.images[0];
-const twitterImage = seo.twitter.images[0];
+const ogImageUrl = toAbsoluteMetaUrl(ogImage?.url, seo.metadataBase);
+const twitterImageUrl = toAbsoluteMetaUrl(
+  seo.twitter.images[0],
+  seo.metadataBase
+);
 
 const SAFE_GA_ID_RE = /^[A-Za-z0-9-]+$/;
 const SAFE_CLARITY_ID_RE = /^[A-Za-z0-9]+$/;
@@ -113,9 +131,9 @@ const posthogInitHtml = posthogKey
     <meta property="og:locale" content={seo.openGraph.locale} />
     <meta property="og:type" content={seo.openGraph.type} />
     {
-      ogImage && (
+      ogImage && ogImageUrl && (
         <>
-          <meta property="og:image" content={ogImage.url} />
+          <meta property="og:image" content={ogImageUrl} />
           <meta property="og:image:width" content={String(ogImage.width)} />
           <meta property="og:image:height" content={String(ogImage.height)} />
           <meta property="og:image:alt" content={ogImage.alt} />
@@ -126,7 +144,7 @@ const posthogInitHtml = posthogKey
     <meta name="twitter:card" content={seo.twitter.card} />
     <meta name="twitter:title" content={seo.twitter.title} />
     <meta name="twitter:description" content={seo.twitter.description} />
-    {twitterImage && <meta name="twitter:image" content={twitterImage} />}
+    {twitterImageUrl && <meta name="twitter:image" content={twitterImageUrl} />}
     {seo.twitter.site && <meta name="twitter:site" content={seo.twitter.site} />}
     {
       seo.twitter.creator && (

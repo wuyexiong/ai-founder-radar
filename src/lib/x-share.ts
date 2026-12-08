@@ -3,6 +3,8 @@ import type { CardLensLabels } from "@/i18n/dictionaries";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
 import { resolveSignalLinks } from "@/lib/signal-meta";
 import { buildSignalDetailUrl, resolveOriginalSubtitle } from "@/lib/utils";
+import { getConfiguredXHandle, normalizeXHandle } from "@/lib/x-handle";
+export { getConfiguredXHandle, normalizeXHandle };
 import type {
   SignalCategory,
   SignalItem,
@@ -20,7 +22,6 @@ export const X_SHARE_MODES: readonly XShareMode[] = [
 export const X_FREE_CHAR_LIMIT = 280;
 export const X_URL_WEIGHT = 23;
 
-const X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 const HTTP_URL_RE = /https?:\/\/[^\s\u3000<>()[\]{}"']+/gi;
 const TRAILING_URL_PUNCT_RE = /[.,;:!?。，；：！？）】》」』]+$/;
 const CJK_OR_KANA_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/;
@@ -109,23 +110,6 @@ export function neutralizeBareDomainsForX(raw: string): string {
   return raw
     .replace(/https?:\/\/(?:www\.)?/gi, "")
     .replace(X_AUTO_LINK_BARE_DOMAIN_RE, "$1·$2");
-}
-
-export function normalizeXHandle(raw?: string | null): string | null {
-  if (!raw) return null;
-  const cleaned = raw.trim().replace(/^@+/, "");
-  if (!X_HANDLE_RE.test(cleaned)) return null;
-  return cleaned;
-}
-
-export function getConfiguredXHandle(): string | null {
-  const metaEnv = (
-    import.meta as unknown as { env?: Record<string, string | undefined> }
-  ).env;
-  const fromImportMeta = metaEnv?.PUBLIC_X_HANDLE || metaEnv?.NEXT_PUBLIC_X_HANDLE;
-  const procEnv = typeof process !== "undefined" ? process.env : undefined;
-  const fromProcess = procEnv?.PUBLIC_X_HANDLE || procEnv?.NEXT_PUBLIC_X_HANDLE;
-  return normalizeXHandle(fromImportMeta ?? fromProcess);
 }
 
 /**

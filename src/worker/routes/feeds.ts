@@ -3,14 +3,15 @@ import { getSiteUrl, isValidLocale, type Locale } from "@/i18n/config";
 import { EDGE_TTL_FAST_404 } from "@/lib/edge-cache";
 import { buildLlmsFullTxt, buildLlmsTxt, buildRssFeedXml } from "@/lib/feeds";
 import {
-  getAllAvailableDates,
-  getLatestDailyOverview,
+  getAllAvailableDatesWithStatus,
+  getCorpusRuntimeSnapshot,
+  getLatestDailyOverviewWithStatus,
   getRecentLocalizedSignals,
-  getSeoHubIndex,
+  getSeoHubIndexWithStatus,
 } from "@/lib/signals-repo";
 import {
-  buildSitemapShardEntries,
-  listSitemapShards,
+  buildSitemapShardEntriesWithStatus,
+  listSitemapShardsWithStatus,
   renderSitemapIndexXml,
   renderSitemapUrlsetXml,
 } from "@/lib/sitemaps";
@@ -50,28 +51,41 @@ function feedNotFound(isHead: boolean): Response {
   });
 }
 
+function feedServiceUnavailable(isHead: boolean): Response {
+  return new Response(isHead ? null : "Service Temporarily Unavailable", {
+    status: 503,
+    headers: {
+      "Cache-Control": "no-store",
+      "CDN-Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
 async function handleLlmsTxt(
   env: WorkerEnv | undefined,
   isHead: boolean,
   locale?: Locale
 ): Promise<Response> {
   const siteUrl = getSiteUrl(env);
-  const ctx = { env };
-  const [hubDirectory, availableDates] = await Promise.all([
-    getSeoHubIndex(ctx),
-    getAllAvailableDates(ctx),
+  const corpusSnapshot = await getCorpusRuntimeSnapshot({ env });
+  const ctx = { env, corpusSnapshot };
+  const [hubRes, datesRes] = await Promise.all([
+    getSeoHubIndexWithStatus(ctx),
+    getAllAvailableDatesWithStatus(ctx),
   ]);
   const body = buildLlmsTxt({
     siteUrl,
-    hubDirectory,
-    availableDates,
+    hubDirectory: hubRes.data,
+    availableDates: datesRes.data,
     ...(locale ? { locale } : {}),
   });
   return textResponse(
     body,
     "text/plain; charset=utf-8",
     CACHE_12_HOURS_HEADER,
-    isHead
+    isHead,
+    hubRes.degraded || datesRes.degraded
   );
 }
 
@@ -82,18 +96,19 @@ async function handleLlmsFullTxt(
 ): Promise<Response> {
   const targetLocale: Locale = locale ?? "en";
   const siteUrl = getSiteUrl(env);
-  const ctx = { env };
-  const [overview, recent, hubDirectory] = await Promise.all([
-    getLatestDailyOverview(targetLocale, ctx),
+  const corpusSnapshot = await getCorpusRuntimeSnapshot({ env });
+  const ctx = { env, corpusSnapshot };
+  const [overviewRes, recent, hubRes] = await Promise.all([
+    getLatestDailyOverviewWithStatus(targetLocale, ctx),
     getRecentLocalizedSignals(targetLocale, 50, ctx),
-    getSeoHubIndex(ctx),
+    getSeoHubIndexWithStatus(ctx),
   ]);
   const body = buildLlmsFullTxt({
     siteUrl,
-    latestDateKey: recent.latestDateKey || overview.dateKey,
-    overview,
+    latestDateKey: recent.latestDateKey || overviewRes.data.dateKey,
+    overview: overviewRes.data,
     items: recent.items,
-    hubDirectory,
+    hubDirectory: hubRes.data,
     ...(locale ? { locale } : {}),
   });
   return textResponse(
@@ -101,7 +116,7 @@ async function handleLlmsFullTxt(
     "text/plain; charset=utf-8",
     CACHE_12_HOURS_HEADER,
     isHead,
-    recent.degraded
+    overviewRes.degraded || recent.degraded || hubRes.degraded
   );
 }
 
@@ -109,13 +124,16 @@ export function registerFeedRoutes(app: Hono<HonoAppEnv>): void {
   app.on(["GET", "HEAD"], "/sitemap.xml", async (c) => {
     const isHead = c.req.method === "HEAD";
     const siteUrl = getSiteUrl(c.env);
-    const shards = await listSitemapShards({ env: c.env });
+    const { shards, degraded } = await listSitemapShardsWithStatus({
+      env: c.env,
+    });
     const xml = renderSitemapIndexXml(siteUrl, shards);
     return textResponse(
       xml,
       "application/xml; charset=utf-8",
       CACHE_12_HOURS_HEADER,
-      isHead
+      isHead,
+      degraded
     );
   });
 
@@ -125,16 +143,22 @@ export function registerFeedRoutes(app: Hono<HonoAppEnv>): void {
     if (!shard || !shard.endsWith(".xml")) {
       return feedNotFound(isHead);
     }
-    const entries = await buildSitemapShardEntries(shard, { env: c.env });
+    const { entries, degraded } = await buildSitemapShardEntriesWithStatus(
+      shard,
+      { env: c.env }
+    );
     if (!entries || entries.length === 0) {
-      return feedNotFound(isHead);
+      return degraded
+        ? feedServiceUnavailable(isHead)
+        : feedNotFound(isHead);
     }
     const xml = renderSitemapUrlsetXml(entries);
     return textResponse(
       xml,
       "application/xml; charset=utf-8",
       CACHE_12_HOURS_HEADER,
-      isHead
+      isHead,
+      degraded
     );
   });
 

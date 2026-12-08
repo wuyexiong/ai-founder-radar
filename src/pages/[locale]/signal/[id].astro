@@ -2,11 +2,11 @@
 import Footer from "@/components/astro/Footer.astro";
 import Header from "@/components/astro/Header.astro";
 import HubDirectorySection from "@/components/astro/HubDirectorySection.astro";
-import { FeedbackModal } from "@/components/islands/FeedbackModal";
+import { LazyFeedbackModal } from "@/components/islands/LazyFeedbackModal";
+import { LazyXShareModal } from "@/components/islands/LazyXShareModal";
 import { NewsletterCard } from "@/components/islands/NewsletterCard";
 import { PLATFORM_META } from "@/components/islands/SignalCard";
 import { SignalDetailActions } from "@/components/islands/SignalDetailActions";
-import { XShareModal } from "@/components/islands/XShareModal";
 import {
   buildLocalePath,
   getSiteUrl,
@@ -585,14 +585,14 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
       />
     </main>
 
-    <FeedbackModal
-      client:idle
+    <LazyFeedbackModal
+      client:only="preact"
       locale={locale}
       copy={feedbackCopy}
       turnstileSiteKey={turnstileSiteKey}
     />
-    <XShareModal
-      client:idle
+    <LazyXShareModal
+      client:only="preact"
       locale={locale}
       copy={xShareCopy}
       siteUrl={siteUrl}

@@ -28,7 +28,7 @@ import type {
   SignalItem,
   SourcePlatform,
 } from "@/types/signal";
-import { XBrandIcon } from "./XShareModal";
+import { XBrandIcon } from "./XBrandIcon";
 
 export const PLATFORM_META: Record<
   SourcePlatform,

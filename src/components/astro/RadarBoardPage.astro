@@ -6,8 +6,8 @@ import HubBenchmarkTable from "@/components/astro/HubBenchmarkTable.astro";
 import HubDirectorySection from "@/components/astro/HubDirectorySection.astro";
 import Sidebar from "@/components/astro/Sidebar.astro";
 import { BoardFilterIsland } from "@/components/islands/BoardFilterIsland";
-import { FeedbackModal } from "@/components/islands/FeedbackModal";
-import { XShareModal } from "@/components/islands/XShareModal";
+import { LazyFeedbackModal } from "@/components/islands/LazyFeedbackModal";
+import { LazyXShareModal } from "@/components/islands/LazyXShareModal";
 import {
   buildLocalePath,
   getSiteUrl,
@@ -270,7 +270,6 @@ const showStorageBadge = storageMode === "d1" || isDev;
             hubKind={hub?.kind}
             hubSlug={hub?.slug}
             items={trimmed.items}
-            extraLinkItems={trimmed.weeklyRevenueLeaders ?? []}
             copy={boardCopy}
             turnstileSiteKey={turnstileSiteKey}
             siteUrl={siteUrl}
@@ -300,14 +299,14 @@ const showStorageBadge = storageMode === "d1" || isDev;
 
     {showBackToTop && <BackToTopButton locale={locale} />}
 
-    <FeedbackModal
-      client:idle
+    <LazyFeedbackModal
+      client:only="preact"
       locale={locale}
       copy={feedbackCopy}
       turnstileSiteKey={turnstileSiteKey}
     />
-    <XShareModal
-      client:idle
+    <LazyXShareModal
+      client:only="preact"
       locale={locale}
       copy={xShareCopy}
       siteUrl={siteUrl}

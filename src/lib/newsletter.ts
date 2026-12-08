@@ -1,4 +1,4 @@
-import { type D1Executor, resolveEnvString } from "@/db/d1";
+import { type D1Executor, isWorkersRuntime, resolveEnvString } from "@/db/d1";
 import { getSiteUrl, isValidLocale, type Locale } from "@/i18n/config";
 import { toSafeHttpUrl } from "@/lib/utils";
 import {
@@ -66,8 +66,16 @@ export function normalizeAndValidateEmail(raw: unknown): string | null {
 }
 
 export function extractTrustedClientIp(headers: Headers): string {
+  const cfIp = headers.get("cf-connecting-ip")?.split(",")[0]?.trim();
+  if (cfIp && cfIp.length <= 128) {
+    return cfIp;
+  }
+  // In Cloudflare Workers (`workerd`), only trust Cloudflare's edge-injected `cf-connecting-ip`
+  // so attackers cannot bypass IP rate limits by spoofing `x-forwarded-for`.
+  if (isWorkersRuntime()) {
+    return "unknown";
+  }
   const candidates = [
-    headers.get("cf-connecting-ip"),
     headers.get("x-vercel-forwarded-for"),
     headers.get("x-real-ip"),
     headers.get("x-forwarded-for"),

@@ -409,8 +409,13 @@ describe("Card P1/P2 Evolution: Strict Green Badge, Lifecycle Age, Dual Links & 
           `https://radar.aibuildon.com/en/signal/${expectedSlug}`
         );
         assert.ok(
-          meta.openGraph.images[0].url.startsWith("/og-card-") &&
-            meta.openGraph.images[0].url.endsWith(".png")
+          meta.openGraph.images[0].url.startsWith(
+            "https://radar.aibuildon.com/og-card-"
+          ) && meta.openGraph.images[0].url.endsWith(".png")
+        );
+        assert.equal(
+          meta.twitter.images[0],
+          meta.openGraph.images[0].url
         );
 
         // Legacy short ID /:locale/signal/sig-20261123-02 triggers 308 permanent redirect via Hono gateway

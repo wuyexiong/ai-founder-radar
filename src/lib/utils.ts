@@ -1,5 +1,4 @@
 import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
 import {
   HTML_LANG_MAP,
   LOCALE_TIMEZONE_MAP,
@@ -7,7 +6,7 @@ import {
 } from "@/i18n/config";
 
 export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
+  return clsx(inputs);
 }
 
 export function isSafeHttpUrl(raw: string | undefined | null): boolean {

@@ -149,6 +149,18 @@ function expiredAstroAssetNotFoundResponse(isHead = false): Response {
   });
 }
 
+function fastMethodNotAllowedResponse(): Response {
+  return new Response("Method Not Allowed", {
+    status: 405,
+    headers: {
+      Allow: "GET, HEAD",
+      "Cache-Control": "no-store",
+      "CDN-Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
 function buildNegotiated307Redirect(targetUrl: string): Response {
   return new Response(null, {
     status: 307,
@@ -192,6 +204,30 @@ function resolveOuterFastRejectOrRedirect(
     return null;
   }
 
+  // Allow Astro 6 `@astrojs/cloudflare` build-time prerender RPCs on localhost (`POST /__astro_*`)
+  if (
+    method === "POST" &&
+    pathname.startsWith("/__astro_") &&
+    isLocalhostOrigin(request.url)
+  ) {
+    return null;
+  }
+
+  const segments = pathname.split("/").filter(Boolean);
+  const firstSegment = segments[0];
+
+  // Fast-reject non-GET/HEAD requests outside `/api/*` at < 0.05ms (never boot Astro SSR)
+  if (!isGetOrHead && firstSegment !== "api") {
+    if (
+      firstSegment &&
+      !isValidLocale(firstSegment) &&
+      !ALLOWED_OUTER_FIRST_SEGMENTS.has(firstSegment)
+    ) {
+      return fastNotFoundResponse(false);
+    }
+    return fastMethodNotAllowedResponse();
+  }
+
   // 2. Locale-negotiated 307 redirects for `/`, `/feed.xml`, `/rss.xml`, and `/signal/[id].md`
   if (isGetOrHead) {
     const resolvePreferred = () =>
@@ -228,8 +264,6 @@ function resolveOuterFastRejectOrRedirect(
   }
 
   // 3. Validate outer first path segment (< 0.05ms scanner / invalid locale rejection)
-  const segments = pathname.split("/").filter(Boolean);
-  const firstSegment = segments[0];
   if (!firstSegment) {
     return null;
   }
@@ -261,7 +295,101 @@ function resolveOuterFastRejectOrRedirect(
     return buildNegotiated307Redirect(nextUrl.toString());
   }
 
-  if (!isGetOrHead || !isValidLocale(firstSegment)) {
+  if (!isGetOrHead) {
+    return null;
+  }
+
+  // 4b. Pre-cache structural validation for `/sitemaps/*`, `/md/*`, `/og/*`, and root single-segment files
+  if (
+    firstSegment === "sitemap.xml" ||
+    firstSegment === "llms.txt" ||
+    firstSegment === "llms-full.txt" ||
+    firstSegment === "opengraph-image" ||
+    firstSegment === "robots.txt" ||
+    firstSegment === "manifest.webmanifest" ||
+    firstSegment === "favicon.ico"
+  ) {
+    return segments.length === 1 ? null : fastNotFoundResponse(isHead);
+  }
+
+  if (firstSegment === "sitemaps") {
+    const shard = segments[1];
+    if (
+      segments.length !== 2 ||
+      !shard ||
+      !/^(?:core|hubs|daily|signals-\d{1,3})\.xml$/.test(shard)
+    ) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
+  }
+
+  if (firstSegment === "md") {
+    if (
+      segments.length !== 4 ||
+      !isValidLocale(segments[1]) ||
+      segments[2] !== "signal"
+    ) {
+      return fastNotFoundResponse(isHead);
+    }
+    let decoded = segments[3]!;
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      return fastNotFoundResponse(isHead);
+    }
+    if (!extractCanonicalSignalId(decoded.replace(/\.md$/i, ""))) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
+  }
+
+  if (firstSegment === "og") {
+    const ogLocale = segments[1];
+    const section = segments[2];
+    const target = segments[3];
+    if (
+      segments.length < 2 ||
+      segments.length > 4 ||
+      !isValidLocale(ogLocale)
+    ) {
+      return fastNotFoundResponse(isHead);
+    }
+    if (!section) return null;
+    if (section === "daily") {
+      return segments.length === 4 && isPlausibleArchiveDate(target)
+        ? null
+        : fastNotFoundResponse(isHead);
+    }
+    if (section === "topic") {
+      return segments.length === 4 && isValidTopicSlug(target)
+        ? null
+        : fastNotFoundResponse(isHead);
+    }
+    if (section === "source") {
+      return segments.length === 4 && isValidSourcePlatform(target)
+        ? null
+        : fastNotFoundResponse(isHead);
+    }
+    if (section === "signal") {
+      if (segments.length !== 4 || !target) return fastNotFoundResponse(isHead);
+      let decoded = target;
+      try {
+        decoded = decodeURIComponent(target);
+      } catch {
+        return fastNotFoundResponse(isHead);
+      }
+      return extractCanonicalSignalId(decoded)
+        ? null
+        : fastNotFoundResponse(isHead);
+    }
+    if ((section === "about" || section === "privacy") && segments.length === 3) {
+      return null;
+    }
+    return fastNotFoundResponse(isHead);
+  }
+
+  if (!isValidLocale(firstSegment)) {
     return null;
   }
 
@@ -493,6 +621,19 @@ export function createHonoApp(options: {
   registerFeedRoutes(app);
   registerMarkdownRoutes(app);
   registerOgRoutes(app);
+
+  // Unknown `/api` or `/api/*` routes return fast JSON 404 without ever booting Astro SSR
+  const apiNotFoundHeaders = {
+    "Cache-Control": "no-store",
+    "CDN-Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex",
+  } as const;
+  app.all("/api", (c) =>
+    c.json({ ok: false, code: "NOT_FOUND" }, 404, apiNotFoundHeaders)
+  );
+  app.all("/api/*", (c) =>
+    c.json({ ok: false, code: "NOT_FOUND" }, 404, apiNotFoundHeaders)
+  );
 
   app.all("*", (c) => {
     const execCtx: ExecutionContextLike = (() => {

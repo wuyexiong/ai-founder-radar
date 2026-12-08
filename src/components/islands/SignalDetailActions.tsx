@@ -25,7 +25,7 @@ import {
 } from "@/lib/utils";
 import type { SignalItem } from "@/types/signal";
 import { SignalCard } from "./SignalCard";
-import { XBrandIcon } from "./XShareModal";
+import { XBrandIcon } from "./XBrandIcon";
 
 const DETAIL_BOOKMARKS_SYNC_EVENT = "afr:detail-bookmarks-sync";
 

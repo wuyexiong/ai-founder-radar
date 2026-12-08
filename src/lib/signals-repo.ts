@@ -66,6 +66,8 @@ export type RadarStorageMode = "d1" | "local-fallback";
 export interface RepoQueryContext {
   d1?: D1Executor | null;
   env?: Record<string, unknown> | null;
+  /** Optional pre-loaded `corpus_meta` runtime snapshot to deduplicate concurrent reads in a single request */
+  corpusSnapshot?: CorpusRuntimeSnapshot | null;
 }
 
 export interface HubContext {
@@ -211,6 +213,9 @@ function writeCachedCorpusSnapshotSync(
 export async function getCorpusRuntimeSnapshot(
   ctx?: RepoQueryContext
 ): Promise<CorpusRuntimeSnapshot | null> {
+  if (ctx?.corpusSnapshot !== undefined) {
+    return ctx.corpusSnapshot;
+  }
   const cached = readCachedCorpusSnapshotSync(ctx);
   if (cached) return cached;
 
@@ -250,7 +255,8 @@ async function runWithMemoryCache<T>(
   cacheKey: string,
   loader: () => Promise<T>,
   ctx?: RepoQueryContext,
-  ttlMs = CORPUS_MEMORY_TTL_MS
+  ttlMs = CORPUS_MEMORY_TTL_MS,
+  shouldCache?: (value: T) => boolean
 ): Promise<T> {
   if (isTestD1OverrideActive() || ctx?.d1 !== undefined) {
     return loader();
@@ -271,19 +277,21 @@ async function runWithMemoryCache<T>(
 
   const execute = (async (): Promise<T> => {
     const result = await loader();
-    if (
-      !repoMemoryCache.has(scopedKey) &&
-      repoMemoryCache.size >= MAX_REPO_MEMORY_CACHE_ENTRIES
-    ) {
-      const oldestKey = repoMemoryCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        repoMemoryCache.delete(oldestKey);
+    if (!shouldCache || shouldCache(result)) {
+      if (
+        !repoMemoryCache.has(scopedKey) &&
+        repoMemoryCache.size >= MAX_REPO_MEMORY_CACHE_ENTRIES
+      ) {
+        const oldestKey = repoMemoryCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          repoMemoryCache.delete(oldestKey);
+        }
       }
+      repoMemoryCache.set(scopedKey, {
+        expiresAt: Date.now() + ttlMs,
+        value: result,
+      });
     }
-    repoMemoryCache.set(scopedKey, {
-      expiresAt: Date.now() + ttlMs,
-      value: result,
-    });
     return result;
   })();
 
@@ -1112,21 +1120,22 @@ export function parseD1HubStatsRows(
   return { topics, sources };
 }
 
-export async function getSeoHubIndex(
+export async function getSeoHubIndexWithStatus(
   ctx?: RepoQueryContext
-): Promise<HubDirectory> {
+): Promise<{ data: HubDirectory; degraded: boolean }> {
   return runWithMemoryCache(
     "afr-seo-hub-index-d1",
     async () => {
       const d1 = getEffectiveD1(ctx);
-      if (d1 && isD1Ready(ctx)) {
+      const d1Configured = Boolean(d1 && isD1Ready(ctx));
+      if (d1 && d1Configured) {
         const snapshot = await getCorpusRuntimeSnapshot(ctx);
         if (
           snapshot &&
           (snapshot.hubDirectory.topics.length > 0 ||
             snapshot.hubDirectory.sources.length > 0)
         ) {
-          return snapshot.hubDirectory;
+          return { data: snapshot.hubDirectory, degraded: false };
         }
         try {
           const res = await d1.query<D1HubStatRow>(
@@ -1135,15 +1144,26 @@ export async function getSeoHubIndex(
              LIMIT 64`
           );
           const parsed = parseD1HubStatsRows(res.results);
-          if (parsed) return parsed;
+          if (parsed) return { data: parsed, degraded: false };
         } catch {
-          // Fall through to local fallback
+          // Fall through to local fallback (marked degraded below)
         }
       }
-      return aggregateHubDirectoryFromLocalRecords(getLocalRawRecords());
+      return {
+        data: aggregateHubDirectoryFromLocalRecords(getLocalRawRecords()),
+        degraded: d1Configured,
+      };
     },
-    ctx
+    ctx,
+    CORPUS_MEMORY_TTL_MS,
+    (res) => !res.degraded
   );
+}
+
+export async function getSeoHubIndex(
+  ctx?: RepoQueryContext
+): Promise<HubDirectory> {
+  return (await getSeoHubIndexWithStatus(ctx)).data;
 }
 
 interface D1DailyOverviewRow {
@@ -1169,17 +1189,18 @@ function mapD1OverviewRow(row: D1DailyOverviewRow): RawDailyOverviewRecord {
   };
 }
 
-export async function getAllAvailableDates(
+export async function getAllAvailableDatesWithStatus(
   ctx?: RepoQueryContext
-): Promise<string[]> {
+): Promise<{ data: string[]; degraded: boolean }> {
   return runWithMemoryCache(
     "afr-available-dates-d1",
     async () => {
       const d1 = getEffectiveD1(ctx);
-      if (d1 && isD1Ready(ctx)) {
+      const d1Configured = Boolean(d1 && isD1Ready(ctx));
+      if (d1 && d1Configured) {
         const snapshot = await getCorpusRuntimeSnapshot(ctx);
         if (snapshot && snapshot.availableDates.length > 0) {
-          return [...snapshot.availableDates];
+          return { data: [...snapshot.availableDates], degraded: false };
         }
         try {
           const res = await d1.query<{ date_key: string }>(
@@ -1187,27 +1208,42 @@ export async function getAllAvailableDates(
             [ARCHIVE_DATES_LIMIT]
           );
           if (res.results.length > 0) {
-            return res.results.map((r) => String(r.date_key));
+            return {
+              data: res.results.map((r) => String(r.date_key)),
+              degraded: false,
+            };
           }
         } catch {
-          // Fall through to local fallback
+          // Fall through to local fallback (marked degraded below)
         }
       }
-      return localDataset.overviews.map((o) => o.dateKey);
+      return {
+        data: localDataset.overviews.map((o) => o.dateKey),
+        degraded: d1Configured,
+      };
     },
-    ctx
+    ctx,
+    CORPUS_MEMORY_TTL_MS,
+    (res) => !res.degraded
   );
 }
 
-export async function getLatestDailyOverview(
+export async function getAllAvailableDates(
+  ctx?: RepoQueryContext
+): Promise<string[]> {
+  return (await getAllAvailableDatesWithStatus(ctx)).data;
+}
+
+export async function getLatestDailyOverviewWithStatus(
   locale: Locale = DEFAULT_LOCALE,
   ctx?: RepoQueryContext
-): Promise<DailyOverview> {
-  const raw = await runWithMemoryCache(
+): Promise<{ data: DailyOverview; degraded: boolean }> {
+  const { raw, degraded } = await runWithMemoryCache(
     "afr-latest-overview-d1",
-    async (): Promise<RawDailyOverviewRecord> => {
+    async (): Promise<{ raw: RawDailyOverviewRecord; degraded: boolean }> => {
       const d1 = getEffectiveD1(ctx);
-      if (d1 && isD1Ready(ctx)) {
+      const d1Configured = Boolean(d1 && isD1Ready(ctx));
+      if (d1 && d1Configured) {
         try {
           const row = await d1.first<D1DailyOverviewRow>(
             `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
@@ -1216,36 +1252,51 @@ export async function getLatestDailyOverview(
              ORDER BY date_key DESC
              LIMIT 1`
           );
-          if (row) return mapD1OverviewRow(row);
+          if (row) return { raw: mapD1OverviewRow(row), degraded: false };
         } catch {
-          // Fall through
+          // Fall through to local fallback (marked degraded below)
         }
       }
       const fallback = localDataset.overviews[0];
       return {
-        dateKey: fallback?.dateKey ?? "2026-11-23",
-        scannedCount: fallback?.scannedCount ?? 0,
-        selectedCount: fallback?.selectedCount ?? 0,
-        estimatedReadMinutes: fallback?.estimatedReadMinutes ?? 5,
-        summaryNote: fallback?.summaryNote ?? "",
-        summaryTranslations: fallback?.summaryTranslations,
+        raw: {
+          dateKey: fallback?.dateKey ?? "2026-11-23",
+          scannedCount: fallback?.scannedCount ?? 0,
+          selectedCount: fallback?.selectedCount ?? 0,
+          estimatedReadMinutes: fallback?.estimatedReadMinutes ?? 5,
+          summaryNote: fallback?.summaryNote ?? "",
+          summaryTranslations: fallback?.summaryTranslations,
+        },
+        degraded: d1Configured,
       };
     },
-    ctx
+    ctx,
+    CORPUS_MEMORY_TTL_MS,
+    (res) => !res.degraded
   );
 
   return {
-    dateKey: raw.dateKey,
-    scannedCount: raw.scannedCount,
-    selectedCount: raw.selectedCount,
-    estimatedReadMinutes: raw.estimatedReadMinutes,
-    summaryNote: resolveLocalizedSummary(
-      raw.summaryNote,
-      raw.summaryTranslations,
-      locale,
-      raw.selectedCount
-    ),
+    data: {
+      dateKey: raw.dateKey,
+      scannedCount: raw.scannedCount,
+      selectedCount: raw.selectedCount,
+      estimatedReadMinutes: raw.estimatedReadMinutes,
+      summaryNote: resolveLocalizedSummary(
+        raw.summaryNote,
+        raw.summaryTranslations,
+        locale,
+        raw.selectedCount
+      ),
+    },
+    degraded,
   };
+}
+
+export async function getLatestDailyOverview(
+  locale: Locale = DEFAULT_LOCALE,
+  ctx?: RepoQueryContext
+): Promise<DailyOverview> {
+  return (await getLatestDailyOverviewWithStatus(locale, ctx)).data;
 }
 
 export async function getRecentLocalizedSignals(
@@ -2239,23 +2290,41 @@ export interface SitemapSignalShardSummary {
   shardDates: string[];
 }
 
+function getLocalIndexableSignalEntries(limit: number): IndexableSignalEntry[] {
+  const capped = Math.max(1, Math.min(SITEMAP_SIGNALS_LIMIT, Math.floor(limit)));
+  return getLocalRawRecords()
+    .filter((rec) => isValidSignalId(rec.id) && rec.score >= 6.3)
+    .slice(0, capped)
+    .map((rec) => ({
+      id: rec.id,
+      slug: resolvePersistedSlug(rec.seoSlug, {
+        id: rec.id,
+        enTitle: rec.translations?.en?.title,
+        titleOrig: rec.titleOrig,
+        metricsBadge: rec.translations?.en?.metricsBadge ?? rec.metricsBadge,
+      }),
+      dateKey: rec.dateKey,
+      score: rec.score,
+    }));
+}
+
 /**
  * O(1) sitemap shard summary from pre-aggregated single-row `corpus_meta` (`runtime_snapshot`),
  * falling back to a single zero-temp-B-tree covering-index scan if a custom `shardSize` is requested
  * or `corpus_meta` has not been populated yet.
  */
-export async function getIndexableSignalShardSummary(
+export async function getIndexableSignalShardSummaryWithStatus(
   shardSize = 1000,
   ctx?: RepoQueryContext
-): Promise<SitemapSignalShardSummary | null> {
+): Promise<{ summary: SitemapSignalShardSummary | null; degraded: boolean }> {
   const safeShardSize = Math.max(1, Math.floor(shardSize));
   const d1 = getEffectiveD1(ctx);
   if (!d1 || !isD1Ready(ctx)) {
-    return null;
+    return { summary: null, degraded: false };
   }
 
   try {
-    return await runWithMemoryCache(
+    const summary = await runWithMemoryCache(
       `afr-sitemap-shard-summary-d1:${safeShardSize}`,
       async () => {
         const snapshot = await getCorpusRuntimeSnapshot(ctx);
@@ -2280,38 +2349,50 @@ export async function getIndexableSignalShardSummary(
           [SITEMAP_SIGNALS_LIMIT]
         );
 
-        const summary = buildSitemapShardSummaryFromDates(
+        const built = buildSitemapShardSummaryFromDates(
           res.results.map((r) => String(r.date_key ?? "")),
           safeShardSize
         );
         return {
-          totalCount: summary.totalCount,
-          shardDates: summary.shardDates,
+          totalCount: built.totalCount,
+          shardDates: built.shardDates,
         };
       },
       ctx
     );
+    return { summary, degraded: false };
   } catch {
-    return null;
+    return { summary: null, degraded: true };
   }
 }
 
-export async function getIndexableSignalEntriesSlice(
+export async function getIndexableSignalShardSummary(
+  shardSize = 1000,
+  ctx?: RepoQueryContext
+): Promise<SitemapSignalShardSummary | null> {
+  return (await getIndexableSignalShardSummaryWithStatus(shardSize, ctx))
+    .summary;
+}
+
+export async function getIndexableSignalEntriesSliceWithStatus(
   offset: number,
   limit: number,
   ctx?: RepoQueryContext
-): Promise<IndexableSignalEntry[]> {
+): Promise<{ entries: IndexableSignalEntry[]; degraded: boolean }> {
   const safeOffset = Math.max(0, Math.floor(offset));
-  if (safeOffset >= SITEMAP_SIGNALS_LIMIT) return [];
+  if (safeOffset >= SITEMAP_SIGNALS_LIMIT) {
+    return { entries: [], degraded: false };
+  }
   const safeLimit = Math.max(
     1,
     Math.min(SITEMAP_SIGNALS_LIMIT - safeOffset, Math.floor(limit))
   );
 
   const d1 = getEffectiveD1(ctx);
-  if (d1 && isD1Ready(ctx)) {
+  const d1Configured = Boolean(d1 && isD1Ready(ctx));
+  if (d1 && d1Configured) {
     try {
-      return await runWithMemoryCache(
+      const entries = await runWithMemoryCache(
         `afr-sitemap-slice-d1:${safeOffset}:${safeLimit}`,
         async () => {
           const res = await d1.query<{
@@ -2339,13 +2420,35 @@ export async function getIndexableSignalEntriesSlice(
         },
         ctx
       );
+      return { entries, degraded: false };
     } catch {
-      // Fall through to local slice
+      // Fall through directly to local dataset (never recurse into D1)
+      return {
+        entries: getLocalIndexableSignalEntries(SITEMAP_SIGNALS_LIMIT).slice(
+          safeOffset,
+          safeOffset + safeLimit
+        ),
+        degraded: true,
+      };
     }
   }
 
-  const all = await getIndexableSignalEntries(SITEMAP_SIGNALS_LIMIT, ctx);
-  return all.slice(safeOffset, safeOffset + safeLimit);
+  return {
+    entries: getLocalIndexableSignalEntries(SITEMAP_SIGNALS_LIMIT).slice(
+      safeOffset,
+      safeOffset + safeLimit
+    ),
+    degraded: false,
+  };
+}
+
+export async function getIndexableSignalEntriesSlice(
+  offset: number,
+  limit: number,
+  ctx?: RepoQueryContext
+): Promise<IndexableSignalEntry[]> {
+  return (await getIndexableSignalEntriesSliceWithStatus(offset, limit, ctx))
+    .entries;
 }
 
 export async function getIndexableSignalEntries(
@@ -2355,24 +2458,17 @@ export async function getIndexableSignalEntries(
   const capped = Math.max(1, Math.min(SITEMAP_SIGNALS_LIMIT, Math.floor(limit)));
   const d1 = getEffectiveD1(ctx);
   if (d1 && isD1Ready(ctx)) {
-    const slice = await getIndexableSignalEntriesSlice(0, capped, ctx);
-    if (slice.length > 0) return slice;
+    const sliceRes = await getIndexableSignalEntriesSliceWithStatus(
+      0,
+      capped,
+      ctx
+    );
+    if (!sliceRes.degraded && sliceRes.entries.length > 0) {
+      return sliceRes.entries;
+    }
   }
 
-  return getLocalRawRecords()
-    .filter((rec) => isValidSignalId(rec.id) && rec.score >= 6.3)
-    .slice(0, capped)
-    .map((rec) => ({
-      id: rec.id,
-      slug: resolvePersistedSlug(rec.seoSlug, {
-        id: rec.id,
-        enTitle: rec.translations?.en?.title,
-        titleOrig: rec.titleOrig,
-        metricsBadge: rec.translations?.en?.metricsBadge ?? rec.metricsBadge,
-      }),
-      dateKey: rec.dateKey,
-      score: rec.score,
-    }));
+  return getLocalIndexableSignalEntries(capped);
 }
 
 function findLocalRawSignalById(targetId: string): RawSignalRecord | null {
@@ -2798,12 +2894,19 @@ export async function getSignalDetailPayload(
   return null;
 }
 
+const CLIENT_EN_CJK_RE =
+  /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]/;
+
 function trimSignalItemForClient(item: SignalItem, locale: Locale): SignalItem {
   const { translations: _omitTranslations, ...rest } = item;
+  const shouldOmitTitleOrig =
+    !item.titleOrig ||
+    item.titleOrig === item.title ||
+    (locale === "en" && CLIENT_EN_CJK_RE.test(item.titleOrig));
   return {
     ...rest,
     titleZh: locale === "zh" ? item.titleZh : "",
-    titleOrig: item.titleOrig === item.title ? "" : item.titleOrig,
+    titleOrig: shouldOmitTitleOrig ? "" : item.titleOrig,
   };
 }
 

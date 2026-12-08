@@ -2,14 +2,16 @@ import type { D1Executor } from "@/db/d1";
 import { getSiteUrl, HREFLANG_MAP, LOCALES } from "@/i18n/config";
 import { escapeXml } from "@/lib/feeds";
 import {
-  getAllAvailableDates,
+  getAllAvailableDatesWithStatus,
+  getCorpusRuntimeSnapshot,
   getIndexableSignalEntries,
-  getIndexableSignalEntriesSlice,
-  getIndexableSignalShardSummary,
-  getSeoHubIndex,
+  getIndexableSignalEntriesSliceWithStatus,
+  getIndexableSignalShardSummaryWithStatus,
+  getSeoHubIndexWithStatus,
   SITEMAP_SIGNALS_LIMIT,
   type HubDirectory,
   type IndexableSignalEntry,
+  type RepoQueryContext,
 } from "@/lib/signals-repo";
 
 export const SIGNAL_SITEMAP_SHARD_SIZE = 1000;
@@ -212,14 +214,22 @@ function buildSignalSliceEntries(
   return entries;
 }
 
-export async function listSitemapShards(
+export async function listSitemapShardsWithStatus(
   ctx?: SitemapQueryContext
-): Promise<SitemapShardDescriptor[]> {
-  const [dates, hubIndex, shardSummary] = await Promise.all([
-    getAllAvailableDates(ctx),
-    getSeoHubIndex(ctx),
-    getIndexableSignalShardSummary(SIGNAL_SITEMAP_SHARD_SIZE, ctx),
+): Promise<{ shards: SitemapShardDescriptor[]; degraded: boolean }> {
+  const corpusSnapshot = await getCorpusRuntimeSnapshot(ctx);
+  const repoCtx: RepoQueryContext = { ...ctx, corpusSnapshot };
+  const [datesRes, hubRes, shardSummaryRes] = await Promise.all([
+    getAllAvailableDatesWithStatus(repoCtx),
+    getSeoHubIndexWithStatus(repoCtx),
+    getIndexableSignalShardSummaryWithStatus(SIGNAL_SITEMAP_SHARD_SIZE, repoCtx),
   ]);
+  const dates = datesRes.data;
+  const hubIndex = hubRes.data;
+  const shardSummary = shardSummaryRes.summary;
+  const degraded =
+    datesRes.degraded || hubRes.degraded || shardSummaryRes.degraded;
+
   const now = new Date();
   const latestDateMod = parseSafeLastMod(dates[0], now);
 
@@ -258,12 +268,13 @@ export async function listSitemapShards(
         ),
       });
     }
-    return shards;
+    return { shards, degraded };
   }
 
+  // If D1 shard summary degraded, read local dataset directly without re-hitting broken D1
   const indexedSignals = await getIndexableSignalEntries(
     SITEMAP_SIGNALS_LIMIT,
-    ctx
+    shardSummaryRes.degraded ? { d1: null } : repoCtx
   );
   const totalSignalPages = Math.ceil(
     indexedSignals.length / SIGNAL_SITEMAP_SHARD_SIZE
@@ -277,51 +288,82 @@ export async function listSitemapShards(
     });
   }
 
-  return shards;
+  return { shards, degraded };
+}
+
+export async function listSitemapShards(
+  ctx?: SitemapQueryContext
+): Promise<SitemapShardDescriptor[]> {
+  return (await listSitemapShardsWithStatus(ctx)).shards;
+}
+
+export async function buildSitemapShardEntriesWithStatus(
+  rawShard: string,
+  ctx?: SitemapQueryContext
+): Promise<{ entries: SitemapEntry[] | null; degraded: boolean }> {
+  const shardId = rawShard.trim().replace(/\.xml$/i, "");
+  const siteUrl = getSiteUrl(ctx?.env);
+  const now = new Date();
+
+  if (shardId === "core") {
+    const datesRes = await getAllAvailableDatesWithStatus(ctx);
+    return {
+      entries: buildCoreEntries(siteUrl, parseSafeLastMod(datesRes.data[0], now)),
+      degraded: datesRes.degraded,
+    };
+  }
+
+  if (shardId === "hubs") {
+    const hubRes = await getSeoHubIndexWithStatus(ctx);
+    if (hubRes.data.topics.length === 0 && hubRes.data.sources.length === 0) {
+      return { entries: null, degraded: hubRes.degraded };
+    }
+    return {
+      entries: buildHubsEntries(siteUrl, hubRes.data, now),
+      degraded: hubRes.degraded,
+    };
+  }
+
+  if (shardId === "daily") {
+    const datesRes = await getAllAvailableDatesWithStatus(ctx);
+    if (datesRes.data.length === 0) {
+      return { entries: null, degraded: datesRes.degraded };
+    }
+    return {
+      entries: buildDailyEntries(siteUrl, datesRes.data, now),
+      degraded: datesRes.degraded,
+    };
+  }
+
+  const sigMatch = shardId.match(/^signals-(\d+)$/);
+  if (sigMatch && sigMatch[1]) {
+    const pageIdx = Number.parseInt(sigMatch[1], 10);
+    if (!Number.isSafeInteger(pageIdx) || pageIdx < 0) {
+      return { entries: null, degraded: false };
+    }
+    const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
+    const sliceRes = await getIndexableSignalEntriesSliceWithStatus(
+      start,
+      SIGNAL_SITEMAP_SHARD_SIZE,
+      ctx
+    );
+    if (sliceRes.entries.length === 0) {
+      return { entries: null, degraded: sliceRes.degraded };
+    }
+    return {
+      entries: buildSignalSliceEntries(siteUrl, sliceRes.entries, now),
+      degraded: sliceRes.degraded,
+    };
+  }
+
+  return { entries: null, degraded: false };
 }
 
 export async function buildSitemapShardEntries(
   rawShard: string,
   ctx?: SitemapQueryContext
 ): Promise<SitemapEntry[] | null> {
-  const shardId = rawShard.trim().replace(/\.xml$/i, "");
-  const siteUrl = getSiteUrl(ctx?.env);
-  const now = new Date();
-
-  if (shardId === "core") {
-    const dates = await getAllAvailableDates(ctx);
-    return buildCoreEntries(siteUrl, parseSafeLastMod(dates[0], now));
-  }
-
-  if (shardId === "hubs") {
-    const hubIndex = await getSeoHubIndex(ctx);
-    if (hubIndex.topics.length === 0 && hubIndex.sources.length === 0) {
-      return null;
-    }
-    return buildHubsEntries(siteUrl, hubIndex, now);
-  }
-
-  if (shardId === "daily") {
-    const dates = await getAllAvailableDates(ctx);
-    if (dates.length === 0) return null;
-    return buildDailyEntries(siteUrl, dates, now);
-  }
-
-  const sigMatch = shardId.match(/^signals-(\d+)$/);
-  if (sigMatch && sigMatch[1]) {
-    const pageIdx = Number.parseInt(sigMatch[1], 10);
-    if (!Number.isSafeInteger(pageIdx) || pageIdx < 0) return null;
-    const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
-    const slice = await getIndexableSignalEntriesSlice(
-      start,
-      SIGNAL_SITEMAP_SHARD_SIZE,
-      ctx
-    );
-    if (slice.length === 0) return null;
-    return buildSignalSliceEntries(siteUrl, slice, now);
-  }
-
-  return null;
+  return (await buildSitemapShardEntriesWithStatus(rawShard, ctx)).entries;
 }
 
 export async function buildAllSitemapEntries(

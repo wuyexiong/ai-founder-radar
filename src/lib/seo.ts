@@ -18,7 +18,7 @@ import {
   extractCanonicalSignalId,
   toSafeHttpUrl,
 } from "@/lib/utils";
-import { getConfiguredXHandle } from "@/lib/x-share";
+import { getConfiguredXHandle } from "@/lib/x-handle";
 import type { DailyOverview, SignalItem } from "@/types/signal";
 
 export interface PageSeoMetadata {
@@ -61,8 +61,11 @@ export interface PageSeoMetadata {
   };
 }
 
-function buildTwitterAttribution(): { site?: string; creator?: string } {
-  const handle = getConfiguredXHandle();
+function buildTwitterAttribution(env?: Record<string, unknown> | null): {
+  site?: string;
+  creator?: string;
+} {
+  const handle = getConfiguredXHandle(env);
   if (!handle) return {};
   const tag = `@${handle}`;
   return { site: tag, creator: tag };
@@ -77,8 +80,11 @@ function resolveGoogleVerification(
   return google ? { verification: { google } } : {};
 }
 
-export function buildPublisherOrganization(siteUrl: string) {
-  const handle = getConfiguredXHandle();
+export function buildPublisherOrganization(
+  siteUrl: string,
+  env?: Record<string, unknown> | null
+) {
+  const handle = getConfiguredXHandle(env);
   const sameAs = [
     "https://github.com/wuyexiong/ai-founder-radar",
     ...(handle ? [`https://x.com/${handle}`] : []),
@@ -119,7 +125,7 @@ export function buildRadarMetadata({
   const canonicalPath = isArchiveRoute
     ? `/${locale}/daily/${dateKey}`
     : `/${locale}`;
-  const ogImagePath = getStaticOgImagePath(locale);
+  const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
 
   const title = isArchiveRoute
     ? dict.meta.dailyTitle(dateKey, items[0]?.title, items.length)
@@ -160,7 +166,7 @@ export function buildRadarMetadata({
       type: "website",
       images: [
         {
-          url: ogImagePath,
+          url: ogImageUrl,
           width: 1200,
           height: 630,
           alt: title,
@@ -171,8 +177,8 @@ export function buildRadarMetadata({
       card: "summary_large_image",
       title,
       description,
-      images: [ogImagePath],
-      ...buildTwitterAttribution(),
+      images: [ogImageUrl],
+      ...buildTwitterAttribution(env),
     },
     robots: {
       index: true,
@@ -227,7 +233,7 @@ export function buildRadarJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl),
+        publisher: buildPublisherOrganization(siteUrl, env),
       },
       {
         "@type": "CollectionPage",
@@ -294,7 +300,7 @@ export function buildSignalDetailMetadata({
   const slug = resolveCanonicalSignalSlug(item);
   const encodedSlug = encodeURIComponent(slug);
   const canonicalPath = `/${locale}/signal/${encodedSlug}`;
-  const ogImagePath = getStaticOgImagePath(locale);
+  const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
   const badgePrefix = item.metricsBadge.trim()
     ? `[${item.metricsBadge.trim()}] `
     : "";
@@ -332,7 +338,7 @@ export function buildSignalDetailMetadata({
       type: "article",
       images: [
         {
-          url: ogImagePath,
+          url: ogImageUrl,
           width: 1200,
           height: 630,
           alt: title,
@@ -343,8 +349,8 @@ export function buildSignalDetailMetadata({
       card: "summary_large_image",
       title,
       description,
-      images: [ogImagePath],
-      ...buildTwitterAttribution(),
+      images: [ogImageUrl],
+      ...buildTwitterAttribution(env),
     },
     robots: {
       index: true,
@@ -389,7 +395,7 @@ export function buildSignalDetailJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl),
+        publisher: buildPublisherOrganization(siteUrl, env),
       },
       {
         "@type": "BreadcrumbList",
@@ -509,7 +515,7 @@ export function buildHubMetadata({
 }: BuildHubSeoParams): PageSeoMetadata {
   const siteUrl = getSiteUrl(env);
   const canonicalPath = `/${locale}/${kind}/${slug}`;
-  const ogImagePath = getStaticOgImagePath(locale);
+  const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
 
   const richDescription = formatLocalizedHubDescription(
     locale,
@@ -544,7 +550,7 @@ export function buildHubMetadata({
       type: "website",
       images: [
         {
-          url: ogImagePath,
+          url: ogImageUrl,
           width: 1200,
           height: 630,
           alt: seoTitle,
@@ -555,8 +561,8 @@ export function buildHubMetadata({
       card: "summary_large_image",
       title: seoTitle,
       description: richDescription,
-      images: [ogImagePath],
-      ...buildTwitterAttribution(),
+      images: [ogImageUrl],
+      ...buildTwitterAttribution(env),
     },
     robots: {
       index: items.length > 0,
@@ -593,7 +599,7 @@ export function buildHubJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl),
+        publisher: buildPublisherOrganization(siteUrl, env),
       },
       {
         "@type": "BreadcrumbList",
@@ -661,7 +667,7 @@ export function buildStaticDocMetadata({
 }: BuildStaticDocSeoParams): PageSeoMetadata {
   const siteUrl = getSiteUrl(env);
   const canonicalPath = `/${locale}/${page}`;
-  const ogImagePath = getStaticOgImagePath(locale);
+  const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
 
   const languages: Record<string, string> = {};
   for (const loc of LOCALES) {
@@ -689,7 +695,7 @@ export function buildStaticDocMetadata({
       type: "website",
       images: [
         {
-          url: ogImagePath,
+          url: ogImageUrl,
           width: 1200,
           height: 630,
           alt: title,
@@ -700,8 +706,8 @@ export function buildStaticDocMetadata({
       card: "summary_large_image",
       title,
       description,
-      images: [ogImagePath],
-      ...buildTwitterAttribution(),
+      images: [ogImageUrl],
+      ...buildTwitterAttribution(env),
     },
     robots: {
       index: true,
@@ -734,7 +740,7 @@ export function buildStaticDocJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl),
+        publisher: buildPublisherOrganization(siteUrl, env),
       },
       {
         "@type": "BreadcrumbList",

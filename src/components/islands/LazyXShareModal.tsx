@@ -1,0 +1,67 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { Locale } from "@/i18n/config";
+import type { XShareIslandCopy } from "@/i18n/island-copy";
+import {
+  AFR_OPEN_X_SHARE_EVENT,
+  type OpenXShareDetail,
+} from "@/lib/island-events";
+import type { SignalItem } from "@/types/signal";
+import type { XShareModal as XShareModalType } from "./XShareModal";
+
+export function LazyXShareModal({
+  locale,
+  copy,
+  siteUrl,
+}: {
+  locale: Locale;
+  copy: XShareIslandCopy;
+  siteUrl?: string;
+}) {
+  const [LoadedModal, setLoadedModal] = useState<
+    typeof XShareModalType | null
+  >(null);
+  const pendingRef = useRef<{
+    item: SignalItem;
+    placement: "card" | "detail";
+  } | null>(null);
+
+  useEffect(() => {
+    if (LoadedModal) return;
+
+    let loading = false;
+    const onOpen = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenXShareDetail>).detail;
+      if (!detail?.item) return;
+      pendingRef.current = {
+        item: detail.item,
+        placement: detail.placement ?? "card",
+      };
+      if (loading) return;
+      loading = true;
+      void import("./XShareModal")
+        .then((mod) => {
+          setLoadedModal(() => mod.XShareModal);
+        })
+        .catch(() => {
+          loading = false;
+        });
+    };
+
+    window.addEventListener(AFR_OPEN_X_SHARE_EVENT, onOpen);
+    return () => {
+      window.removeEventListener(AFR_OPEN_X_SHARE_EVENT, onOpen);
+    };
+  }, [LoadedModal]);
+
+  if (!LoadedModal || !pendingRef.current) return null;
+
+  return (
+    <LoadedModal
+      locale={locale}
+      copy={copy}
+      siteUrl={siteUrl}
+      initialItem={pendingRef.current.item}
+      initialPlacement={pendingRef.current.placement}
+    />
+  );
+}
