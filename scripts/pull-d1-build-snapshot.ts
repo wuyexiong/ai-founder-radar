@@ -18,13 +18,15 @@ import {
 import {
   ARCHIVE_DATES_LIMIT,
   HUB_DISPLAY_ITEMS_LIMIT,
+  type IndexableSignalEntry,
   parseD1HubStatsRows,
   type RawSignalRecord,
   selectBalancedDailyRows,
+  SITEMAP_SIGNALS_LIMIT,
   WORKER_DAILY_DISPLAY_ITEMS_LIMIT,
   WORKER_DAILY_SCAN_ITEMS_LIMIT,
 } from "../src/lib/signals-repo";
-import { buildSignalSeoSlug } from "../src/lib/utils";
+import { buildSignalSeoSlug, extractCanonicalSignalId } from "../src/lib/utils";
 import type {
   MetricType,
   SignalCategory,
@@ -165,7 +167,7 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
       }>
     ) ?? { topics: [], sources: [] };
 
-  // Batch 2: narrow ID-only queries for homepage + weekly revenue (7d + all-time indexed) + 12 topics + 8 sources (23 statements <= 40)
+  // Batch 2: narrow ID-only queries for homepage + weekly revenue (7d + all-time indexed) + 12 topics + 8 sources + recent 50 + covering-index sitemap entries (25 statements <= 40)
   const idStatements: D1StatementSpec[] = [
     {
       sql: `SELECT id, category, score, source_platform, source_sublabel, metrics_badge
@@ -210,6 +212,20 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
             LIMIT ?2`,
       params: [platform, HUB_DISPLAY_ITEMS_LIMIT] as const,
     })),
+    {
+      sql: `SELECT id
+            FROM signal_items
+            ORDER BY date_key DESC, score DESC
+            LIMIT 50`,
+    },
+    {
+      sql: `SELECT id, seo_slug, date_key, score
+            FROM signal_items
+            WHERE score >= 6.3 AND seo_slug != ''
+            ORDER BY date_key DESC, score DESC
+            LIMIT ?1`,
+      params: [SITEMAP_SIGNALS_LIMIT],
+    },
   ];
 
   const idBatchResults = await d1.batch<Record<string, unknown>>(idStatements);
@@ -268,11 +284,27 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
     }
   });
 
+  const recentOffset = sourceOffset + SOURCE_PLATFORMS.length;
+  const recentSignalIds = (idBatchResults[recentOffset]?.results ?? []).map(
+    (r) => String(r.id)
+  );
+  const indexableSignals: IndexableSignalEntry[] = (
+    idBatchResults[recentOffset + 1]?.results ?? []
+  )
+    .filter((r) => Boolean(extractCanonicalSignalId(String(r.id ?? ""))))
+    .map((r) => ({
+      id: String(r.id),
+      slug: String(r.seo_slug),
+      dateKey: String(r.date_key),
+      score: Number(r.score),
+    }));
+
   // Deduplicate all referenced signal IDs and fetch full 4-locale rows in <= 90-ID chunks (<= 100 bound params)
   const uniqueIds = Array.from(
     new Set([
       ...homeItemIds,
       ...crossRevIds,
+      ...recentSignalIds,
       ...Object.values(topicItemIds).flat(),
       ...Object.values(sourceItemIds).flat(),
     ])
@@ -344,6 +376,8 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
     hubDirectory,
     homeItemIds,
     weeklyRevenueLeaderIds,
+    recentSignalIds,
+    indexableSignals,
     topicItemIds,
     sourceItemIds,
     signalsById,

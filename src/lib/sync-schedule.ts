@@ -1,4 +1,5 @@
-export const WINDOWED_RECONCILE_CRON = "23 0,1,2,6,7,23 * * *";
+// Staggered +20m after Cloudflare Cron Trigger (`23 1,6,7,23 * * *`) to prevent concurrent runner collisions
+export const WINDOWED_RECONCILE_CRON = "43 0,1,2,6,7,23 * * *";
 export const CLOUDFLARE_PUBLISHER_CRON = "23 1,6,7,23 * * *";
 export const HOURLY_RECONCILE_CRON = "23 * * * *";
 export const MORNING_PRIMARY_CRON = "23 23 * * *";

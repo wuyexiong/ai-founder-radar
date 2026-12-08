@@ -214,23 +214,15 @@ function buildSignalSliceEntries(
   return entries;
 }
 
-export async function listSitemapShardsWithStatus(
-  ctx?: SitemapQueryContext
-): Promise<{ shards: SitemapShardDescriptor[]; degraded: boolean }> {
-  const corpusSnapshot = await getCorpusRuntimeSnapshot(ctx);
-  const repoCtx: RepoQueryContext = { ...ctx, corpusSnapshot };
-  const [datesRes, hubRes, shardSummaryRes] = await Promise.all([
-    getAllAvailableDatesWithStatus(repoCtx),
-    getSeoHubIndexWithStatus(repoCtx),
-    getIndexableSignalShardSummaryWithStatus(SIGNAL_SITEMAP_SHARD_SIZE, repoCtx),
-  ]);
-  const dates = datesRes.data;
-  const hubIndex = hubRes.data;
-  const shardSummary = shardSummaryRes.summary;
-  const degraded =
-    datesRes.degraded || hubRes.degraded || shardSummaryRes.degraded;
-
-  const now = new Date();
+export function buildSitemapShardsFromData(params: {
+  dates: readonly string[];
+  hubIndex: HubDirectory;
+  shardSummary?: { totalCount: number; shardDates: readonly string[] } | null;
+  indexableSignals?: readonly IndexableSignalEntry[];
+  now?: Date;
+}): SitemapShardDescriptor[] {
+  const now = params.now ?? new Date();
+  const { dates, hubIndex, shardSummary, indexableSignals } = params;
   const latestDateMod = parseSafeLastMod(dates[0], now);
 
   const hubDates = [
@@ -255,7 +247,7 @@ export async function listSitemapShardsWithStatus(
     });
   }
 
-  if (shardSummary !== null) {
+  if (shardSummary !== null && shardSummary !== undefined) {
     const cappedTotal = Math.min(shardSummary.totalCount, SITEMAP_SIGNALS_LIMIT);
     const totalSignalPages = Math.ceil(cappedTotal / SIGNAL_SITEMAP_SHARD_SIZE);
     for (let page = 0; page < totalSignalPages; page += 1) {
@@ -268,19 +260,15 @@ export async function listSitemapShardsWithStatus(
         ),
       });
     }
-    return { shards, degraded };
+    return shards;
   }
 
-  // If D1 shard summary degraded, read local dataset directly without re-hitting broken D1
-  const indexedSignals = await getIndexableSignalEntries(
-    SITEMAP_SIGNALS_LIMIT,
-    shardSummaryRes.degraded ? { d1: null } : repoCtx
-  );
+  const signals = (indexableSignals ?? []).slice(0, SITEMAP_SIGNALS_LIMIT);
   const totalSignalPages = Math.ceil(
-    indexedSignals.length / SIGNAL_SITEMAP_SHARD_SIZE
+    signals.length / SIGNAL_SITEMAP_SHARD_SIZE
   );
   for (let page = 0; page < totalSignalPages; page += 1) {
-    const firstInPage = indexedSignals[page * SIGNAL_SITEMAP_SHARD_SIZE];
+    const firstInPage = signals[page * SIGNAL_SITEMAP_SHARD_SIZE];
     shards.push({
       id: `signals-${page}`,
       filename: `signals-${page}.xml`,
@@ -288,7 +276,98 @@ export async function listSitemapShardsWithStatus(
     });
   }
 
-  return { shards, degraded };
+  return shards;
+}
+
+export function buildSitemapShardEntriesFromData(params: {
+  rawShard: string;
+  siteUrl: string;
+  dates: readonly string[];
+  hubIndex: HubDirectory;
+  indexableSignals: readonly IndexableSignalEntry[];
+  now?: Date;
+}): SitemapEntry[] | null {
+  const shardId = params.rawShard.trim().replace(/\.xml$/i, "");
+  const now = params.now ?? new Date();
+
+  if (shardId === "core") {
+    return buildCoreEntries(params.siteUrl, parseSafeLastMod(params.dates[0], now));
+  }
+
+  if (shardId === "hubs") {
+    if (
+      params.hubIndex.topics.length === 0 &&
+      params.hubIndex.sources.length === 0
+    ) {
+      return null;
+    }
+    return buildHubsEntries(params.siteUrl, params.hubIndex, now);
+  }
+
+  if (shardId === "daily") {
+    if (params.dates.length === 0) return null;
+    return buildDailyEntries(params.siteUrl, params.dates, now);
+  }
+
+  const sigMatch = shardId.match(/^signals-(\d+)$/);
+  if (sigMatch && sigMatch[1]) {
+    const pageIdx = Number.parseInt(sigMatch[1], 10);
+    if (!Number.isSafeInteger(pageIdx) || pageIdx < 0) {
+      return null;
+    }
+    const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
+    const slice = params.indexableSignals.slice(
+      start,
+      start + SIGNAL_SITEMAP_SHARD_SIZE
+    );
+    if (slice.length === 0) return null;
+    return buildSignalSliceEntries(params.siteUrl, slice, now);
+  }
+
+  return null;
+}
+
+export async function listSitemapShardsWithStatus(
+  ctx?: SitemapQueryContext
+): Promise<{ shards: SitemapShardDescriptor[]; degraded: boolean }> {
+  const corpusSnapshot = await getCorpusRuntimeSnapshot(ctx);
+  const repoCtx: RepoQueryContext = { ...ctx, corpusSnapshot };
+  const [datesRes, hubRes, shardSummaryRes] = await Promise.all([
+    getAllAvailableDatesWithStatus(repoCtx),
+    getSeoHubIndexWithStatus(repoCtx),
+    getIndexableSignalShardSummaryWithStatus(SIGNAL_SITEMAP_SHARD_SIZE, repoCtx),
+  ]);
+  const dates = datesRes.data;
+  const hubIndex = hubRes.data;
+  const shardSummary = shardSummaryRes.summary;
+  const degraded =
+    datesRes.degraded || hubRes.degraded || shardSummaryRes.degraded;
+
+  if (shardSummary !== null) {
+    return {
+      shards: buildSitemapShardsFromData({
+        dates,
+        hubIndex,
+        shardSummary,
+      }),
+      degraded,
+    };
+  }
+
+  // If D1 shard summary degraded, read local dataset directly without re-hitting broken D1
+  const indexedSignals = await getIndexableSignalEntries(
+    SITEMAP_SIGNALS_LIMIT,
+    shardSummaryRes.degraded ? { d1: null } : repoCtx
+  );
+
+  return {
+    shards: buildSitemapShardsFromData({
+      dates,
+      hubIndex,
+      indexableSignals: indexedSignals,
+    }),
+    degraded,
+  };
 }
 
 export async function listSitemapShards(

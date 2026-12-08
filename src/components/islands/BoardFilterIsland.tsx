@@ -569,12 +569,20 @@ export function BoardFilterIsland({
     });
   };
 
+  const allKnownById = useMemo(() => {
+    const map = new Map<string, SignalItem>();
+    for (const it of items) map.set(it.id, it);
+    for (const it of extraLinkItems) map.set(it.id, it);
+    return map;
+  }, [items, extraLinkItems]);
+
+  const filteredItemsRef = useRef(filteredItems);
+  filteredItemsRef.current = filteredItems;
+  const openSignalDetailRef = useRef(handleOpenSignalDetailById);
+  openSignalDetailRef.current = handleOpenSignalDetailById;
+
   // Listen to Header events + delegated Sidebar Top-3 focus & table/leader detail links
   useEffect(() => {
-    const allKnownById = new Map<string, SignalItem>();
-    for (const it of items) allKnownById.set(it.id, it);
-    for (const it of extraLinkItems) allKnownById.set(it.id, it);
-
     const onHeaderSearch = (ev: Event) => {
       const detail = (ev as CustomEvent<SearchChangeDetail>).detail;
       if (detail?.source === "header") {
@@ -609,7 +617,9 @@ export function BoardFilterIsland({
         const targetItem = allKnownById.get(targetId);
         if (!targetItem) return;
 
-        const isVisible = filteredItems.some((i) => i.id === targetItem.id);
+        const isVisible = filteredItemsRef.current.some(
+          (i) => i.id === targetItem.id
+        );
         if (!isVisible) {
           setActiveTab(
             isHubPage || isArchiveRoute
@@ -652,7 +662,7 @@ export function BoardFilterIsland({
         !ev.altKey
       ) {
         const sid = detailLink.getAttribute("data-detail-signal-id");
-        if (sid) handleOpenSignalDetailById(sid);
+        if (sid) openSignalDetailRef.current(sid);
       }
     };
 
@@ -669,7 +679,7 @@ export function BoardFilterIsland({
       window.removeEventListener(AFR_RESET_BOARD_HOME_EVENT, onResetHome);
       document.removeEventListener("click", onDelegatedClick);
     };
-  });
+  }, [allKnownById, defaultTab, isHubPage, isArchiveRoute]);
 
   // Support `#sig-xxx` hash deep-linking
   useEffect(() => {

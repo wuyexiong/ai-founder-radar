@@ -2180,25 +2180,34 @@ export async function searchSignalsCorpus(
   if (d1 && d1Ready) {
     try {
       const selectCols = buildNarrowSignalSelectSql(params.locale, "s");
-      const whereClauses = ["signal_fts MATCH ?1"];
-      const bindParams: D1ScalarParam[] = [ftsMatch];
+      const candidateCap = category || platform ? 500 : 300;
+      const filterClauses: string[] = [];
+      const bindParams: D1ScalarParam[] = [ftsMatch, candidateCap];
 
       if (category) {
         bindParams.push(category);
-        whereClauses.push(`s.category = ?${bindParams.length}`);
+        filterClauses.push(`s.category = ?${bindParams.length}`);
       }
       if (platform) {
         bindParams.push(platform);
-        whereClauses.push(`s.source_platform = ?${bindParams.length}`);
+        filterClauses.push(`s.source_platform = ?${bindParams.length}`);
       }
       bindParams.push(limit);
       const limitParam = `?${bindParams.length}`;
+      const filterWhereSql =
+        filterClauses.length > 0 ? `WHERE ${filterClauses.join(" AND ")}` : "";
 
       const sqlRes = await d1.query<NarrowD1SignalRow>(
         `SELECT ${selectCols}
-         FROM signal_fts
-         JOIN signal_items s ON s.rowid = signal_fts.rowid
-         WHERE ${whereClauses.join(" AND ")}
+         FROM (
+           SELECT rowid
+           FROM signal_fts
+           WHERE signal_fts MATCH ?1
+           ORDER BY bm25(signal_fts)
+           LIMIT ?2
+         ) f
+         JOIN signal_items s ON s.rowid = f.rowid
+         ${filterWhereSql}
          ORDER BY s.score DESC, s.date_key DESC
          LIMIT ${limitParam}`,
         bindParams

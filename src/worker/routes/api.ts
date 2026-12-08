@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import {
-  type D1Executor,
+  type D1StatementSpec,
   hasD1Configured,
   resolveD1Executor,
   resolveEnvString,
@@ -213,22 +213,6 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-async function isDailyConfirmQuotaAvailable(
-  d1: D1Executor,
-  now: Date
-): Promise<boolean> {
-  const todayUtcStartIso = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  ).toISOString();
-  const res = await d1.query<{ id: string }>(
-    `SELECT id FROM newsletter_subscribers
-     WHERE confirm_sent_at >= ?1
-     LIMIT ?2`,
-    [todayUtcStartIso, MAX_DAILY_CONFIRM_EMAILS]
-  );
-  return res.results.length < MAX_DAILY_CONFIRM_EMAILS;
 }
 
 async function processConfirmation(
@@ -488,31 +472,63 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     const nowIso = now.toISOString();
 
     try {
-      // Persistent D1 sliding-window IP rate limit using UTC ISO-8601 byte-order comparison
+      const resendReady = hasResendConfigured(c.env);
+      const readStmts: D1StatementSpec[] = [
+        {
+          sql: `SELECT * FROM newsletter_subscribers WHERE email = ?1 LIMIT 1`,
+          params: [email],
+        },
+      ];
+
+      // Persistent D1 sliding-window IP rate limit + daily confirm quota check collapsed into 1 batch RTT
+      let ipLimitStmtIdx = -1;
       if (ipHash) {
         const windowStartIso = new Date(
           now.getTime() - SUBSCRIBE_RATE_WINDOW_MS
         ).toISOString();
-        const recentFromIp = await d1.query<{ id: string }>(
-          `SELECT id FROM newsletter_subscribers
-           WHERE signup_ip_hash = ?1 AND updated_at >= ?2
-           LIMIT ?3`,
-          [ipHash, windowStartIso, SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW]
-        );
-        if (recentFromIp.results.length >= SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW) {
-          return c.json(
-            { ok: false, code: "RATE_LIMITED" },
-            429,
-            NO_STORE_HEADERS
-          );
-        }
+        ipLimitStmtIdx = readStmts.length;
+        readStmts.push({
+          sql: `SELECT 1 FROM newsletter_subscribers
+                WHERE signup_ip_hash = ?1 AND updated_at >= ?2
+                LIMIT ?3`,
+          params: [ipHash, windowStartIso, SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW],
+        });
       }
 
-      const existing = await d1.first<D1SubscriberRow>(
-        `SELECT * FROM newsletter_subscribers WHERE email = ?1 LIMIT 1`,
-        [email]
-      );
-      const resendReady = hasResendConfigured(c.env);
+      let quotaStmtIdx = -1;
+      if (resendReady) {
+        const todayUtcStartIso = new Date(
+          Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+        ).toISOString();
+        quotaStmtIdx = readStmts.length;
+        readStmts.push({
+          sql: `SELECT 1 FROM newsletter_subscribers
+                WHERE confirm_sent_at IS NOT NULL AND confirm_sent_at >= ?1
+                LIMIT ?2`,
+          params: [todayUtcStartIso, MAX_DAILY_CONFIRM_EMAILS],
+        });
+      }
+
+      const readResults = await d1.batch<Record<string, unknown>>(readStmts);
+      if (
+        ipLimitStmtIdx >= 0 &&
+        (readResults[ipLimitStmtIdx]?.results.length ?? 0) >=
+          SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW
+      ) {
+        return c.json(
+          { ok: false, code: "RATE_LIMITED" },
+          429,
+          NO_STORE_HEADERS
+        );
+      }
+
+      const existing = (readResults[0]?.results[0] ??
+        null) as unknown as D1SubscriberRow | null;
+      const canSendConfirmNow =
+        resendReady &&
+        quotaStmtIdx >= 0 &&
+        (readResults[quotaStmtIdx]?.results.length ?? 0) <
+          MAX_DAILY_CONFIRM_EMAILS;
 
       if (existing) {
         if (existing.status === "active") {
@@ -554,8 +570,6 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
             ? generateRandomHexToken(24)
             : existing.unsubscribe_token;
         const nextConfirmToken = generateRandomHexToken(24);
-        const canSendConfirmNow =
-          resendReady && (await isDailyConfirmQuotaAvailable(d1, now));
 
         if (!canSendConfirmNow) {
           await d1.run(
@@ -632,8 +646,6 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       // Brand-new subscriber
       const unsubscribeToken = generateRandomHexToken(24);
       const confirmToken = generateRandomHexToken(24);
-      const canSendConfirmNow =
-        resendReady && (await isDailyConfirmQuotaAvailable(d1, now));
 
       if (!canSendConfirmNow) {
         await d1.run(
@@ -922,8 +934,8 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
         const windowStartIso = new Date(
           now.getTime() - FEEDBACK_RATE_WINDOW_MS
         ).toISOString();
-        const recentFromIp = await d1.query<{ id: string }>(
-          `SELECT id FROM user_feedback
+        const recentFromIp = await d1.query<Record<string, unknown>>(
+          `SELECT 1 FROM user_feedback
            WHERE submitter_ip_hash = ?1 AND created_at >= ?2
            LIMIT ?3`,
           [ipHash, windowStartIso, MAX_FEEDBACK_PER_WINDOW]

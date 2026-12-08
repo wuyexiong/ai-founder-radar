@@ -694,17 +694,15 @@ export async function sendDailyNewsletterDigests(params: {
   const activeRes = await d1.query<ActiveSubscriberRow>(
     `SELECT id, email, locale, unsubscribe_token, last_sent_date, created_at
      FROM newsletter_subscribers
-     WHERE status = 'active'`
+     WHERE status = 'active'
+       AND (last_sent_date IS NULL OR last_sent_date != ?1)`,
+    [dateKey]
   );
-  const activeSubscribers = activeRes.results;
-
-  const unsent = activeSubscribers.filter(
-    (sub) => sub.last_sent_date !== dateKey
-  );
+  const unsent = activeRes.results;
 
   if (unsent.length === 0) {
     console.log(
-      `📬 邮件早报检查完成（活跃已确认订阅者 ${activeSubscribers.length} 人，今日均已发送或暂无订阅者）。`
+      `📬 邮件早报检查完成（今日 ${dateKey} 无待发送的活跃已确认订阅者）。`
     );
     return;
   }

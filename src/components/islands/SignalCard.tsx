@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   ArrowUpRight,
   Bookmark,
@@ -118,25 +118,53 @@ export function SignalCard({
 
   const scoreText = item.score.toFixed(1);
   const isTopPick = item.isTopPick;
-  const displaySublabel = localizeSourceSublabel(item.sourceSublabel, locale);
-  const safeSourceUrl = toSafeHttpUrl(item.sourceUrl);
-  const { productUrl, discussionUrl } = resolveSignalLinks({
-    sourcePlatform: item.sourcePlatform,
-    sourceUrl: item.sourceUrl,
-    meta: {
-      productUrl: item.productUrl,
-      discussionUrl: item.discussionUrl,
-    },
-  });
-  const signalSlug =
-    item.slug ||
-    buildSignalSeoSlug({
-      id: item.id,
-      titleOrig: item.titleOrig,
-      title: item.title,
-      metricsBadge: item.metricsBadge,
+  const {
+    displaySublabel,
+    safeSourceUrl,
+    productUrl,
+    discussionUrl,
+    signalSlug,
+    detailHref,
+  } = useMemo(() => {
+    const sublabel = localizeSourceSublabel(item.sourceSublabel, locale);
+    const safeUrl = toSafeHttpUrl(item.sourceUrl);
+    const links = resolveSignalLinks({
+      sourcePlatform: item.sourcePlatform,
+      sourceUrl: item.sourceUrl,
+      meta: {
+        productUrl: item.productUrl,
+        discussionUrl: item.discussionUrl,
+      },
     });
-  const detailHref = `/${locale}/signal/${encodeURIComponent(signalSlug)}`;
+    const slug =
+      item.slug ||
+      buildSignalSeoSlug({
+        id: item.id,
+        titleOrig: item.titleOrig,
+        title: item.title,
+        metricsBadge: item.metricsBadge,
+      });
+    return {
+      displaySublabel: sublabel,
+      safeSourceUrl: safeUrl,
+      productUrl: links.productUrl,
+      discussionUrl: links.discussionUrl,
+      signalSlug: slug,
+      detailHref: `/${locale}/signal/${encodeURIComponent(slug)}`,
+    };
+  }, [
+    item.id,
+    item.slug,
+    item.title,
+    item.titleOrig,
+    item.metricsBadge,
+    item.sourcePlatform,
+    item.sourceSublabel,
+    item.sourceUrl,
+    item.productUrl,
+    item.discussionUrl,
+    locale,
+  ]);
 
   const handleDetailLinkClick = (
     e: JSX.TargetedMouseEvent<HTMLAnchorElement>,

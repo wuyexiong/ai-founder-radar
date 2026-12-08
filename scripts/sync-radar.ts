@@ -270,9 +270,10 @@ function computePersistedMetadata(
 
 async function backfillSignalMetadataAndHubStats(
   d1: D1Executor,
-  options?: { fullScan?: boolean }
+  options?: { fullScan?: boolean; refreshCorpusSnapshot?: boolean }
 ): Promise<number> {
   const fullScan = Boolean(options?.fullScan);
+  const shouldRefreshCorpusSnapshot = options?.refreshCorpusSnapshot ?? true;
   let updatedMetaCount = 0;
   let scannedMetaCount = 0;
   const statementGroups: D1StatementSpec[][] = [];
@@ -412,28 +413,53 @@ async function backfillSignalMetadataAndHubStats(
 
   const hubRefreshStmts = buildHubStatsRefreshStatements();
   await d1.batch(hubRefreshStmts);
-  await refreshCorpusRuntimeSnapshot(d1);
+  if (shouldRefreshCorpusSnapshot) {
+    await refreshCorpusRuntimeSnapshot(d1);
+  }
 
   console.log(
-    `🧭 已完成离线元数据与 Hub/Corpus 预聚合（检查 ${scannedMetaCount} 行 / 更新 ${updatedMetaCount} 行 topics+seo_slug+FTS5，SQL 原地刷新 hub_stats + corpus_meta）`
+    `🧭 已完成离线元数据与 Hub 预聚合（检查 ${scannedMetaCount} 行 / 更新 ${updatedMetaCount} 行 topics+seo_slug+FTS5，SQL 原地刷新 hub_stats${shouldRefreshCorpusSnapshot ? " + corpus_meta" : ""}）`
   );
 
   return updatedMetaCount;
 }
 
-async function backfillMissingTranslations(d1: D1Executor): Promise<number> {
+async function backfillMissingTranslations(
+  d1: D1Executor,
+  options?: { recentDays?: number }
+): Promise<number> {
   let updatedCount = 0;
+  const recentDays = options?.recentDays;
+  const cutoffDateKey =
+    typeof recentDays === "number" && recentDays > 0
+      ? getShanghaiDateKey(
+          new Date(Date.now() - recentDays * 24 * 60 * 60 * 1000)
+        )
+      : null;
 
-  const missingRes = await d1.query<D1SignalRow>(
-    `SELECT * FROM signal_items
-     WHERE NOT (
-       json_type(translations_json, '$.en.title') IS NOT NULL
-       AND json_type(translations_json, '$.ja.title') IS NOT NULL
-       AND json_type(translations_json, '$."zh-TW".title') IS NOT NULL
-     )
-     ORDER BY date_key DESC
-     LIMIT 200`
-  );
+  const missingRes = cutoffDateKey
+    ? await d1.query<D1SignalRow>(
+        `SELECT * FROM signal_items
+         WHERE date_key >= ?1
+           AND NOT (
+             json_type(translations_json, '$.en.title') IS NOT NULL
+             AND json_type(translations_json, '$.ja.title') IS NOT NULL
+             AND json_type(translations_json, '$."zh-TW".title') IS NOT NULL
+           )
+         ORDER BY date_key DESC
+         LIMIT 200`,
+        [cutoffDateKey]
+      )
+    : await d1.query<D1SignalRow>(
+        `SELECT * FROM signal_items
+         WHERE NOT (
+           json_type(translations_json, '$.en.title') IS NOT NULL
+           AND json_type(translations_json, '$.ja.title') IS NOT NULL
+           AND json_type(translations_json, '$."zh-TW".title') IS NOT NULL
+         )
+         ORDER BY date_key DESC
+         LIMIT 200`
+      );
   const missingRows = missingRes.results;
 
   if (missingRows.length > 0) {
@@ -1008,15 +1034,15 @@ async function main() {
 
   if (d1) {
     try {
-      const ninetyDaysAgoDateKey = getShanghaiDateKey(
-        new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
+      const thirtyDaysAgoDateKey = getShanghaiDateKey(
+        new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
       );
       const [recentUrlRes, todayRowsRes, todayStatRow] = await Promise.all([
         d1.query<{ source_url: string; date_key: string }>(
           `SELECT source_url, date_key
            FROM signal_items
            WHERE date_key >= ?1`,
-          [ninetyDaysAgoDateKey]
+          [thirtyDaysAgoDateKey]
         ),
         d1.query<D1SignalRow>(
           `SELECT * FROM signal_items WHERE date_key = ?1`,
@@ -1273,8 +1299,10 @@ async function main() {
     await executeGroupedStatementsInBatches(d1, upsertGroups);
   }
 
-  // 顺手补全库内缺少多语种字段的历史记录
-  const backfilledCount = await backfillMissingTranslations(d1);
+  // 增量补全近 7 天缺少多语种字段的记录（全量历史补录通过 --backfill-only 手动触发）
+  const backfilledCount = await backfillMissingTranslations(d1, {
+    recentDays: 7,
+  });
 
   const todayAllRes = await d1.query<D1SignalRow>(
     `SELECT * FROM signal_items WHERE date_key = ?1 ORDER BY score DESC`,
@@ -1343,7 +1371,11 @@ async function main() {
     existingTodayStat?.static_deployed_at ?? null;
 
   if (contentChanged) {
-    await backfillSignalMetadataAndHubStats(d1, { fullScan: false });
+    // Corpus snapshot is refreshed once below AFTER daily_stats upsert so latestDateKey includes today
+    await backfillSignalMetadataAndHubStats(d1, {
+      fullScan: false,
+      refreshCorpusSnapshot: false,
+    });
   }
 
   // Orthogonal timestamps:

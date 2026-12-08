@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Mail } from "lucide-preact";
 import type { Locale } from "@/i18n/config";
 import type { NewsletterIslandCopy } from "@/i18n/island-copy";
@@ -33,9 +33,30 @@ export function NewsletterCard({
 }) {
   const [emailInput, setEmailInput] = useState("");
   const [honeypot, setHoneypot] = useState("");
+  const [turnstileActivated, setTurnstileActivated] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [status, setStatus] = useState<SubscribeUiStatus>("idle");
+  const tokenWaiterRef = useRef<((tok: string) => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tokenWaiterRef.current) {
+        const resolve = tokenWaiterRef.current;
+        tokenWaiterRef.current = null;
+        resolve("");
+      }
+    };
+  }, []);
+
+  const handleTurnstileTokenChange = (tok: string) => {
+    setTurnstileToken(tok);
+    if (tok && tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve(tok);
+    }
+  };
 
   const handleSubmit = async (e: JSX.TargetedEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -43,6 +64,23 @@ export function NewsletterCard({
     if (!trimmed || status === "submitting") return;
 
     setStatus("submitting");
+    let effectiveToken = turnstileToken;
+    if (turnstileSiteKey?.trim() && !effectiveToken) {
+      setTurnstileActivated(true);
+      effectiveToken = await new Promise<string>((resolve) => {
+        const timer = setTimeout(() => {
+          if (tokenWaiterRef.current) {
+            tokenWaiterRef.current = null;
+            resolve("");
+          }
+        }, 3500);
+        tokenWaiterRef.current = (tok: string) => {
+          clearTimeout(timer);
+          resolve(tok);
+        };
+      });
+    }
+
     try {
       const res = await fetch("/api/newsletter/subscribe", {
         method: "POST",
@@ -51,7 +89,7 @@ export function NewsletterCard({
           email: trimmed,
           locale,
           website: honeypot,
-          ...(turnstileToken ? { turnstileToken } : {}),
+          ...(effectiveToken ? { turnstileToken: effectiveToken } : {}),
         }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -195,7 +233,9 @@ export function NewsletterCard({
                 required
                 disabled={status === "submitting"}
                 value={emailInput}
+                onFocus={() => setTurnstileActivated(true)}
                 onInput={(e) => {
+                  setTurnstileActivated(true);
                   setEmailInput(e.currentTarget.value);
                   if (
                     status === "error" ||
@@ -227,9 +267,9 @@ export function NewsletterCard({
             <TurnstileField
               siteKey={turnstileSiteKey}
               action="newsletter_subscribe"
-              active={emailInput.trim().length > 0}
+              active={turnstileActivated || emailInput.trim().length > 0}
               resetNonce={turnstileResetNonce}
-              onTokenChange={setTurnstileToken}
+              onTokenChange={handleTurnstileTokenChange}
             />
             {status === "rate_limited" && (
               <p className="text-[11px] text-amber-700 dark:text-amber-400">

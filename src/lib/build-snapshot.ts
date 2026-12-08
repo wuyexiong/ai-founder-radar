@@ -17,6 +17,7 @@ import {
   getLocalRawRecords,
   HUB_DISPLAY_ITEMS_LIMIT,
   type HubDirectory,
+  type IndexableSignalEntry,
   type RadarPagePayload,
   type RadarStorageMode,
   type RawSignalRecord,
@@ -24,10 +25,20 @@ import {
   resolveLocalizedSummary,
   selectBalancedDailyRows,
   selectWeeklyRevenueLeaders,
+  SITEMAP_SIGNALS_LIMIT,
   WORKER_DAILY_DISPLAY_ITEMS_LIMIT,
 } from "@/lib/signals-repo";
+import {
+  buildSitemapShardEntriesFromData,
+  buildSitemapShardsFromData,
+  type SitemapEntry,
+  type SitemapShardDescriptor,
+} from "@/lib/sitemaps";
+import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
 import type {
+  DailyOverview,
   RadarDataset,
+  SignalItem,
   SourcePlatform,
   SummaryTranslations,
 } from "@/types/signal";
@@ -67,6 +78,8 @@ export interface BuildSnapshotData {
   hubDirectory: HubDirectory;
   homeItemIds: string[];
   weeklyRevenueLeaderIds: string[];
+  recentSignalIds?: string[];
+  indexableSignals?: IndexableSignalEntry[];
   topicItemIds: Partial<Record<TopicSlug, string[]>>;
   sourceItemIds: Partial<Record<SourcePlatform, string[]>>;
   signalsById: Record<string, RawSignalRecord>;
@@ -162,6 +175,29 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
   }
   sourceStats.sort((a, b) => b.count - a.count);
 
+  const recentSlice = [...localRecords]
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
+    .slice(0, 50);
+  recentSlice.forEach(remember);
+
+  const indexableSignals: IndexableSignalEntry[] = localRecords
+    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 6.3)
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
+    .slice(0, SITEMAP_SIGNALS_LIMIT)
+    .map((rec) => ({
+      id: rec.id,
+      slug:
+        rec.seoSlug?.trim() ||
+        buildSignalSeoSlug({
+          id: rec.id,
+          enTitle: rec.translations?.en?.title,
+          titleOrig: rec.titleOrig,
+          metricsBadge: rec.translations?.en?.metricsBadge ?? rec.metricsBadge,
+        }),
+      dateKey: rec.dateKey,
+      score: rec.score,
+    }));
+
   return {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -182,6 +218,8 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
     },
     homeItemIds: homeBalanced.map((r) => r.id),
     weeklyRevenueLeaderIds: weeklyLeaderIds,
+    recentSignalIds: recentSlice.map((r) => r.id),
+    indexableSignals,
     topicItemIds,
     sourceItemIds,
     signalsById,
@@ -338,4 +376,90 @@ export function getSnapshotSourceHubPayload(
     matchedRecords,
     totalCorpusCount: stat?.count,
   });
+}
+
+export function getSnapshotIndexableSignals(): IndexableSignalEntry[] {
+  const snap = loadBuildSnapshot();
+  if (Array.isArray(snap.indexableSignals) && snap.indexableSignals.length > 0) {
+    return snap.indexableSignals;
+  }
+  return Object.values(snap.signalsById)
+    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 6.3)
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
+    .slice(0, SITEMAP_SIGNALS_LIMIT)
+    .map((rec) => ({
+      id: rec.id,
+      slug:
+        rec.seoSlug?.trim() ||
+        buildSignalSeoSlug({
+          id: rec.id,
+          enTitle: rec.translations?.en?.title,
+          titleOrig: rec.titleOrig,
+          metricsBadge: rec.translations?.en?.metricsBadge ?? rec.metricsBadge,
+        }),
+      dateKey: rec.dateKey,
+      score: rec.score,
+    }));
+}
+
+export function getSnapshotSitemapShards(): SitemapShardDescriptor[] {
+  const snap = loadBuildSnapshot();
+  return buildSitemapShardsFromData({
+    dates: snap.availableDates,
+    hubIndex: snap.hubDirectory,
+    indexableSignals: getSnapshotIndexableSignals(),
+  });
+}
+
+export function getSnapshotSitemapShardEntries(
+  rawShard: string,
+  siteUrl: string
+): SitemapEntry[] | null {
+  const snap = loadBuildSnapshot();
+  return buildSitemapShardEntriesFromData({
+    rawShard,
+    siteUrl,
+    dates: snap.availableDates,
+    hubIndex: snap.hubDirectory,
+    indexableSignals: getSnapshotIndexableSignals(),
+  });
+}
+
+export function getSnapshotRecentFeedData(
+  locale: Locale,
+  limit = 50
+): {
+  latestDateKey: string;
+  availableDates: string[];
+  hubDirectory: HubDirectory;
+  overview: DailyOverview;
+  items: SignalItem[];
+} {
+  const snap = loadBuildSnapshot();
+  const capped = Math.max(1, Math.min(200, Math.floor(limit)));
+  const recentRaw =
+    Array.isArray(snap.recentSignalIds) && snap.recentSignalIds.length > 0
+      ? hydrateRecordsById(snap, snap.recentSignalIds).slice(0, capped)
+      : Object.values(snap.signalsById)
+          .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
+          .slice(0, capped);
+
+  return {
+    latestDateKey: snap.activeDate,
+    availableDates: snap.availableDates,
+    hubDirectory: snap.hubDirectory,
+    overview: {
+      dateKey: snap.overview.dateKey,
+      scannedCount: snap.overview.scannedCount,
+      selectedCount: snap.overview.selectedCount,
+      estimatedReadMinutes: snap.overview.estimatedReadMinutes,
+      summaryNote: resolveLocalizedSummary(
+        snap.overview.summaryNote,
+        snap.overview.summaryTranslations,
+        locale,
+        snap.overview.selectedCount
+      ),
+    },
+    items: recentRaw.map((r) => resolveLocalizedSignal(r, locale)),
+  };
 }

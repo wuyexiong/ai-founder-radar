@@ -149,22 +149,26 @@ export function buildSignalFtsColumns(
   };
 }
 
-function wrapFtsPrefixPhrase(token: string): string {
+function wrapFtsPhrase(token: string, usePrefix: boolean): string {
   const escaped = token.replace(/"/g, '""');
-  return `"${escaped}"*`;
+  return usePrefix ? `"${escaped}"*` : `"${escaped}"`;
 }
 
 /**
- * Builds a syntax-error-proof SQLite FTS5 `MATCH` expression.
- * Returns `null` when the cleaned input yields 0 meaningful tokens (e.g. `"$$"`, `"... "`),
- * allowing callers to short-circuit and return `[]` with 0 DB queries.
+ * Builds a syntax-error-proof SQLite FTS5 `MATCH` expression:
+ * - Returns `null` when the cleaned input yields 0 meaningful tokens (e.g. `"$$"`, `"... "`),
+ *   allowing callers to short-circuit and return `[]` with 0 DB queries;
+ * - Uses exact matching on 2-char CJK bigrams (avoiding pointless FTS5 prefix range scans) and
+ *   on standalone 2-char ASCII terms like `"ai"` / `"go"` (preventing ~80%-corpus wildcard
+ *   blowups), while preserving prefix `*` for `>= 3`-char Latin/symbol terms, 1-char CJK
+ *   fallbacks (`"股"*`), and CJK-adjacent ASCII prefixes (`"A股"` -> `"a"* "股"*`, `"3D打印"` -> `"3d"* "打印"`).
  */
 export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
   const trimmed = rawQuery.trim();
   if (!trimmed) return null;
 
   const seen = new Set<string>();
-  const tokens: string[] = [];
+  const tokens: Array<{ value: string; prefix: boolean }> = [];
 
   for (const match of trimmed.matchAll(
     /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]+|[A-Za-z0-9$+#@_]+/g
@@ -177,7 +181,9 @@ export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
       for (const part of cjkParts) {
         if (!seen.has(part)) {
           seen.add(part);
-          tokens.push(part);
+          // 2-char CJK bigrams match exact space-delimited tokens in `cjk_bigrams`;
+          // 1-char CJK fallback (e.g. "股" in "A股") needs prefix "*" to match bigrams starting with it.
+          tokens.push({ value: part, prefix: part.length < 2 });
           if (tokens.length >= MAX_FTS_QUERY_TOKENS) break;
         }
       }
@@ -185,7 +191,15 @@ export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
       const lowered = rawToken.toLowerCase();
       if (!seen.has(lowered)) {
         seen.add(lowered);
-        tokens.push(lowered);
+        const startIdx = match.index ?? 0;
+        const endIdx = startIdx + rawToken.length;
+        const adjacentToCjk =
+          (startIdx > 0 && CJK_CHAR_TEST_RE.test(trimmed[startIdx - 1]!)) ||
+          (endIdx < trimmed.length && CJK_CHAR_TEST_RE.test(trimmed[endIdx]!));
+        tokens.push({
+          value: lowered,
+          prefix: lowered.length >= 3 || adjacentToCjk,
+        });
       }
     }
 
@@ -196,5 +210,5 @@ export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
     return null;
   }
 
-  return tokens.map(wrapFtsPrefixPhrase).join(" ");
+  return tokens.map((t) => wrapFtsPhrase(t.value, t.prefix)).join(" ");
 }

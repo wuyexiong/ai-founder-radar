@@ -17,3 +17,51 @@
 
 /icon.svg
   Cache-Control: public, max-age=86400, s-maxage=2592000
+
+/sitemap.xml
+  Content-Type: application/xml; charset=utf-8
+
+/sitemaps/*
+  Content-Type: application/xml; charset=utf-8
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+
+/en/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/zh/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/zh-TW/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/ja/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/en/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+
+/zh/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+
+/zh-TW/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+
+/ja/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+
+/en/feed.xml
+  Content-Type: application/rss+xml; charset=utf-8
+
+/zh/feed.xml
+  Content-Type: application/rss+xml; charset=utf-8
+
+/zh-TW/feed.xml
+  Content-Type: application/rss+xml; charset=utf-8
+
+/ja/feed.xml
+  Content-Type: application/rss+xml; charset=utf-8
