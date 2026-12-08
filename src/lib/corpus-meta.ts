@@ -13,6 +13,7 @@ export interface CorpusHubTopicStat {
   count: number;
   revenueCount: number;
   lastModifiedDate: string;
+  avgScore?: number;
 }
 
 export interface CorpusHubSourceStat {
@@ -20,6 +21,7 @@ export interface CorpusHubSourceStat {
   count: number;
   revenueCount: number;
   lastModifiedDate: string;
+  avgScore?: number;
 }
 
 export interface CorpusHubDirectory {
@@ -39,10 +41,35 @@ export interface CorpusRuntimeSnapshot {
   corpusSize: number;
   /** Exact signal counts grouped by numeric score string (e.g. "9.2": 14, "8": 48) */
   scoreBuckets: Record<string, number>;
+  /** Exact rounded corpus-wide average score derived offline from scoreBuckets */
+  corpusAvgScore?: number;
   latestDateKey: string;
   availableDates: string[];
   hubDirectory: CorpusHubDirectory;
   sitemapShardSummary: CorpusSitemapShardSummary;
+}
+
+function normalizeOptionalAvgScore(raw: unknown): number | undefined {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0 || num > 10) return undefined;
+  return Math.round(num * 10) / 10;
+}
+
+export function computeCorpusAvgScoreFromBuckets(
+  scoreBuckets: Record<string, number>
+): number | undefined {
+  let weightedSum = 0;
+  let total = 0;
+  for (const [rawScore, rawCount] of Object.entries(scoreBuckets)) {
+    const score = Number(rawScore);
+    const cnt = Math.floor(Number(rawCount));
+    if (Number.isFinite(score) && Number.isFinite(cnt) && cnt > 0) {
+      weightedSum += score * cnt;
+      total += cnt;
+    }
+  }
+  if (total === 0) return undefined;
+  return Math.round((weightedSum / total) * 10) / 10;
 }
 
 export interface ComputedScorePercentile {
@@ -119,11 +146,13 @@ export function parseCorpusRuntimeSnapshot(
       if (!isValidTopicSlug(slug) || !Number.isFinite(count) || count <= 0) {
         continue;
       }
+      const avgScore = normalizeOptionalAvgScore(e.avgScore);
       topics.push({
         slug,
         count,
         revenueCount: Math.max(0, Math.floor(Number(e.revenueCount ?? 0))),
         lastModifiedDate: String(e.lastModifiedDate ?? ""),
+        ...(avgScore !== undefined ? { avgScore } : {}),
       });
     }
   }
@@ -143,11 +172,13 @@ export function parseCorpusRuntimeSnapshot(
       ) {
         continue;
       }
+      const avgScore = normalizeOptionalAvgScore(e.avgScore);
       sources.push({
         platform,
         count,
         revenueCount: Math.max(0, Math.floor(Number(e.revenueCount ?? 0))),
         lastModifiedDate: String(e.lastModifiedDate ?? ""),
+        ...(avgScore !== undefined ? { avgScore } : {}),
       });
     }
   }
@@ -169,6 +200,10 @@ export function parseCorpusRuntimeSnapshot(
     ? rawSitemap.shardDates.map((d) => String(d ?? ""))
     : [];
 
+  const corpusAvgScore =
+    normalizeOptionalAvgScore(obj.corpusAvgScore) ??
+    computeCorpusAvgScoreFromBuckets(scoreBuckets);
+
   return {
     version: 1,
     updatedAt:
@@ -177,6 +212,7 @@ export function parseCorpusRuntimeSnapshot(
         : new Date().toISOString(),
     corpusSize,
     scoreBuckets,
+    ...(corpusAvgScore !== undefined ? { corpusAvgScore } : {}),
     latestDateKey,
     availableDates,
     hubDirectory: { topics, sources },

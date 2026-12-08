@@ -1,11 +1,4 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import {
-  ArrowUpRight,
-  Bookmark,
-  Check,
-  Copy,
-  ExternalLink,
-} from "lucide-preact";
 import { buildLocalePath, type Locale } from "@/i18n/config";
 import type { DetailActionsIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
@@ -25,7 +18,7 @@ import {
 } from "@/lib/utils";
 import type { SignalItem } from "@/types/signal";
 import { SignalCard } from "./SignalCard";
-import { XBrandIcon } from "./XBrandIcon";
+import { CardIcon } from "./SignalCardIcons";
 
 const DETAIL_BOOKMARKS_SYNC_EVENT = "afr:detail-bookmarks-sync";
 
@@ -246,7 +239,7 @@ export function SignalDetailActions({
           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-600 dark:bg-blue-600 dark:hover:bg-blue-500"
         >
           <span>{copy.visitProductCta}</span>
-          <ArrowUpRight className="h-4 w-4" />
+          <CardIcon name="arrow-up-right" className="h-4 w-4" />
         </a>
       )}
 
@@ -273,7 +266,7 @@ export function SignalDetailActions({
           )}
         >
           <span>{copy.viewOriginalCta}</span>
-          <ExternalLink className="h-3.5 w-3.5" />
+          <CardIcon name="external-link" className="h-3.5 w-3.5" />
         </a>
       )}
 
@@ -292,7 +285,7 @@ export function SignalDetailActions({
         }}
         className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-900 bg-slate-900 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 cursor-pointer dark:border-slate-100 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"
       >
-        <XBrandIcon className="h-3.5 w-3.5" />
+        <CardIcon name="x" className="h-3.5 w-3.5" />
         <span>{copy.shareXCta}</span>
       </button>
 
@@ -307,9 +300,9 @@ export function SignalDetailActions({
         )}
       >
         {copied ? (
-          <Check className="h-3.5 w-3.5" />
+          <CardIcon name="check" className="h-3.5 w-3.5" />
         ) : (
-          <Copy className="h-3.5 w-3.5" />
+          <CardIcon name="copy" className="h-3.5 w-3.5" />
         )}
         <span>{copied ? copy.card.copiedBrief : copy.copyShareCta}</span>
       </button>
@@ -324,7 +317,8 @@ export function SignalDetailActions({
             : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200"
         )}
       >
-        <Bookmark
+        <CardIcon
+          name="bookmark"
           className={cn("h-3.5 w-3.5", isBookmarked && "fill-current")}
         />
         <span>{isBookmarked ? copy.card.saved : copy.card.save}</span>

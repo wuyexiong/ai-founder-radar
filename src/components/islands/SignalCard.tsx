@@ -1,14 +1,5 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import {
-  ArrowUpRight,
-  Bookmark,
-  Calendar,
-  Check,
-  Copy,
-  ExternalLink,
-  Flame,
-} from "lucide-preact";
 import type { Locale } from "@/i18n/config";
 import { type CardIslandCopy, formatTpl } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
@@ -28,7 +19,7 @@ import type {
   SignalItem,
   SourcePlatform,
 } from "@/types/signal";
-import { XBrandIcon } from "./XBrandIcon";
+import { CardIcon } from "./SignalCardIcons";
 
 export const PLATFORM_META: Record<
   SourcePlatform,
@@ -306,7 +297,7 @@ export function SignalCard({
               href={hubDateHref}
               className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
             >
-              <Calendar className="h-3 w-3" />
+              <CardIcon name="calendar" className="h-3 w-3" />
               {item.dateKey}
             </a>
           )}
@@ -315,7 +306,7 @@ export function SignalCard({
               href={archivedDateHref}
               className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
             >
-              <Calendar className="h-3 w-3" />
+              <CardIcon name="calendar" className="h-3 w-3" />
               {formatTpl(copy.archivedFromTpl, item.dateKey)}
             </a>
           )}
@@ -347,9 +338,9 @@ export function SignalCard({
             )}
           >
             {isTopPick && (
-              <Flame
+              <CardIcon
+                name="flame"
                 className="h-3 w-3 shrink-0 text-orange-500 dark:text-orange-400"
-                aria-hidden="true"
               />
             )}
             <span>{scoreText}</span>
@@ -461,9 +452,9 @@ export function SignalCard({
                 className="inline-flex items-center gap-0.5 rounded-full border border-blue-200/80 bg-blue-50/55 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100/70 hover:text-blue-800 dark:border-blue-500/30 dark:bg-blue-950/35 dark:text-blue-300 dark:hover:border-blue-400/50 dark:hover:bg-blue-950/60 dark:hover:text-blue-200"
               >
                 <span>{topicCopy.shortLabel}</span>
-                <ArrowUpRight
+                <CardIcon
+                  name="arrow-up-right"
                   className="h-3 w-3 opacity-75"
-                  aria-hidden="true"
                 />
               </a>
             );
@@ -488,7 +479,7 @@ export function SignalCard({
             title={copy.shareXTooltip}
             className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-white"
           >
-            <XBrandIcon className="h-3.5 w-3.5" />
+            <CardIcon name="x" className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -505,11 +496,11 @@ export function SignalCard({
           >
             {copied ? (
               <>
-                <Check className="h-3.5 w-3.5 shrink-0" />
+                <CardIcon name="check" className="h-3.5 w-3.5 shrink-0" />
                 <span>{copy.copiedBrief}</span>
               </>
             ) : (
-              <Copy className="h-3.5 w-3.5" />
+              <CardIcon name="copy" className="h-3.5 w-3.5" />
             )}
           </button>
 
@@ -526,7 +517,8 @@ export function SignalCard({
                 : "text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             )}
           >
-            <Bookmark
+            <CardIcon
+              name="bookmark"
               className={cn("h-3.5 w-3.5", isBookmarked && "fill-current")}
             />
           </button>
@@ -550,7 +542,7 @@ export function SignalCard({
                 className="ml-0.5 inline-flex h-7 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <span>{copy.viewSource}</span>
-                <ExternalLink className="h-3 w-3 opacity-80" />
+                <CardIcon name="external-link" className="h-3 w-3 opacity-80" />
               </a>
 
               <a
@@ -570,7 +562,7 @@ export function SignalCard({
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-blue-200/95 bg-blue-50/75 px-2.5 text-xs font-semibold text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100/80 hover:text-blue-800 dark:border-blue-500/35 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:border-blue-400/50 dark:hover:bg-blue-950/65 dark:hover:text-blue-200"
               >
                 <span>{copy.visitProduct}</span>
-                <ArrowUpRight className="h-3.5 w-3.5" />
+                <CardIcon name="arrow-up-right" className="h-3.5 w-3.5" />
               </a>
             </>
           ) : (
@@ -591,7 +583,7 @@ export function SignalCard({
               className="ml-0.5 inline-flex h-7 items-center gap-1 rounded-md border border-slate-200/95 bg-slate-50/90 px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/80 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800/85 dark:text-slate-200 dark:hover:border-blue-500/50 dark:hover:bg-blue-950/45 dark:hover:text-blue-300"
             >
               <span>{productUrl ? copy.visitProduct : copy.viewSource}</span>
-              <ExternalLink className="h-3.5 w-3.5" />
+              <CardIcon name="external-link" className="h-3.5 w-3.5" />
             </a>
           )}
         </div>

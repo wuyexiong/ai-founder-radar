@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import localDatasetRaw from "@/data/local-signals.json";
 import { getDictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/i18n/config";
+import {
+  getLocalDataset,
+  getLocalRawRecords,
+} from "@/lib/local-fallback-dataset";
 import {
   getSourceCopy,
   getTopicCopy,
@@ -14,7 +17,6 @@ import {
 } from "@/lib/seo-taxonomy";
 import {
   buildHubPayloadFromMatchedRecords,
-  getLocalRawRecords,
   HUB_DISPLAY_ITEMS_LIMIT,
   type HubDirectory,
   type IndexableSignalEntry,
@@ -37,13 +39,12 @@ import {
 import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
 import type {
   DailyOverview,
-  RadarDataset,
   SignalItem,
   SourcePlatform,
   SummaryTranslations,
 } from "@/types/signal";
 
-const localDataset = localDatasetRaw as RadarDataset;
+const localDataset = getLocalDataset();
 
 export const BUILD_SNAPSHOT_PATH = ".cache/build-snapshot.json";
 export const SYNC_OUTCOME_PATH = ".cache/sync-outcome.json";

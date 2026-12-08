@@ -49,6 +49,8 @@ import {
 } from "@/lib/theme";
 import { cn, formatHeaderArchiveDate } from "@/lib/utils";
 
+export const HEADER_SSR_ARCHIVE_DATE_LIMIT = 30;
+
 function persistLocaleCookie(nextLocale: Locale): void {
   if (typeof document === "undefined") return;
   const secureAttr =
@@ -337,15 +339,27 @@ export function HeaderControls({
   };
 
   const archiveMonths = useMemo(() => {
+    const renderedDates = datePickerOpen
+      ? availableDates
+      : availableDates.slice(0, HEADER_SSR_ARCHIVE_DATE_LIMIT);
+    const shouldAppendActive =
+      !datePickerOpen &&
+      Boolean(activeDate) &&
+      availableDates.includes(activeDate) &&
+      !renderedDates.includes(activeDate);
+    const effectiveDates = shouldAppendActive
+      ? [...renderedDates, activeDate]
+      : renderedDates;
+
     const groups = new Map<string, string[]>();
-    for (const d of availableDates) {
+    for (const d of effectiveDates) {
       const month = d.slice(0, 7);
       const list = groups.get(month);
       if (list) list.push(d);
       else groups.set(month, [d]);
     }
     return Array.from(groups.entries());
-  }, [availableDates]);
+  }, [availableDates, activeDate, datePickerOpen]);
 
   const formattedHeaderDate = showDatePicker
     ? formatHeaderArchiveDate(activeDate, latestDate)

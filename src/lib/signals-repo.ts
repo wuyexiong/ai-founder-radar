@@ -1,4 +1,3 @@
-import localDatasetRaw from "@/data/local-signals.json";
 import {
   type D1Executor,
   type D1ScalarParam,
@@ -49,7 +48,6 @@ import type {
   IndieToolItem,
   LocalizedSignalFields,
   MetricType,
-  RadarDataset,
   SignalCategory,
   SignalItem,
   SignalTranslations,
@@ -57,7 +55,18 @@ import type {
   SummaryTranslations,
 } from "@/types/signal";
 
-const localDataset = localDatasetRaw as RadarDataset;
+export { getLocalRawRecords } from "@/lib/local-fallback-dataset";
+
+let cachedLocalFallbackMod:
+  | typeof import("@/lib/local-fallback-dataset")
+  | null = null;
+
+async function loadLocalFallbackModule() {
+  if (!cachedLocalFallbackMod) {
+    cachedLocalFallbackMod = await import("@/lib/local-fallback-dataset");
+  }
+  return cachedLocalFallbackMod;
+}
 
 export const DEGRADED_RESPONSE_HEADER = "X-Radar-Degraded";
 
@@ -89,6 +98,7 @@ export interface ActiveTopicStat {
   count: number;
   revenueCount: number;
   lastModifiedDate: string;
+  avgScore?: number;
 }
 
 export interface ActiveSourceStat {
@@ -96,6 +106,7 @@ export interface ActiveSourceStat {
   count: number;
   revenueCount: number;
   lastModifiedDate: string;
+  avgScore?: number;
 }
 
 export interface HubDirectory {
@@ -1003,21 +1014,6 @@ export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
   return orderedRows.filter((row) => pickedIds.has(row.id));
 }
 
-export function getLocalRawRecords(): RawSignalRecord[] {
-  return [...localDataset.items]
-    .sort((a, b) => {
-      if (a.dateKey !== b.dateKey) {
-        return b.dateKey.localeCompare(a.dateKey);
-      }
-      return b.score - a.score;
-    })
-    .map((item) => ({
-      ...item,
-      topics: matchCanonicalTopics(item),
-      publishedAt: item.publishedAt,
-    }));
-}
-
 function aggregateHubDirectoryFromLocalRecords(
   records: readonly RawSignalRecord[]
 ): HubDirectory {
@@ -1149,8 +1145,10 @@ export async function getSeoHubIndexWithStatus(
           // Fall through to local fallback (marked degraded below)
         }
       }
+      const { getLocalRawRecords: loadRecords } =
+        await loadLocalFallbackModule();
       return {
-        data: aggregateHubDirectoryFromLocalRecords(getLocalRawRecords()),
+        data: aggregateHubDirectoryFromLocalRecords(loadRecords()),
         degraded: d1Configured,
       };
     },
@@ -1217,8 +1215,9 @@ export async function getAllAvailableDatesWithStatus(
           // Fall through to local fallback (marked degraded below)
         }
       }
+      const { getLocalDataset } = await loadLocalFallbackModule();
       return {
-        data: localDataset.overviews.map((o) => o.dateKey),
+        data: getLocalDataset().overviews.map((o) => o.dateKey),
         degraded: d1Configured,
       };
     },
@@ -1257,7 +1256,8 @@ export async function getLatestDailyOverviewWithStatus(
           // Fall through to local fallback (marked degraded below)
         }
       }
-      const fallback = localDataset.overviews[0];
+      const { getLocalDataset } = await loadLocalFallbackModule();
+      const fallback = getLocalDataset().overviews[0];
       return {
         raw: {
           dateKey: fallback?.dateKey ?? "2026-11-23",
@@ -1336,12 +1336,14 @@ export async function getRecentLocalizedSignals(
         return { latestDateKey, items, degraded: false };
       }
     } catch {
-      const localRecs = getLocalRawRecords().slice(0, cappedLimit);
+      const { getLocalDataset, getLocalRawRecords: loadRecords } =
+        await loadLocalFallbackModule();
+      const localRecs = loadRecords().slice(0, cappedLimit);
       const items = localRecs.map((r) => resolveLocalizedSignal(r, locale));
       return {
         latestDateKey:
           items[0]?.dateKey ??
-          localDataset.overviews[0]?.dateKey ??
+          getLocalDataset().overviews[0]?.dateKey ??
           "2026-11-23",
         items,
         degraded: true,
@@ -1349,11 +1351,15 @@ export async function getRecentLocalizedSignals(
     }
   }
 
-  const localRecs = getLocalRawRecords().slice(0, cappedLimit);
+  const { getLocalDataset, getLocalRawRecords: loadRecords } =
+    await loadLocalFallbackModule();
+  const localRecs = loadRecords().slice(0, cappedLimit);
   const items = localRecs.map((r) => resolveLocalizedSignal(r, locale));
   return {
     latestDateKey:
-      items[0]?.dateKey ?? localDataset.overviews[0]?.dateKey ?? "2026-11-23",
+      items[0]?.dateKey ??
+      getLocalDataset().overviews[0]?.dateKey ??
+      "2026-11-23",
     items,
     degraded: true,
   };
@@ -1401,13 +1407,16 @@ export function selectWeeklyRevenueLeaders(
     .map((rec) => resolveLocalizedSignal(rec, locale));
 }
 
-function buildLocalRadarFallbackPayload(
+async function buildLocalRadarFallbackPayload(
   locale: Locale,
   requestedDate: string | undefined,
   isArchiveRoute: boolean
-): RadarPagePayload | null {
+): Promise<RadarPagePayload | null> {
   const dict = getDictionary(locale);
-  const localRecords = getLocalRawRecords();
+  const { getLocalDataset, getLocalRawRecords: loadRecords } =
+    await loadLocalFallbackModule();
+  const localDataset = getLocalDataset();
+  const localRecords = loadRecords();
   const availableDates = localDataset.overviews.map((o) => o.dateKey);
 
   if (isArchiveRoute && requestedDate && !availableDates.includes(requestedDate)) {
@@ -1596,7 +1605,7 @@ export async function resolveDailyArchivePayload(
         "[AI Founder Radar] D1 daily archive query failed:",
         err instanceof Error ? err.message : String(err)
       );
-      const localFallback = buildLocalRadarFallbackPayload(
+      const localFallback = await buildLocalRadarFallbackPayload(
         locale,
         requestedDate,
         true
@@ -1608,7 +1617,7 @@ export async function resolveDailyArchivePayload(
     }
   }
 
-  const localFallback = buildLocalRadarFallbackPayload(
+  const localFallback = await buildLocalRadarFallbackPayload(
     locale,
     requestedDate,
     true
@@ -1783,8 +1792,11 @@ export async function getRadarPayload(
   }
 
   return (
-    buildLocalRadarFallbackPayload(locale, requestedDate, isArchiveRoute) ??
-    buildLocalRadarFallbackPayload(locale, undefined, false)!
+    (await buildLocalRadarFallbackPayload(
+      locale,
+      requestedDate,
+      isArchiveRoute
+    )) ?? (await buildLocalRadarFallbackPayload(locale, undefined, false))!
   );
 }
 
@@ -1932,11 +1944,13 @@ export async function getTopicHubPayload(
     }
   }
 
-  const localRecs = getLocalRawRecords();
+  const { getLocalDataset, getLocalRawRecords: loadRecords } =
+    await loadLocalFallbackModule();
+  const localRecs = loadRecords();
   return buildHubPayloadFromMatchedRecords({
     locale,
     storageMode: "local-fallback",
-    availableDates: localDataset.overviews.map((o) => o.dateKey),
+    availableDates: getLocalDataset().overviews.map((o) => o.dateKey),
     hubDirectory: aggregateHubDirectoryFromLocalRecords(localRecs),
     kind: "topic",
     slug,
@@ -2010,11 +2024,13 @@ export async function getSourceHubPayload(
     }
   }
 
-  const localRecs = getLocalRawRecords();
+  const { getLocalDataset, getLocalRawRecords: loadRecords } =
+    await loadLocalFallbackModule();
+  const localRecs = loadRecords();
   return buildHubPayloadFromMatchedRecords({
     locale,
     storageMode: "local-fallback",
-    availableDates: localDataset.overviews.map((o) => o.dateKey),
+    availableDates: getLocalDataset().overviews.map((o) => o.dateKey),
     hubDirectory: aggregateHubDirectoryFromLocalRecords(localRecs),
     kind: "source",
     slug: platform,
@@ -2230,9 +2246,11 @@ export async function searchSignalsCorpus(
         "[AI Founder Radar] D1 FTS5 search failed, falling back to local dataset:",
         err instanceof Error ? err.message : String(err)
       );
+      const { getLocalRawRecords: loadRecords } =
+        await loadLocalFallbackModule();
       const qLower = normalizedQuery.toLowerCase();
       const matchedLocal = sortRawRecordsForSearch(
-        getLocalRawRecords().filter((rec) =>
+        loadRecords().filter((rec) =>
           matchesRawRecordSearch(
             rec,
             qLower,
@@ -2252,9 +2270,10 @@ export async function searchSignalsCorpus(
     }
   }
 
+  const { getLocalRawRecords: loadRecords } = await loadLocalFallbackModule();
   const qLower = normalizedQuery.toLowerCase();
   const matchedLocal = sortRawRecordsForSearch(
-    getLocalRawRecords().filter((rec) =>
+    loadRecords().filter((rec) =>
       matchesRawRecordSearch(rec, qLower, params.locale, category, platform)
     )
   ).slice(0, limit);
@@ -2299,9 +2318,12 @@ export interface SitemapSignalShardSummary {
   shardDates: string[];
 }
 
-function getLocalIndexableSignalEntries(limit: number): IndexableSignalEntry[] {
+async function getLocalIndexableSignalEntries(
+  limit: number
+): Promise<IndexableSignalEntry[]> {
   const capped = Math.max(1, Math.min(SITEMAP_SIGNALS_LIMIT, Math.floor(limit)));
-  return getLocalRawRecords()
+  const { getLocalRawRecords: loadRecords } = await loadLocalFallbackModule();
+  return loadRecords()
     .filter((rec) => isValidSignalId(rec.id) && rec.score >= 6.3)
     .slice(0, capped)
     .map((rec) => ({
@@ -2433,20 +2455,18 @@ export async function getIndexableSignalEntriesSliceWithStatus(
     } catch {
       // Fall through directly to local dataset (never recurse into D1)
       return {
-        entries: getLocalIndexableSignalEntries(SITEMAP_SIGNALS_LIMIT).slice(
-          safeOffset,
-          safeOffset + safeLimit
-        ),
+        entries: (
+          await getLocalIndexableSignalEntries(SITEMAP_SIGNALS_LIMIT)
+        ).slice(safeOffset, safeOffset + safeLimit),
         degraded: true,
       };
     }
   }
 
   return {
-    entries: getLocalIndexableSignalEntries(SITEMAP_SIGNALS_LIMIT).slice(
-      safeOffset,
-      safeOffset + safeLimit
-    ),
+    entries: (
+      await getLocalIndexableSignalEntries(SITEMAP_SIGNALS_LIMIT)
+    ).slice(safeOffset, safeOffset + safeLimit),
     degraded: false,
   };
 }
@@ -2480,8 +2500,11 @@ export async function getIndexableSignalEntries(
   return getLocalIndexableSignalEntries(capped);
 }
 
-function findLocalRawSignalById(targetId: string): RawSignalRecord | null {
-  const item = localDataset.items.find((it) => it.id === targetId);
+async function findLocalRawSignalById(
+  targetId: string
+): Promise<RawSignalRecord | null> {
+  const { getLocalDataset } = await loadLocalFallbackModule();
+  const item = getLocalDataset().items.find((it) => it.id === targetId);
   if (!item) return null;
   return {
     ...item,
@@ -2551,7 +2574,7 @@ export async function resolveSignalSlugWithStatus(
         },
       };
     } catch {
-      const localMatch = findLocalRawSignalById(targetId);
+      const localMatch = await findLocalRawSignalById(targetId);
       if (localMatch) {
         return {
           status: "found",
@@ -2573,7 +2596,7 @@ export async function resolveSignalSlugWithStatus(
     }
   }
 
-  const localMatch = findLocalRawSignalById(targetId);
+  const localMatch = await findLocalRawSignalById(targetId);
   if (!localMatch) {
     return { status: "not_found", degraded: false };
   }
@@ -2628,11 +2651,13 @@ function selectRelatedFromLocalRecords(
     .map(({ rec }) => rec);
 }
 
-function buildLocalSignalDetailFallback(
+async function buildLocalSignalDetailFallback(
   locale: Locale,
   targetId: string
-): { payload: SignalDetailPayload; canonicalSlug: string } | null {
-  const localRecords = getLocalRawRecords();
+): Promise<{ payload: SignalDetailPayload; canonicalSlug: string } | null> {
+  const { getLocalDataset, getLocalRawRecords: loadRecords } =
+    await loadLocalFallbackModule();
+  const localRecords = loadRecords();
   const targetRecord = localRecords.find((r) => r.id === targetId);
   if (!targetRecord) return null;
 
@@ -2642,7 +2667,7 @@ function buildLocalSignalDetailFallback(
     localRecords
   );
   const latestDateKey =
-    localDataset.overviews[0]?.dateKey ?? targetRecord.dateKey;
+    getLocalDataset().overviews[0]?.dateKey ?? targetRecord.dateKey;
   const item = resolveLocalizedSignal(targetRecord, locale);
   const canonicalSlug = item.slug || targetRecord.id;
 
@@ -2795,6 +2820,9 @@ export async function resolveSignalDetailPayload(
       );
 
       const peerAvgScore =
+        primaryTopicHubStat?.avgScore ??
+        sourceHubStat?.avgScore ??
+        loadedMeta?.corpusAvgScore ??
         Math.round(
           (samplePeers.reduce((acc, r) => acc + r.score, 0) /
             samplePeers.length) *
@@ -2850,7 +2878,10 @@ export async function resolveSignalDetailPayload(
         "[AI Founder Radar] D1 5-in-1 signal detail batch failed:",
         err instanceof Error ? err.message : String(err)
       );
-      const localFallback = buildLocalSignalDetailFallback(locale, targetId);
+      const localFallback = await buildLocalSignalDetailFallback(
+        locale,
+        targetId
+      );
       if (!localFallback) {
         return { status: "error", degraded: true };
       }
@@ -2871,7 +2902,7 @@ export async function resolveSignalDetailPayload(
     }
   }
 
-  const localFallback = buildLocalSignalDetailFallback(locale, targetId);
+  const localFallback = await buildLocalSignalDetailFallback(locale, targetId);
   if (!localFallback) {
     return { status: "not_found", degraded: false };
   }
@@ -2916,6 +2947,7 @@ function trimSignalItemForClient(item: SignalItem, locale: Locale): SignalItem {
     ...rest,
     titleZh: locale === "zh" ? item.titleZh : "",
     titleOrig: shouldOmitTitleOrig ? "" : item.titleOrig,
+    publishedAt: "",
   };
 }
 

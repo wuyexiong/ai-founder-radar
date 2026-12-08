@@ -1,4 +1,5 @@
 ---
+import { SIGNAL_ICON_SPRITE_MARKUP } from "@/components/islands/SignalCardIcons";
 import { resolveEnvString } from "@/db/d1";
 import { HTML_LANG_MAP, type Locale } from "@/i18n/config";
 import type { PageSeoMetadata } from "@/lib/seo";
@@ -168,6 +169,7 @@ const posthogInitHtml = posthogKey
     }
   </head>
   <body>
+    <Fragment set:html={SIGNAL_ICON_SPRITE_MARKUP} />
     <slot />
 
     {
