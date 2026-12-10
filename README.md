@@ -11,10 +11,10 @@
   </p>
 
   <p>
-    <a href="https://radar.aibuildon.com"><img src="https://img.shields.io/badge/Live-radar.aibuildon.com-2563EB?style=flat-square&logo=vercel" alt="Live Site" /></a>
+    <a href="https://radar.aibuildon.com"><img src="https://img.shields.io/badge/Live-radar.aibuildon.com-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="Live Site" /></a>
     <a href="https://github.com/wuyexiong/ai-founder-radar/actions/workflows/radar-cron.yml"><img src="https://img.shields.io/github/actions/workflow/status/wuyexiong/ai-founder-radar/radar-cron.yml?branch=main&style=flat-square&label=Daily%20Sync" alt="Daily Radar Sync" /></a>
-    <img src="https://img.shields.io/badge/Next.js-15.5-000000?style=flat-square&logo=next.js" alt="Next.js 15" />
-    <img src="https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
+    <img src="https://img.shields.io/badge/Astro-6%20Hybrid-BC52EE?style=flat-square&logo=astro&logoColor=white" alt="Astro 6 Hybrid" />
+    <img src="https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers + D1" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License" /></a>
   </p>
 
@@ -33,20 +33,20 @@
 
 ## Why AI Founder Radar?
 
-Most AI newsletters drown solo builders in big-tech press releases, funding announcements, and LLM benchmark tables. **AI Founder Radar** is engineered strictly for Indie Hackers, solo founders, and product builders looking for validated demand and replicable monetization:
+Most AI newsletters drown builders in big-tech press releases, funding announcements, and LLM benchmark tables. **AI Founder Radar** is engineered strictly for Indie Hackers, solo founders, and product builders looking for validated demand and replicable monetization:
 
 1. **Zero Benchmark Fluff, Pure Commercial Signal** — Automatically filters out toy demos, unmonetized hobby repos, and big-tech incumbents to surface only profitable Micro-SaaS tools, breakout subscription apps, and high-intent user complaints.
 2. **3-Second Structured Founder Lens** — Every raw overseas post is distilled into three scannable commercial dimensions:
    - `📌 What it is`: Crisp 1-sentence breakdown of target user and exact problem solved.
    - `💵 Monetization`: Verified `$MRR` / `$ARR`, pricing tier, acquisition wedge, or valuation multiple.
    - `💡 Indie Playbook`: Actionable takeaway — replicable niche angle, unbundling opportunity, or localization moat.
-3. **Native 4-Language SEO & AI-Ready Archives** — Published simultaneously in **English (`en`)**, **Simplified Chinese (`zh`)**, **Traditional Chinese (`zh-TW`)**, and **Japanese (`ja`)**, with permanent static daily routes (`/[locale]/daily/YYYY-MM-DD`), full `hreflang` matrices, Schema.org `ItemList` JSON-LD, and automated IndexNow search indexing.
+3. **Native 4-Language SEO & AI-Ready Archives** — Published simultaneously in **English (`en`)**, **Simplified Chinese (`zh`)**, **Traditional Chinese (`zh-TW`)**, and **Japanese (`ja`)**, with permanent daily routes (`/[locale]/daily/YYYY-MM-DD`), semantic signal detail pages, Markdown twins (`.md` & `Accept: text/markdown`), `llms.txt` / `llms-full.txt`, 4-locale RSS 2.0 feeds, sharded sitemaps, and automated IndexNow indexing.
 
 ---
 
 ## 8 Primary Signal Sources
 
-Twice daily (`07:23 UTC+8` morning briefing + `23:33 PT` US late-night pre-reset supplement), the collector pipeline scans 8 complementary overseas ecosystems in parallel, deduplicates against historical and same-day URLs, and scores commercial viability (`1.0–10.0`):
+Twice daily (`07:23 UTC+8` morning briefing + `23:23 PT` US late-night pre-reset supplement), the collector pipeline scans 8 complementary overseas ecosystems in parallel, deduplicates against historical and same-day URLs, records per-source health audits (`sync_runs`), and scores commercial viability (`1.0–10.0`):
 
 | Source | Signal Category | Collection Method | Commercial Focus |
 | :--- | :--- | :--- | :--- |
@@ -61,38 +61,32 @@ Twice daily (`07:23 UTC+8` morning briefing + `23:33 PT` US late-night pre-reset
 
 ---
 
-## Automated Zero-Cost Architecture
+## Automated $0 Cloudflare Edge Architecture
 
 ```mermaid
 flowchart LR
-  Cron["⏰ GitHub Actions Cron (07:23 UTC+8 & 23:33 PT)"] --> Collectors["📡 8-Source Parallel Collectors"]
-  Collectors --> Distiller["🧠 AI Commercial Lens (EN / ZH / ZH-TW / JA)"]
-  Distiller --> DB[("🗄️ Supabase PostgreSQL (Drizzle + RLS)")]
-  DB --> Web["⚡ Vercel Next.js 15 Static ISR (10m)"]
-  DB --> Digest["📬 Resend Daily 8 AM Top 5 Digest"]
-  DB --> SEO["🔍 IndexNow & Sitemap Auto-Push"]
+  Cron["⏰ Cloudflare Cron Watchdog + GitHub Actions (07:23 UTC+8 & 23:23 PT)"] --> Collectors["📡 8-Source Parallel Collectors + sync_runs Audit"]
+  Collectors --> Distiller["🧠 Offline AI Commercial Lens (EN / ZH / ZH-TW / JA)"]
+  Distiller --> D1[("🗄️ Cloudflare D1 (SQLite + FTS5 CJK Bigrams)")]
+  D1 --> Build["🏗️ D1 Snapshot → Astro 6 Static Hot Pages + Wrangler Deploy"]
+  Build --> Edge["⚡ Cloudflare Workers Static Assets (0ms CPU) + Hono Edge Gateway"]
+  Build --> Post["🌍 Global Zone Purge · IndexNow · Resend Daily Digest"]
 ```
 
-### Tech Stack & Cloud Services
+### Tech Stack & Cloud Services ($0 Free Tier)
 
-- **Framework**: [Next.js 15](https://nextjs.org/) (App Router, Static ISR, Edge Middleware i18n, Dynamic `next/og` Images) + [React 19](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/)
-- **UI & Typography**: [Tailwind CSS v4](https://tailwindcss.com/) + [Lucide Icons](https://lucide.dev/) — Editorial Light/Dark themes, `tabular-nums` financial metrics, `⌘K` instant filter, local bookmarks
-- **Database & Security**: [Supabase](https://supabase.com/) PostgreSQL (Transaction Pooler compatible, Row-Level Security enabled on all tables) + [Drizzle ORM](https://orm.drizzle.team/) — graceful automatic fallback to [`local-signals.json`](./src/data/local-signals.json) when offline
-- **AI Distillation Engine**: Multi-provider fallback supporting [Google Gemini API](https://ai.google.dev/) (free-tier Flash-Lite / Flash rotation), OpenAI-compatible endpoints (DeepSeek / SiliconFlow), or local Apple Silicon **Rapid-MLX / Ollama** + `opencc-js` (`cn -> twp`)
-- **Hosting & Analytics**: [Vercel](https://vercel.com/) (Fluid Compute, CSP & HSTS security headers, Vercel Web Analytics) + optional PostHog, GA4, and Microsoft Clarity hooks
-- **Automation & Growth**: [GitHub Actions](https://github.com/features/actions) (zero-cost daily scheduled sync) + [Resend](https://resend.com/) (localized daily email briefing & RFC 8058 one-click unsubscribe) + [IndexNow](https://www.indexnow.org/) & Google Search Console
+- **Web & Edge Runtime**: [Astro 6](https://astro.build/) (Hybrid SSG/SSR via `@astrojs/cloudflare`) + [Preact Islands](https://preactjs.com/) (`client:idle`, ~65 KB gzip total) + [Hono](https://hono.dev/) Edge Gateway deployed on **Cloudflare Workers & Static Assets** (`0ms` Worker CPU on hot homepages & niche hubs, `< 10ms` CPU on dynamic detail/search routes).
+- **UI & Typography**: [Tailwind CSS v4](https://tailwindcss.com/) + [Lucide Preact](https://lucide.dev/) — Editorial Light/Dark themes, `tabular-nums` financial metrics, `⌘K` cross-archive FTS5 search, X Share Canvas Studio, and portable local bookmarks (Markdown / JSON export & import).
+- **Database & Full-Text Search**: [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite + `WITHOUT ROWID` `signal_topics` + `rowid`-aligned `signal_fts` FTS5 with CJK bigrams + covering sitemap indexes) — automatic offline fallback to [`local-signals.json`](./src/data/local-signals.json) when unconfigured.
+- **AI Distillation Engine (Offline Only)**: Multi-provider fallback supporting [Google Gemini API](https://ai.google.dev/) (Flash-Lite / Flash rotation), OpenAI-compatible endpoints (DeepSeek / SiliconFlow), or local Apple Silicon **Rapid-MLX / Ollama** + `opencc-js` (`cn -> twp`).
+- **Security & Analytics**: Cloudflare Turnstile anti-bot verification, salted Web Crypto SHA-256 IP sliding-window rate limits, strict CSP/HSTS headers, Cloudflare Web Analytics, and optional PostHog / GA4 / Microsoft Clarity hooks.
+- **Automation & Growth**: [GitHub Actions](https://github.com/features/actions) atomic publish pipeline + Cloudflare Cron Watchdog + [Resend](https://resend.com/) (Double Opt-In & RFC 8058 one-click unsubscribe) + [IndexNow](https://www.indexnow.org/) + webhook ops alerts (Feishu / Slack / Discord / Telegram / Bark).
 
 ---
 
 ## Getting Started in 5 Minutes
 
-### One-Click Cloud Deploy
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fwuyexiong%2Fai-founder-radar&env=DATABASE_URL&project-name=ai-founder-radar&repository-name=ai-founder-radar)
-
-### Local Development
-
-**1. Zero-Config Preview (Works immediately with zero API keys)**
+### 1. Zero-Config Local Preview (Works with zero API keys)
 
 ```bash
 git clone https://github.com/wuyexiong/ai-founder-radar.git
@@ -101,33 +95,48 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` — when `DATABASE_URL` is empty, the app automatically renders the built-in curated multilingual dataset ([`src/data/local-signals.json`](./src/data/local-signals.json)).
+Open `http://localhost:4321` — without Cloudflare D1 bindings, the app automatically renders the built-in 4-language sample corpus ([`src/data/local-signals.json`](./src/data/local-signals.json)).
 
-**2. Connect Cloud PostgreSQL & Run Live AI Sync**
+### 2. Initialize Cloudflare D1, Run Sync & Deploy
 
 ```bash
-cp .env.example .env.local
-# Fill in DATABASE_URL and GEMINI_API_KEY (or LLM_API_KEY / local MLX) in .env.local
+# Apply SQLite + FTS5 schema migrations to local or remote Cloudflare D1
+npx wrangler d1 migrations apply ai-founder-radar-db --local
+# Or for production D1:
+npx wrangler d1 migrations apply ai-founder-radar-db --remote
 
-npm run db:push         # Push Drizzle schema (with RLS) to Supabase PostgreSQL
-npm run radar:sync      # Fetch 8 global sources, distill in 4 languages & push to DB
-npm run radar:backfill  # Backfill missing en / zh-TW / ja fields for historical rows
+# Configure .env.local with CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, CF_D1_DATABASE_ID, and GEMINI_API_KEY
+npm run radar:sync          # Fetch 8 sources, distill in 4 languages, write to D1 & audit sync_runs
+npm run sync:d1-snapshot    # Pull D1 build snapshot for static hot-page prerendering
+npm run build               # Build Astro 6 Hybrid + Cloudflare Worker bundle
+npm run preview             # Local workerd preview (wrangler dev)
+npm run deploy              # Deploy to Cloudflare Workers & Static Assets
 ```
 
-### Environment Variables
+### Verification Commands
+
+```bash
+npm run cf-typegen          # Generate Worker runtime types
+npm run typecheck           # Astro + TypeScript strict check
+npm test                    # Pure offline unit tests (node:sqlite real D1 simulation)
+```
+
+### Environment Variables & Secrets
 
 | Variable | Target | Required | Description |
 | :--- | :--- | :---: | :--- |
-| `DATABASE_URL` | Vercel + GitHub Actions | **Yes** | Supabase / Neon PostgreSQL connection string (Pooler `6543` supported) |
-| `GEMINI_API_KEY` | GitHub Actions / Local | **Yes*** | Google AI Studio key for daily distillation (*or use `LLM_API_KEY` / local MLX) |
+| `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions / Local CLI | **Yes** | Cloudflare account ID for D1 HTTP API & Wrangler deploy |
+| `CLOUDFLARE_API_TOKEN` | GitHub Actions / Local CLI | **Yes** | Scoped token with Workers Scripts + D1 Edit permissions |
+| `CF_D1_DATABASE_ID` | GitHub Actions / Local CLI | **Yes** | Production Cloudflare D1 database UUID (matches `wrangler.jsonc`) |
+| `GEMINI_API_KEY` | GitHub Actions / Local | **Yes*** | Google AI Studio key for offline distillation (*or use `LLM_API_KEY` / local MLX) |
 | `LLM_API_KEY` / `LLM_BASE_URL` | GitHub Actions / Local | No | OpenAI-compatible fallback provider (e.g., DeepSeek, SiliconFlow) |
-| `NEXT_PUBLIC_SITE_URL` | Vercel | Recommended | Canonical production origin (e.g., `https://radar.aibuildon.com`) |
-| `RESEND_API_KEY` | Vercel + GitHub Actions | No | Enables welcome emails & daily 8 AM localized Top 5 newsletter delivery |
-| `RESEND_FROM_EMAIL` | Vercel + GitHub Actions | No | Verified sender address (defaults to `AI Founder Radar <digest@...>`) |
-| `REDDIT_CLIENT_ID` / `SECRET` | GitHub Actions / Local | No | Optional Reddit OAuth credentials (defaults to zero-auth mirror feed) |
-| `NEXT_PUBLIC_POSTHOG_KEY` | Vercel | No | Optional PostHog / `NEXT_PUBLIC_GA_ID` / `NEXT_PUBLIC_CLARITY_ID` analytics |
-
-> **Automated Daily Updates**: Add `DATABASE_URL` and `GEMINI_API_KEY` to your repository's **Settings → Secrets and variables → Actions**. [`.github/workflows/radar-cron.yml`](./.github/workflows/radar-cron.yml) runs automatically twice daily at `07:23 UTC+8` and `23:23 America/Los_Angeles` (DST-aware, backed by hourly quota-safe reconciliation & Vercel Cron watchdog).
+| `CF_ZONE_ID` / `CF_CACHE_PURGE_TOKEN` | GitHub Actions | Recommended | Enables post-deploy global Cloudflare Zone Cache Purge |
+| `REVALIDATE_SECRET` | Worker Secret + Actions | Recommended | Secures `/api/revalidate` & `/api/cron/watchdog` endpoints |
+| `GITHUB_DISPATCH_TOKEN` | Worker Secret | Recommended | Lets Cloudflare Cron Watchdog dispatch `radar-cron.yml` automatically |
+| `TURNSTILE_SECRET_KEY` | Worker Secret | Recommended | Server-side Cloudflare Turnstile verification for subscribe/feedback forms |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Worker Secret + Actions | No | Activates Double Opt-In confirmation emails & daily 8 AM digest |
+| `OPS_ALERT_WEBHOOK_URL` | Worker Secret + Actions | No | Sends failure & consecutive-zero source alerts to Feishu/Slack/Discord/Telegram |
+| `NEXT_PUBLIC_SITE_URL` | `wrangler.jsonc` / Actions | Recommended | Canonical production origin (e.g., `https://radar.aibuildon.com`) |
 
 ---
 

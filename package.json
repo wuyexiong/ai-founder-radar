@@ -28,7 +28,6 @@
     "hono": "^4.7.10",
     "lucide-preact": "^0.511.0",
     "opencc-js": "^1.4.2",
-    "postgres": "^3.4.5",
     "preact": "^10.26.6",
     "tailwindcss": "^4.1.7"
   },

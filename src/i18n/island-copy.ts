@@ -72,6 +72,7 @@ export interface NewsletterIslandCopy {
   newsletterSuccess: string;
   newsletterCheckInbox: string;
   newsletterPendingMailer: string;
+  newsletterRssCta: string;
   newsletterAlready: string;
   newsletterSubmitting: string;
   newsletterRateLimited: string;
@@ -259,6 +260,7 @@ export function buildNewsletterIslandCopy(
     newsletterSuccess: s.newsletterSuccess,
     newsletterCheckInbox: s.newsletterCheckInbox,
     newsletterPendingMailer: s.newsletterPendingMailer,
+    newsletterRssCta: s.newsletterRssCta,
     newsletterAlready: s.newsletterAlready,
     newsletterSubmitting: s.newsletterSubmitting,
     newsletterRateLimited: s.newsletterRateLimited,

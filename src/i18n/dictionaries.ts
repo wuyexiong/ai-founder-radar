@@ -152,6 +152,7 @@ export interface Dictionary {
     newsletterSuccess: string;
     newsletterCheckInbox: string;
     newsletterPendingMailer: string;
+    newsletterRssCta: string;
     newsletterAlready: string;
     newsletterSubmitting: string;
     newsletterRateLimited: string;
@@ -471,19 +472,20 @@ const EN_DICT: Dictionary = {
     newsletterCheckInbox:
       "📬 Almost there! Click the confirmation link sent to your inbox to activate your 8 AM digest.",
     newsletterPendingMailer:
-      "✓ Email saved as pending — confirmation mail will send once RESEND_API_KEY is configured.",
-    newsletterAlready: "✓ Already subscribed — language preference updated.",
+      "✓ You're on the early-access list! We'll send a verification email as soon as daily mail delivery opens — follow via RSS right now for zero delay.",
+    newsletterRssCta: "Subscribe via RSS Feed ↗",
+    newsletterAlready: "✓ This email is already subscribed to the daily digest.",
     newsletterSubmitting: "Saving...",
     newsletterRateLimited:
       "Too many attempts from your network. Please wait 10 minutes and try again.",
     newsletterError: "Subscription failed. Please check your email and retry.",
     newsletterLocalDemo:
-      "Local demo mode: configure DATABASE_URL in .env.local to save subscriptions.",
+      "Local demo mode: configure a Cloudflare D1 binding to save subscriptions.",
     newsletterCta: "Subscribe",
   },
   footer: {
     copyright:
-      "AI Founder Radar · High-Signal Micro-SaaS, AI & Indie Hacker Revenue Intelligence · Powered by Next.js + Drizzle + Supabase",
+      "AI Founder Radar · High-Signal Micro-SaaS, AI & Indie Hacker Revenue Intelligence · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "About & Methodology",
     privacyLabel: "Privacy Policy",
     sitemapLabel: "Sitemap",
@@ -530,7 +532,7 @@ const EN_DICT: Dictionary = {
     rateLimitedError:
       "Too many submissions from your network. Please wait 10 minutes and retry.",
     localDemoError:
-      "Local demo mode: configure DATABASE_URL in .env.local to save feedback.",
+      "Local demo mode: configure a Cloudflare D1 binding to save feedback.",
     submitError: "Failed to save feedback right now. Please try again.",
   },
   notFound: {
@@ -808,18 +810,19 @@ const ZH_DICT: Dictionary = {
     newsletterCheckInbox:
       "📬 请前往邮箱点击确认链接完成激活（未确认前不会向你发送早报）。",
     newsletterPendingMailer:
-      "✓ 邮箱已登记为待确认状态（配置 RESEND_API_KEY 后将自动发送确认激活邮件）。",
-    newsletterAlready: "✓ 该邮箱已在订阅名单中，已同步当前语言偏好。",
+      "✓ 已加入邮件早报优先候补名单！正式发信开通时将向你发送确认邮件，当前推荐直接订阅 RSS 零延迟获取更新。",
+    newsletterRssCta: "立即通过 RSS 订阅 ↗",
+    newsletterAlready: "✓ 该邮箱已在每日早报订阅名单中。",
     newsletterSubmitting: "提交中...",
     newsletterRateLimited: "当前网络提交过于频繁，请等待 10 分钟后再试。",
     newsletterError: "订阅失败，请检查邮箱格式或稍后重试。",
     newsletterLocalDemo:
-      "当前为本地样本演示模式，请在 .env.local 配置 DATABASE_URL 后启用订阅存库。",
+      "当前为本地样本演示模式，请先配置 Cloudflare D1 绑定后启用订阅存库。",
     newsletterCta: "免费订阅",
   },
   footer: {
     copyright:
-      "AI Founder Radar · 专注全球出海、AI、Micro-SaaS 与独立开发真实变现信号 · Powered by Next.js + Drizzle + Supabase",
+      "AI Founder Radar · 专注全球出海、AI、Micro-SaaS 与独立开发真实变现信号 · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "关于与算法标准",
     privacyLabel: "隐私政策",
     sitemapLabel: "网站地图",
@@ -862,7 +865,7 @@ const ZH_DICT: Dictionary = {
     tooShortError: "请至少输入 4 个字符的具体内容。",
     rateLimitedError: "当前网络提交过于频繁，请等待 10 分钟后再试。",
     localDemoError:
-      "当前为本地样本演示模式，请在 .env.local 配置 DATABASE_URL 后启用反馈入库。",
+      "当前为本地样本演示模式，请先配置 Cloudflare D1 绑定后启用反馈入库。",
     submitError: "提交失败，请检查网络或稍后重试。",
   },
   notFound: {
@@ -1140,18 +1143,19 @@ const ZH_TW_DICT: Dictionary = {
     newsletterCheckInbox:
       "📬 請前往信箱點擊確認連結完成啟用（未確認前不會向你發送早報）。",
     newsletterPendingMailer:
-      "✓ 信箱已登記為待確認狀態（設定 RESEND_API_KEY 後將自動發送確認信啟用）。",
-    newsletterAlready: "✓ 此信箱已在訂閱名單中，已同步目前語言偏好。",
+      "✓ 已加入電子報優先候補名單！正式發信開通時將寄送確認信，目前推薦直接訂閱 RSS 零延遲接收更新。",
+    newsletterRssCta: "立即透過 RSS 訂閱 ↗",
+    newsletterAlready: "✓ 此信箱已在每日早報訂閱名單中。",
     newsletterSubmitting: "送出中...",
     newsletterRateLimited: "目前網路送出過於頻繁，請等待 10 分鐘後再試。",
     newsletterError: "訂閱失敗，請檢查信箱格式或稍後再試。",
     newsletterLocalDemo:
-      "目前為本機樣本展示模式，請先於 .env.local 設定 DATABASE_URL 再啟用訂閱。",
+      "目前為本機樣本展示模式，請先設定 Cloudflare D1 綁定後啟用訂閱。",
     newsletterCta: "免費訂閱",
   },
   footer: {
     copyright:
-      "AI Founder Radar · 專注全球出海、AI、Micro-SaaS 與獨立開發真實變現信號 · Powered by Next.js + Drizzle + Supabase",
+      "AI Founder Radar · 專注全球出海、AI、Micro-SaaS 與獨立開發真實變現信號 · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "關於與演算法標準",
     privacyLabel: "隱私權政策",
     sitemapLabel: "網站地圖",
@@ -1194,7 +1198,7 @@ const ZH_TW_DICT: Dictionary = {
     tooShortError: "請至少輸入 4 個字元的具體內容。",
     rateLimitedError: "目前網路送出過於頻繁，請等待 10 分鐘後再試。",
     localDemoError:
-      "目前為本機樣本展示模式，請先於 .env.local 設定 DATABASE_URL 再啟用回饋存庫。",
+      "目前為本機樣本展示模式，請先設定 Cloudflare D1 綁定後啟用回饋存庫。",
     submitError: "送出失敗，請檢查網路連線或稍後再試。",
   },
   notFound: {
@@ -1473,19 +1477,20 @@ const JA_DICT: Dictionary = {
     newsletterCheckInbox:
       "📬 確認メールを送信しました。受信トレイ内の確認リンクをクリックして配信を有効化してください。",
     newsletterPendingMailer:
-      "✓ 確認待ちとして保存しました（RESEND_API_KEY 設定後に確認メールが送信されます）。",
-    newsletterAlready: "✓ すでに登録済みです（言語設定を更新しました）。",
+      "✓ 先行配信リストに登録しました！メール配信開始時に確認リンクをお送りします。今すぐ受け取るには RSS フィードをご活用ください。",
+    newsletterRssCta: "RSS フィードで今すぐ購読 ↗",
+    newsletterAlready: "✓ このメールアドレスはすでに購読登録済みです。",
     newsletterSubmitting: "送信中...",
     newsletterRateLimited:
       "短時間にリクエストが集中しています。10分ほど待ってから再度お試しください。",
     newsletterError: "登録に失敗しました。メールアドレスをご確認の上、再試行してください。",
     newsletterLocalDemo:
-      "ローカルデモモードです。.env.local に DATABASE_URL を設定すると購読保存が有効になります。",
+      "ローカルデモモードです。Cloudflare D1 バインディングを設定すると購読保存が有効になります。",
     newsletterCta: "無料購読",
   },
   footer: {
     copyright:
-      "AI Founder Radar · 世界のMicro-SaaS・AI・個人開発のリアルな収益シグナルを厳選 · Powered by Next.js + Drizzle + Supabase",
+      "AI Founder Radar · 世界のMicro-SaaS・AI・個人開発のリアルな収益シグナルを厳選 · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "運営・採点基準",
     privacyLabel: "プライバシーポリシー",
     sitemapLabel: "サイトマップ",
@@ -1532,7 +1537,7 @@ const JA_DICT: Dictionary = {
     rateLimitedError:
       "短時間に送信が集中しています。10分ほど待ってから再度お試しください。",
     localDemoError:
-      "ローカルデモモードです。.env.local に DATABASE_URL を設定すると保存が有効になります。",
+      "ローカルデモモードです。Cloudflare D1 バインディングを設定すると保存が有効になります。",
     submitError: "送信に失敗しました。時間をおいて再度お試しください。",
   },
   notFound: {

@@ -167,7 +167,7 @@ const EN_ABOUT: AboutDocCopy = {
   ],
   openSourceHeading: "Open-Source Stack & Community Feedback",
   openSourceBody:
-    "AI Founder Radar is released under the MIT License (Next.js 15 App Router, Drizzle ORM, Supabase PostgreSQL with Row-Level Security, GitHub Actions cron sync, and Resend). Have a high-signal source to suggest or spot an issue? Use the Feedback button in the header or open an issue on GitHub.",
+    "AI Founder Radar is released under the MIT License (Astro 6 Hybrid, Preact Islands, Hono on Cloudflare Workers & Static Assets, Cloudflare D1 SQLite with FTS5, GitHub Actions scheduled publishing, and Resend). Have a high-signal source to suggest or spot an issue? Use the Feedback button in the header or open an issue on GitHub.",
   exploreCta: "← Explore Today's Live Signals",
   privacyCta: "Read Privacy & Data Policy →",
 };
@@ -282,7 +282,7 @@ const ZH_ABOUT: AboutDocCopy = {
   ],
   openSourceHeading: "MIT 开源架构与社区共建",
   openSourceBody:
-    "本项目基于 MIT 协议完整开源（Next.js 15 App Router + Drizzle ORM + Supabase PostgreSQL 行级安全 RLS + GitHub Actions 免服务器定时采集 + Resend 早报）。如果你有值得追踪的海外信源建议或发现任何问题，欢迎点击右上角「反馈」或前往 GitHub 提交 Issue。",
+    "本项目基于 MIT 协议完整开源（Astro 6 Hybrid + Preact 轻量孤岛 + Hono 边缘网关 + Cloudflare Workers 静态托管 + Cloudflare D1 SQLite/FTS5 + GitHub Actions 原子发刊 + Resend 早报）。如果你有值得追踪的海外信源建议或发现任何问题，欢迎点击右上角「反馈」或前往 GitHub 提交 Issue。",
   exploreCta: "← 返回查看今日最新商业信号",
   privacyCta: "阅读隐私与数据透明政策 →",
 };
@@ -397,7 +397,7 @@ const ZH_TW_ABOUT: AboutDocCopy = {
   ],
   openSourceHeading: "MIT 開源架構與社群回饋",
   openSourceBody:
-    "本專案基於 MIT 授權條款完整開源（Next.js 15 App Router + Drizzle ORM + Supabase PostgreSQL RLS + GitHub Actions 自動排程 + Resend 電子報）。若有任何建議或推薦來源，歡迎點擊頂欄「回饋」或前往 GitHub 提交 Issue。",
+    "本專案基於 MIT 授權條款完整開源（Astro 6 Hybrid + Preact 輕量孤島 + Hono 邊緣閘道 + Cloudflare Workers 靜態託管 + Cloudflare D1 SQLite/FTS5 + GitHub Actions 自動排程發刊 + Resend 電子報）。若有任何建議或推薦來源，歡迎點擊頂欄「回饋」或前往 GitHub 提交 Issue。",
   exploreCta: "← 返回檢視今日最新商業信號",
   privacyCta: "閱讀隱私權與資料透明政策 →",
 };
@@ -512,7 +512,7 @@ const JA_ABOUT: AboutDocCopy = {
   ],
   openSourceHeading: "MITオープンソース設計とフィードバック",
   openSourceBody:
-    "AI Founder RadarはMITライセンスのもとオープンソースで公開されています（Next.js 15 App Router、Drizzle ORM、Supabase PostgreSQL RLS、GitHub Actions、Resend）。情報ソースの推薦や改善提案はヘッダーの「ご意見」ボタンまたはGitHub Issueよりお寄せください。",
+    "AI Founder RadarはMITライセンスのもとオープンソースで公開されています（Astro 6 Hybrid、Preact Islands、Cloudflare Workers & Static Assets上のHono、Cloudflare D1 SQLite/FTS5、GitHub Actions、Resend）。情報ソースの推薦や改善提案はヘッダーの「ご意見」ボタンまたはGitHub Issueよりお寄せください。",
   exploreCta: "← 本日の最新シグナルを見る",
   privacyCta: "プライバシーポリシーを読む →",
 };
@@ -524,7 +524,7 @@ const EN_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "Privacy Policy",
   eyebrow: "Privacy & Transparency",
   h1: "Privacy Policy & Data Handling Practices",
-  lastUpdatedLabel: "Last Updated: November 30, 2026",
+  lastUpdatedLabel: "Last Updated: December 10, 2026",
   lead:
     "AI Founder Radar is designed to be read without mandatory accounts, invasive tracking pixels, or dark patterns. Below is an exact breakdown of what stays in your browser and what minimal data is processed when you interact with optional features.",
   sections: [
@@ -536,7 +536,7 @@ const EN_PRIVACY: PrivacyDocCopy = {
       ],
       bullets: [
         "Theme Preference (localStorage: afr-theme-mode): Remembers Light, Dark, or System appearance.",
-        "Language Preference (Cookie: NEXT_LOCALE): Remembers your chosen locale (en, zh, zh-TW, ja) for clean routing.",
+        "Language Preference (Cookie: indieradar-locale): Remembers your chosen locale (en, zh, zh-TW, ja) for clean routing.",
         "Saved Signals Vault (localStorage: afr-saved-items): Bookmarked signal cards stay 100% local in your browser and can be exported/restored as Markdown or JSON files.",
         "Navigation Scroll Context (sessionStorage): Temporarily remembers filter and scroll position when returning from a signal detail page.",
       ],
@@ -544,7 +544,7 @@ const EN_PRIVACY: PrivacyDocCopy = {
     {
       title: "2. Email Digest Subscriptions & Double Opt-In",
       paragraphs: [
-        "If you voluntarily subscribe to the daily 8 AM digest, we store your email address, selected language, subscription status, and confirmation timestamps in Supabase PostgreSQL protected by Row-Level Security (RLS).",
+        "If you voluntarily subscribe to the daily 8 AM digest, we store your email address, selected language, subscription status, and confirmation timestamps in Cloudflare D1 (managed SQLite) accessed exclusively via server-side Worker APIs, protected by Cloudflare Turnstile anti-bot verification.",
       ],
       bullets: [
         "Double Opt-In Protection: New signups remain pending until you click the verification link sent via Resend, preventing unauthorized third-party signups.",
@@ -583,7 +583,7 @@ const ZH_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "隐私政策",
   eyebrow: "数据最小化与合规透明",
   h1: "隐私政策与数据处理说明",
-  lastUpdatedLabel: "最近更新：2026 年 11 月 30 日",
+  lastUpdatedLabel: "最近更新：2026 年 12 月 10 日",
   lead:
     "AI Founder Radar 坚持「免注册登录即可完整阅读」的极简隐私原则。我们尽量将个性化状态留在你的本地浏览器中，仅在你主动订阅早报或提交反馈时处理必要的最小化数据。",
   sections: [
@@ -595,7 +595,7 @@ const ZH_PRIVACY: PrivacyDocCopy = {
       ],
       bullets: [
         "深浅色主题偏好（localStorage: afr-theme-mode）：记录跟随系统、浅色或深色阅读模式。",
-        "多语言路由偏好（Cookie: NEXT_LOCALE）：记录你选择的语言（en / zh / zh-TW / ja）以便自动跳转。",
+        "多语言路由偏好（Cookie: indieradar-locale）：记录你选择的语言（en / zh / zh-TW / ja）以便自动跳转。",
         "本地灵感收藏夹（localStorage: afr-saved-items）：你收藏的商业信号完全保存在本地浏览器，支持随时导出为 Markdown 或 JSON 备份。",
         "列表滚动恢复状态（sessionStorage）：仅用于从单条详情页返回列表时恢复原筛选条件与阅读位置。",
       ],
@@ -603,7 +603,7 @@ const ZH_PRIVACY: PrivacyDocCopy = {
     {
       title: "2. 每日邮件早报订阅与防骚扰机制",
       paragraphs: [
-        "当你主动输入邮箱订阅每日早 8 点精选早报时，我们会在开启行级安全（RLS）的 Supabase PostgreSQL 数据库中保存你的邮箱地址、语言偏好与激活状态，并通过 Resend 发送邮件。",
+        "当你主动输入邮箱订阅每日早 8 点精选早报时，我们会在由 Cloudflare Workers 服务端隔离访问的 Cloudflare D1（SQLite）数据库中保存你的邮箱地址、语言偏好与激活状态，配合 Cloudflare Turnstile 人机校验并通过 Resend 发送邮件。",
       ],
       bullets: [
         "双重确认激活（Double Opt-in）：新提交邮箱默认为待确认（pending）状态，仅在你本人点击确认邮件链接后才会激活推送，杜绝他人恶意代填。",
@@ -642,7 +642,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "隱私權政策",
   eyebrow: "資料最小化與合規透明",
   h1: "隱私權政策與資料處理說明",
-  lastUpdatedLabel: "最後更新：2026 年 11 月 30 日",
+  lastUpdatedLabel: "最後更新：2026 年 12 月 10 日",
   lead:
     "AI Founder Radar 堅持「免註冊登入即可完整閱讀」的極簡隱私原則。所有個人化閱讀設定皆優先保存在你的本機瀏覽器，僅在你主動訂閱電子報或送出回饋時處理必要的最小化資料。",
   sections: [
@@ -654,7 +654,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
       ],
       bullets: [
         "外觀主題設定（localStorage: afr-theme-mode）：記錄跟隨系統、淺色或深色模式。",
-        "語系路由偏好（Cookie: NEXT_LOCALE）：記錄你選擇的語言（en / zh / zh-TW / ja）。",
+        "語系路由偏好（Cookie: indieradar-locale）：記錄你選擇的語言（en / zh / zh-TW / ja）。",
         "本機靈感收藏夾（localStorage: afr-saved-items）：收藏卡片 100% 儲存在本機瀏覽器，支援匯出 Markdown 或 JSON 備份。",
         "列表捲動位置還原（sessionStorage）：僅用於從詳情頁返回列表時恢復篩選狀態與捲動位置。",
       ],
@@ -662,7 +662,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
     {
       title: "2. 每日電子報訂閱與雙重驗證機制",
       paragraphs: [
-        "當你主動填寫信箱訂閱每日早 8 點早報時，我們會在啟用資料列級別安全（RLS）的 Supabase PostgreSQL 資料庫中儲存你的信箱、語系偏好與確認時間，並透過 Resend 發送信件。",
+        "當你主動填寫信箱訂閱每日早 8 點早報時，我們會在由 Cloudflare Workers 服務端隔離存取的 Cloudflare D1（SQLite）資料庫中儲存你的信箱、語系偏好與確認時間，搭配 Cloudflare Turnstile 驗證並透過 Resend 發送信件。",
       ],
       bullets: [
         "雙重確認啟用（Double Opt-in）：新登記信箱須點擊確認信連結才會正式啟用，防止他人冒用代填。",
@@ -701,7 +701,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "プライバシーポリシー",
   eyebrow: "データ最小化と透明性",
   h1: "プライバシーポリシー・データ取扱方針",
-  lastUpdatedLabel: "最終更新日：2026年11月30日",
+  lastUpdatedLabel: "最終更新日：2026年12月10日",
   lead:
     "AI Founder Radarはアカウント登録不要ですべてのコンテンツを閲覧できるよう設計されています。個人設定はお使いのブラウザ内にローカル保存し、任意のメルマガ購読やフィードバック送信時のみ最小限のデータを処理します。",
   sections: [
@@ -713,7 +713,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
       ],
       bullets: [
         "テーマ設定（localStorage: afr-theme-mode）：ライト・ダーク・システム連動の表示設定。",
-        "言語設定（Cookie: NEXT_LOCALE）：選択された表示言語（en / zh / zh-TW / ja）の保持。",
+        "言語設定（Cookie: indieradar-locale）：選択された表示言語（en / zh / zh-TW / ja）の保持。",
         "保存済みシグナル（localStorage: afr-saved-items）：ブックマークしたカードは100%ブラウザ内に保存され、MarkdownまたはJSON形式で出力・復元できます。",
         "一覧スクロール位置の復元（sessionStorage）：詳細ページから一覧へ戻る際のフィルタ状態・スクロール位置の一時保持。",
       ],
@@ -721,7 +721,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
     {
       title: "2. 日刊メルマガ購読とダブルオプトイン保護",
       paragraphs: [
-        "毎朝8時のダイジェスト配信をご自身の意思で購読登録された場合、行レベルセキュリティ（RLS）を有効化したSupabase PostgreSQLにメールアドレス、希望言語、確認ステータスを保存し、Resend経由で配信します。",
+        "毎朝8時のダイジェスト配信をご自身の意思で購読登録された場合、Cloudflare Workersサーバー側からのみアクセス可能なCloudflare D1（SQLite）にメールアドレス、希望言語、確認ステータスを保存し、Cloudflare Turnstileによるボット対策のもとResend経由で配信します。",
       ],
       bullets: [
         "ダブルオプトイン認証：登録直後は保留（pending）状態となり、確認メール内のリンクをクリックした後にのみ配信が有効化されます。",

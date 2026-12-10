@@ -2,7 +2,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { config } from "dotenv";
-import postgres from "postgres";
 import type { D1Executor, D1StatementSpec } from "../src/db/d1";
 import { resolveCliD1Executor } from "../src/db/d1-cli";
 import {
@@ -34,10 +33,14 @@ import {
   buildHubStatsRefreshStatements,
   buildSignalUpsertStatements,
   executeGroupedStatementsInBatches,
-  normalizeSignalWriteMetadata,
   refreshCorpusRuntimeSnapshot,
 } from "../src/lib/d1-write-helpers";
 import { sendOpsAlert } from "../src/lib/ops-alert";
+import {
+  buildSourceBreakdown,
+  recordSyncRunAndCheckHealth,
+  type SyncRunMode,
+} from "../src/lib/sync-health";
 import {
   matchCanonicalTopics,
   type TopicMatchCandidate,
@@ -85,7 +88,7 @@ if (
             ...process.env,
             HTTP_PROXY: proxyUrl,
             HTTPS_PROXY: proxyUrl,
-            NO_PROXY: "127.0.0.1,localhost,.supabase.com,.supabase.co",
+            NO_PROXY: "127.0.0.1,localhost",
             _INDIE_RADAR_PROXY_READY: "1",
           },
         }
@@ -594,249 +597,6 @@ async function backfillMissingTranslations(
   return updatedCount;
 }
 
-function normalizePgUrl(rawUrl: string): string {
-  const unbracketed = rawUrl
-    .trim()
-    .replace(/^(postgresql:\/\/[^:]+:)\[([^\]]+)\](@.+)$/, "$1$2$3");
-  try {
-    const parsed = new URL(unbracketed);
-    parsed.searchParams.delete("channel_binding");
-    parsed.searchParams.delete("pgbouncer");
-    return parsed.toString();
-  } catch {
-    return unbracketed;
-  }
-}
-
-function shouldUsePgTls(cleanUrl: string): boolean {
-  try {
-    const parsed = new URL(cleanUrl);
-    if (parsed.searchParams.has("sslmode")) return false;
-    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Isolated 7-day canary rollback backup to Supabase PostgreSQL when `DATABASE_URL` is configured.
- * Failures never block or affect Cloudflare D1 primary writes.
- */
-async function backupToSupabaseCanary(params: {
-  d1: D1Executor;
-  dateKey: string;
-  newlyDistilled: readonly SignalItem[];
-  scannedCount: number;
-  selectedCount: number;
-  estimatedReadMinutes: number;
-  summaryNote: string;
-  summaryTranslations: SummaryTranslations;
-  updatedAtIso: string;
-}): Promise<void> {
-  const rawPgUrl = process.env.DATABASE_URL?.trim();
-  if (!rawPgUrl || process.env.DISABLE_SUPABASE_BACKUP === "1") {
-    return;
-  }
-
-  const cleanUrl = normalizePgUrl(rawPgUrl);
-  const pgSql = postgres(cleanUrl, {
-    max: 1,
-    connect_timeout: 8,
-    idle_timeout: 5,
-    prepare: false,
-    ...(shouldUsePgTls(cleanUrl) ? { ssl: "require" as const } : {}),
-  });
-
-  try {
-    for (const item of params.newlyDistilled) {
-      const meta = normalizeSignalWriteMetadata({
-        id: item.id,
-        dateKey: item.dateKey,
-        titleZh: item.titleZh,
-        titleOrig: item.titleOrig,
-        category: item.category,
-        whatItIs: item.whatItIs,
-        businessSignal: item.businessSignal,
-        indieTakeaway: item.indieTakeaway,
-        metricsBadge: item.metricsBadge,
-        metricType: item.metricType,
-        tags: item.tags,
-        translations: item.translations ?? {},
-        score: item.score,
-        isTopPick: item.isTopPick,
-        sourcePlatform: item.sourcePlatform,
-        sourceSublabel: item.sourceSublabel,
-        sourceUrl: item.sourceUrl,
-        publishedAt: item.publishedAt,
-      });
-
-      await pgSql`
-        INSERT INTO signal_items (
-          id, date_key, title_zh, title_orig, category, what_it_is, business_signal,
-          indie_takeaway, metrics_badge, metric_type, tags, topics, seo_slug,
-          translations, score, is_top_pick, source_platform, source_sublabel,
-          source_url, published_at
-        ) VALUES (
-          ${item.id},
-          ${item.dateKey},
-          ${item.titleZh},
-          ${item.titleOrig},
-          ${item.category},
-          ${item.whatItIs},
-          ${item.businessSignal},
-          ${item.indieTakeaway},
-          ${item.metricsBadge},
-          ${item.metricType},
-          ${pgSql.json(meta.tags)},
-          ${pgSql.json(meta.topics)},
-          ${meta.seoSlug},
-          ${pgSql.json(meta.translations as unknown as postgres.JSONValue)},
-          ${item.score},
-          ${item.isTopPick},
-          ${item.sourcePlatform},
-          ${item.sourceSublabel || ""},
-          ${item.sourceUrl},
-          ${meta.publishedAtIso}
-        )
-        ON CONFLICT (source_url) DO UPDATE SET
-          title_zh = EXCLUDED.title_zh,
-          category = EXCLUDED.category,
-          what_it_is = EXCLUDED.what_it_is,
-          business_signal = EXCLUDED.business_signal,
-          indie_takeaway = EXCLUDED.indie_takeaway,
-          metrics_badge = EXCLUDED.metrics_badge,
-          metric_type = EXCLUDED.metric_type,
-          tags = EXCLUDED.tags,
-          topics = EXCLUDED.topics,
-          seo_slug = EXCLUDED.seo_slug,
-          translations = EXCLUDED.translations,
-          score = EXCLUDED.score,
-          is_top_pick = EXCLUDED.is_top_pick
-      `;
-    }
-
-    await pgSql`
-      INSERT INTO daily_stats (
-        date_key, scanned_count, selected_count, estimated_read_minutes,
-        summary_note, summary_translations, updated_at
-      ) VALUES (
-        ${params.dateKey},
-        ${params.scannedCount},
-        ${params.selectedCount},
-        ${params.estimatedReadMinutes},
-        ${params.summaryNote},
-        ${pgSql.json(params.summaryTranslations ?? {})},
-        ${params.updatedAtIso}
-      )
-      ON CONFLICT (date_key) DO UPDATE SET
-        scanned_count = EXCLUDED.scanned_count,
-        selected_count = EXCLUDED.selected_count,
-        estimated_read_minutes = EXCLUDED.estimated_read_minutes,
-        summary_note = EXCLUDED.summary_note,
-        summary_translations = EXCLUDED.summary_translations,
-        updated_at = EXCLUDED.updated_at
-    `;
-
-    // Also mirror D1 newsletter_subscribers & user_feedback for lossless 7-day rollback safety
-    const [subsRes, fbRes] = await Promise.all([
-      params.d1.query<{
-        id: string;
-        email: string;
-        locale: string;
-        status: string;
-        unsubscribe_token: string;
-        confirm_token: string | null;
-        confirm_sent_at: string | null;
-        confirmed_at: string | null;
-        signup_ip_hash: string | null;
-        last_sent_date: string | null;
-        created_at: string;
-        updated_at: string;
-      }>(`SELECT * FROM newsletter_subscribers`),
-      params.d1.query<{
-        id: string;
-        type: string;
-        message: string;
-        contact: string | null;
-        page_path: string;
-        locale: string;
-        status: string;
-        submitter_ip_hash: string | null;
-        created_at: string;
-      }>(`SELECT * FROM user_feedback`),
-    ]);
-
-    for (const s of subsRes.results) {
-      await pgSql`
-        INSERT INTO newsletter_subscribers (
-          id, email, locale, status, unsubscribe_token, confirm_token,
-          confirm_sent_at, confirmed_at, signup_ip_hash, last_sent_date,
-          created_at, updated_at
-        ) VALUES (
-          ${s.id},
-          ${s.email},
-          ${s.locale},
-          ${s.status},
-          ${s.unsubscribe_token},
-          ${s.confirm_token},
-          ${s.confirm_sent_at ? new Date(s.confirm_sent_at) : null},
-          ${s.confirmed_at ? new Date(s.confirmed_at) : null},
-          ${s.signup_ip_hash},
-          ${s.last_sent_date},
-          ${new Date(s.created_at)},
-          ${new Date(s.updated_at)}
-        )
-        ON CONFLICT (email) DO UPDATE SET
-          locale = EXCLUDED.locale,
-          status = CASE
-            WHEN newsletter_subscribers.status = 'unsubscribed' OR EXCLUDED.status = 'unsubscribed'
-              THEN 'unsubscribed'
-            WHEN EXCLUDED.updated_at >= newsletter_subscribers.updated_at
-              THEN EXCLUDED.status
-            ELSE newsletter_subscribers.status
-          END,
-          unsubscribe_token = EXCLUDED.unsubscribe_token,
-          confirm_token = EXCLUDED.confirm_token,
-          confirm_sent_at = COALESCE(EXCLUDED.confirm_sent_at, newsletter_subscribers.confirm_sent_at),
-          confirmed_at = COALESCE(EXCLUDED.confirmed_at, newsletter_subscribers.confirmed_at),
-          signup_ip_hash = COALESCE(EXCLUDED.signup_ip_hash, newsletter_subscribers.signup_ip_hash),
-          last_sent_date = GREATEST(newsletter_subscribers.last_sent_date, EXCLUDED.last_sent_date),
-          updated_at = GREATEST(newsletter_subscribers.updated_at, EXCLUDED.updated_at)
-      `;
-    }
-
-    for (const f of fbRes.results) {
-      await pgSql`
-        INSERT INTO user_feedback (
-          id, type, message, contact, page_path, locale, status, submitter_ip_hash, created_at
-        ) VALUES (
-          ${f.id},
-          ${f.type},
-          ${f.message},
-          ${f.contact},
-          ${f.page_path},
-          ${f.locale},
-          ${f.status},
-          ${f.submitter_ip_hash},
-          ${new Date(f.created_at)}
-        )
-        ON CONFLICT (id) DO UPDATE SET
-          status = EXCLUDED.status
-      `;
-    }
-
-    console.log("🛡️ 已完成 Supabase 7 天灰度容灾备份双写（信号 + 订阅 + 反馈）。");
-  } catch (err) {
-    console.warn(
-      "⚠️ Supabase 灰度备份双写跳过（不影响 Cloudflare D1 主库）:",
-      formatSafeError(err)
-    );
-  } finally {
-    await pgSql.end({ timeout: 5 }).catch(() => {});
-  }
-}
-
 function acquireOrEmpty<T>(arr: T[]): T[] {
   return Array.isArray(arr) ? arr : [];
 }
@@ -1087,6 +847,13 @@ async function main() {
   }
 
   resetScannedCandidatesCount();
+  const runStartedAtMs = Date.now();
+  const runMode: SyncRunMode =
+    scheduleGate.isUsNightSupplement || skipIfUsNightSynced
+      ? "supplement"
+      : process.env.GITHUB_EVENT_NAME === "schedule" || skipIfTodaySynced
+        ? "primary"
+        : "manual";
 
   const { quotas } = syncPlan;
   const [
@@ -1142,11 +909,27 @@ async function main() {
     totalMatchedCount
   );
 
+  // Attribute items by true sourcePlatform so Reddit's Track-3 HN fallback never masks a dead Reddit collector
+  const redditNativeCount = redditItems.filter(
+    (item) => item.sourcePlatform === "reddit"
+  ).length;
+  const redditFallbackHnCount = redditItems.length - redditNativeCount;
+  const fetchedCountsByPlatform = {
+    producthunt: phItems.length,
+    hackernews: hnItems.length + askHnItems.length + redditFallbackHnCount,
+    indiehackers: ihItems.length,
+    acquire: acquireOrEmpty(acqItems).length,
+    reddit: redditNativeCount,
+    github: githubItems.length,
+    trustmrr: trustItems.length,
+    appstore: appStoreItems.length,
+  } as const;
+
   console.log(
     `📡 已扫描 ${rawScannedTotal} 条海外一手动态，初筛命中 ${totalMatchedCount} 条 ` +
       `(PH: ${phItems.length}, ShowHN: ${hnItems.length}, AskHN: ${askHnItems.length}, ` +
       `IH: ${ihItems.length}, Acquire: ${acqItems.length}, TrustMRR: ${trustItems.length}, ` +
-      `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditItems.length})`
+      `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditNativeCount})`
   );
 
   const deduped = interleaveCandidateStreams(rawStreams, quotas.interleaveMax);
@@ -1184,6 +967,27 @@ async function main() {
 
   if (rawScannedTotal === 0) {
     console.error("❌ 所有 8 个上游信源扫描结果均为 0，疑似网络中断或全线上游异常！");
+    if (d1) {
+      await recordSyncRunAndCheckHealth({
+        d1,
+        skipOutageAlert: true,
+        run: {
+          dateKey: today,
+          runMode,
+          status: "all_sources_empty",
+          scannedCount: 0,
+          fetchedCount: 0,
+          selectedCount: 0,
+          llmAttempted: 0,
+          llmFailed: 0,
+          durationMs: Date.now() - runStartedAtMs,
+          sourceBreakdown: buildSourceBreakdown({
+            quotas,
+            fetchedCounts: fetchedCountsByPlatform,
+          }),
+        },
+      });
+    }
     await sendOpsAlert({
       severity: "error",
       source: "github-sync",
@@ -1242,6 +1046,26 @@ async function main() {
     console.error(
       `❌ 本次共尝试提炼 ${llmAttempted} 条候选信号，全部遭遇 LLM 失败（密钥失效、配额耗尽或接口超时），终止入库以防脏数据！`
     );
+    if (d1) {
+      await recordSyncRunAndCheckHealth({
+        d1,
+        run: {
+          dateKey: today,
+          runMode,
+          status: "all_llm_failed",
+          scannedCount: rawScannedTotal,
+          fetchedCount: totalMatchedCount,
+          selectedCount: 0,
+          llmAttempted,
+          llmFailed,
+          durationMs: Date.now() - runStartedAtMs,
+          sourceBreakdown: buildSourceBreakdown({
+            quotas,
+            fetchedCounts: fetchedCountsByPlatform,
+          }),
+        },
+      });
+    }
     await sendOpsAlert({
       severity: "error",
       source: "github-sync",
@@ -1314,6 +1138,25 @@ async function main() {
     console.warn(
       `⚠️ 今日 (${today}) 尚无达到精选分数线 (>= 6.3) 的商业信号，跳过 daily_stats 看板更新。`
     );
+    await recordSyncRunAndCheckHealth({
+      d1,
+      run: {
+        dateKey: today,
+        runMode,
+        status: "zero_selected",
+        scannedCount: rawScannedTotal,
+        fetchedCount: totalMatchedCount,
+        selectedCount: 0,
+        llmAttempted,
+        llmFailed,
+        durationMs: Date.now() - runStartedAtMs,
+        sourceBreakdown: buildSourceBreakdown({
+          quotas,
+          fetchedCounts: fetchedCountsByPlatform,
+          insertedItems: newlyDistilled,
+        }),
+      },
+    });
     writeSyncOutcome({
       dateKey: today,
       contentChanged: false,
@@ -1436,23 +1279,30 @@ async function main() {
     staticDeployedAt: existingStaticDeployedAt,
   });
 
-  console.log(
-    `✅ 已成功同步至 Cloudflare D1！（今日累计扫描 ${mergedScannedCount} 条、精选 ${todayAllItems.length} 条，本次新增 ${newlyDistilled.length} 条，contentChanged=${contentChanged}，needsDeploy=${needsDeploy}）`
-  );
-
-  if (!useLocal) {
-    await backupToSupabaseCanary({
-      d1,
+  // Record per-source sync telemetry & alert on >= 2 consecutive active zero-output days
+  const healthOutcome = await recordSyncRunAndCheckHealth({
+    d1,
+    run: {
       dateKey: today,
-      newlyDistilled,
-      scannedCount: mergedScannedCount,
+      runMode,
+      status: "ok",
+      scannedCount: rawScannedTotal,
+      fetchedCount: totalMatchedCount,
       selectedCount: todayAllItems.length,
-      estimatedReadMinutes,
-      summaryNote,
-      summaryTranslations,
-      updatedAtIso: nextUpdatedAt,
-    });
-  }
+      llmAttempted,
+      llmFailed,
+      durationMs: Date.now() - runStartedAtMs,
+      sourceBreakdown: buildSourceBreakdown({
+        quotas,
+        fetchedCounts: fetchedCountsByPlatform,
+        insertedItems: newlyDistilled,
+      }),
+    },
+  });
+
+  console.log(
+    `✅ 已成功同步至 Cloudflare D1！（今日累计扫描 ${mergedScannedCount} 条、精选 ${todayAllItems.length} 条，本次新增 ${newlyDistilled.length} 条，contentChanged=${contentChanged}，needsDeploy=${needsDeploy}，syncRunsRecorded=${healthOutcome.recorded}，silentOutages=${healthOutcome.outages.length}）`
+  );
 
   process.exit(0);
 }

@@ -201,13 +201,25 @@ export function NewsletterCard({
                 : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
             )}
           >
-            {status === "already"
-              ? copy.newsletterAlready
-              : status === "confirm_required"
-                ? copy.newsletterCheckInbox
-                : status === "pending_mailer"
-                  ? copy.newsletterPendingMailer
-                  : copy.newsletterSuccess}
+            {status === "already" ? (
+              copy.newsletterAlready
+            ) : status === "confirm_required" ? (
+              copy.newsletterCheckInbox
+            ) : status === "pending_mailer" ? (
+              <div className="space-y-1.5">
+                <p>{copy.newsletterPendingMailer}</p>
+                <a
+                  href={`/${locale}/feed.xml`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-blue-700 underline decoration-blue-400/70 underline-offset-2 transition-colors hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
+                >
+                  {copy.newsletterRssCta}
+                </a>
+              </div>
+            ) : (
+              copy.newsletterSuccess
+            )}
           </div>
         ) : (
           <form

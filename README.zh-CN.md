@@ -11,10 +11,10 @@
   </p>
 
   <p>
-    <a href="https://radar.aibuildon.com"><img src="https://img.shields.io/badge/Live-radar.aibuildon.com-2563EB?style=flat-square&logo=vercel" alt="在线预览" /></a>
+    <a href="https://radar.aibuildon.com"><img src="https://img.shields.io/badge/Live-radar.aibuildon.com-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="在线预览" /></a>
     <a href="https://github.com/wuyexiong/ai-founder-radar/actions/workflows/radar-cron.yml"><img src="https://img.shields.io/github/actions/workflow/status/wuyexiong/ai-founder-radar/radar-cron.yml?branch=main&style=flat-square&label=Daily%20Sync" alt="每日自动同步状态" /></a>
-    <img src="https://img.shields.io/badge/Next.js-15.5-000000?style=flat-square&logo=next.js" alt="Next.js 15" />
-    <img src="https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
+    <img src="https://img.shields.io/badge/Astro-6%20Hybrid-BC52EE?style=flat-square&logo=astro&logoColor=white" alt="Astro 6 Hybrid" />
+    <img src="https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers + D1" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License" /></a>
   </p>
 
@@ -33,20 +33,20 @@
 
 ## 为什么做 AI Founder Radar？
 
-市面上的大多数 AI 早报充斥着大厂融资通稿与大模型跑分参数，对真正想做产品变现的独立开发者（Indie Hacker）和一人公司创业者参考价值有限。**AI Founder Radar** 专为出海实战打造：
+市面上的大多数 AI 早报充斥着大厂融资通稿与大模型跑分参数，对真正想做产品变现的开发者、互联网产品经理和一人公司创业者参考价值有限。**AI Founder Radar** 专为真实商业信号打造：
 
-1. **拒绝参数水文，只筛真实商业信号** — 自动剔除大厂常青树 App、无商业模式的纯玩具 Demo 与社区水贴，聚焦单人可复制的 Micro-SaaS、高内购增长移动应用与高付费意愿痛点。
-2. **固定「商业三要素」3 秒扫读结构** — 每条海外一手动态均由大模型清洗去重，严格提炼为三行高密度情报：
+1. **拒绝参数水文，只筛真实商业信号** — 自动剔除大厂常青树 App、无商业模式的纯玩具 Demo 与社区水贴，聚焦单人/小团队可交付的 Micro-SaaS、高内购增长移动应用与高付费意愿甲方痛点。
+2. **固定「商业三要素」3 秒扫读结构** — 每条海外一手动态均由大模型离线清洗去重，严格提炼为三行高密度情报：
    - `📌 是什么`：一句话讲清目标人群与解决的具体痛点场景；
    - `💵 怎么赚`：提取实名验证 `$MRR` / `$ARR`、定价策略、SEO/社媒获客渠道或挂牌估值倍数；
-   - `💡 抄作业`：独立开发者可切入的细分微创新切口、本地化机会或避坑提示。
-3. **原生英 / 简 / 繁 / 日四语种与静态归档 SEO** — 内置 `/en`、`/zh`、`/zh-TW`、`/ja` 及永久静态历史归档路由（`/[locale]/daily/YYYY-MM-DD`），配齐 `hreflang` 多语言矩阵、Schema.org `ItemList` 结构化数据与 IndexNow 自动搜索引擎推送。
+   - `💡 抄作业`：独立开发者与产品团队可切入的细分微创新切口、本地化机会或避坑提示。
+3. **原生四语种 SEO 与 AI 检索友好归档** — 内置 `/en`、`/zh`、`/zh-TW`、`/ja` 对称路由、每日静态归档（`/[locale]/daily/YYYY-MM-DD`）、语义化详情页、Markdown 孪生页（`.md` 及 `Accept: text/markdown`）、`llms.txt` / `llms-full.txt`、四语种 RSS 2.0 订阅源与 IndexNow 自动推送。
 
 ---
 
 ## 8 大海外一手商业信源矩阵
 
-每天两次（北京时间早盘 `07:23` + 美西深夜 `23:33 PT` 结榜前夕补采），采集管线并行扫描以下 8 大海外一手渠道，完成跨日及同日增量 URL 防重与商业参考价值打分（`1.0 ~ 10.0`，低于 `6.3` 自动淘汰）：
+每天两次（北京时间早盘 `07:23` + 美西深夜 `23:23 PT` 结榜前夕补采），采集管线并行扫描以下 8 大海外一手渠道，完成跨日及同日增量 URL 防重、单源健康度审计（`sync_runs` 连续零产出自动告警）与商业参考价值打分（`1.0 ~ 10.0`，低于 `6.3` 自动淘汰）：
 
 | 信源平台 | 信号类型 | 采集方式 | 核心商业看点 |
 | :--- | :--- | :--- | :--- |
@@ -61,38 +61,32 @@
 
 ---
 
-## 零成本全自动系统架构
+## `$0` 成本全自动边缘系统架构
 
 ```mermaid
 flowchart LR
-  Cron["⏰ GitHub Actions 定时任务 (早 07:23 + 美西 23:33 PT)"] --> Collectors["📡 8 大海外信源并行采集与去重"]
-  Collectors --> Distiller["🧠 AI 商业透镜四语种提炼 (简/繁/英/日)"]
-  Distiller --> DB[("🗄️ Supabase PostgreSQL (Drizzle + RLS)")]
-  DB --> Web["⚡ Vercel Next.js 15 静态 ISR (10分钟刷新)"]
-  DB --> Digest["📬 Resend 每日早 8 点 Top 5 邮件早报"]
-  DB --> SEO["🔍 IndexNow 与 Sitemap 自动搜索推送"]
+  Cron["⏰ Cloudflare Cron 巡检 + GitHub Actions (早 07:23 + 美西 23:23 PT)"] --> Collectors["📡 8 大海外信源并行采集 + sync_runs 健康审计"]
+  Collectors --> Distiller["🧠 离线 AI 商业透镜四语种提炼 (简/繁/英/日)"]
+  Distiller --> D1[("🗄️ Cloudflare D1 (SQLite + FTS5 中日韩分词)")]
+  D1 --> Build["🏗️ 拉取快照 → Astro 6 静态热页构建 + Wrangler 发布"]
+  Build --> Edge["⚡ Cloudflare Workers Static Assets (0ms CPU) + Hono 边缘网关"]
+  Build --> Post["🌍 全球 300+ 节点清缓存 · IndexNow · Resend 早报"]
 ```
 
-### 技术栈与云服务清单
+### 技术栈与云服务清单（全链路 `$0` 免费配额）
 
-- **全栈框架**：[Next.js 15](https://nextjs.org/)（App Router、Static ISR 静态增量再生、Edge Middleware 多语言自动跳转、动态 `next/og` 分享图）+ [React 19](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/)
-- **界面与排版**：[Tailwind CSS v4](https://tailwindcss.com/) + [Lucide Icons](https://lucide.dev/) — 编辑部极简风浅色/深色双主题、`tabular-nums` 等宽商业数字、`⌘K` 全局搜索、浏览器本地书签收藏夹
-- **数据库与安全**：[Supabase](https://supabase.com/) PostgreSQL（兼容 Transaction Pooler 连接池，全表开启 RLS 行级安全）+ [Drizzle ORM](https://orm.drizzle.team/) — 未配置数据库时自动平滑降级至本地样本库 [`local-signals.json`](./src/data/local-signals.json)
-- **AI 提炼引擎**：支持 [Google Gemini API](https://ai.google.dev/)（免费额度 Flash-Lite / Flash 轮换）、OpenAI 兼容接口（DeepSeek / 硅基流动），或本机 Apple Silicon **Rapid-MLX / Ollama** 本地大模型 + `opencc-js` 台湾正体字词转换
-- **托管与统计**：[Vercel](https://vercel.com/)（Fluid Compute、严格 CSP/HSTS 安全响应头、Vercel Web Analytics）+ 预留 PostHog、GA4、Microsoft Clarity 环境变量开关
-- **自动化与增长**：[GitHub Actions](https://github.com/features/actions)（每日定时免服务器采集保活）+ [Resend](https://resend.com/)（按读者语言定制每日早报与 RFC 8058 一键退订）+ [IndexNow](https://www.indexnow.org/) & Google Search Console
+- **Web 与边缘运行时**：[Astro 6](https://astro.build/)（Hybrid 混合渲染 + `@astrojs/cloudflare`）+ [Preact Islands](https://preactjs.com/)（`client:idle` 轻量孤岛，总计 `~65 KB` gzip）+ [Hono](https://hono.dev/) 边缘网关，托管于 **Cloudflare Workers & Static Assets**（首页/专题热页 `0ms` Worker CPU，动态详情/检索 `< 10ms` CPU）。
+- **界面与交互**：[Tailwind CSS v4](https://tailwindcss.com/) + [Lucide Preact](https://lucide.dev/) — 编辑部极简风浅色/深色双主题、`tabular-nums` 等宽商业数字、`⌘K` 跨期 FTS5 全文搜索、X 分享卡片画布工坊、本地收藏夹（支持 Markdown / JSON 便携导出与备份恢复）。
+- **数据库与全文检索**：[Cloudflare D1](https://developers.cloudflare.com/d1/)（原生边缘 SQLite + `WITHOUT ROWID` `signal_topics` + `rowid` 对齐 `signal_fts` FTS5 中日韩 Bigrams 分词 + 覆盖索引零回表）— 未配置 D1 时自动降级读取内置样本库 [`local-signals.json`](./src/data/local-signals.json)。
+- **离线 AI 提炼引擎**：支持 [Google Gemini API](https://ai.google.dev/)（Flash-Lite / Flash 自动轮换）、OpenAI 兼容接口（DeepSeek / 硅基流动），或本机 Apple Silicon **Rapid-MLX / Ollama** 本地大模型 + `opencc-js` 台湾正体字词转换（仅离线运行，绝不进入 Worker 包体）。
+- **安全与观测**：Cloudflare Turnstile 人机校验、Web Crypto 加盐 SHA-256 滑窗限流、严格 CSP/HSTS 响应头、Cloudflare Web Analytics，以及可选 PostHog / GA4 / Microsoft Clarity 埋点。
+- **自动化与告警**：[GitHub Actions](https://github.com/features/actions) 原子发刊流水线 + Cloudflare Cron Watchdog 自愈巡检 + [Resend](https://resend.com/)（Double Opt-In 双重确认与 RFC 8058 一键退订）+ 飞书/Slack/Discord/Telegram/Bark 运维告警 Webhook。
 
 ---
 
-## 5 分钟本地启动与一键部署
+## 5 分钟本地启动与部署
 
-### 云端一键部署
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fwuyexiong%2Fai-founder-radar&env=DATABASE_URL&project-name=ai-founder-radar&repository-name=ai-founder-radar)
-
-### 本地开发运行
-
-**阶段 1：零配置开箱预览（无需申请任何数据库或 API Key）**
+### 阶段 1：零配置开箱预览（无需申请任何数据库或 API Key）
 
 ```bash
 git clone https://github.com/wuyexiong/ai-founder-radar.git
@@ -101,33 +95,48 @@ npm install
 npm run dev
 ```
 
-浏览器打开 `http://localhost:3000` —— 当未配置 `DATABASE_URL` 时，系统会自动降级读取内置的四语种精选样本数据（[`src/data/local-signals.json`](./src/data/local-signals.json)）。
+浏览器打开 `http://localhost:4321` —— 当未配置 Cloudflare D1 时，系统会自动降级读取内置的四语种精选样本数据（[`src/data/local-signals.json`](./src/data/local-signals.json)）。
 
-**阶段 2：接入云端数据库并执行实时采集**
+### 阶段 2：初始化 Cloudflare D1、运行采集与部署上线
 
 ```bash
-cp .env.example .env.local
-# 在 .env.local 中填入 DATABASE_URL 与 GEMINI_API_KEY（或 LLM_API_KEY / 本地 MLX）
+# 推送 SQLite + FTS5 表结构迁移至本地或远端 Cloudflare D1
+npx wrangler d1 migrations apply ai-founder-radar-db --local
+# 生产库迁移：
+npx wrangler d1 migrations apply ai-founder-radar-db --remote
 
-npm run db:push         # 将 Drizzle 表结构（含 RLS 策略）推送至 Supabase PostgreSQL
-npm run radar:sync      # 抓取 8 大海外信源，执行四语种商业提炼并入库
-npm run radar:backfill  # 为数据库早期历史记录自动补全英 / 繁 / 日翻译字段
+# 在 .env.local 中配置 CLOUDFLARE_ACCOUNT_ID、CLOUDFLARE_API_TOKEN、CF_D1_DATABASE_ID 与 GEMINI_API_KEY
+npm run radar:sync          # 抓取 8 大信源、四语种提炼入库 D1 并记录 sync_runs 健康审计
+npm run sync:d1-snapshot    # 拉取 D1 构建快照用于预渲染静态热页
+npm run build               # 构建 Astro 6 Hybrid + Worker 产物
+npm run preview             # 启动本地 workerd 仿真预览 (wrangler dev)
+npm run deploy              # 发布至 Cloudflare Workers & Static Assets
 ```
 
-### 环境变量速查表
+### 工程校验命令
+
+```bash
+npm run cf-typegen          # 生成 Worker 运行时类型声明
+npm run typecheck           # Astro + TypeScript 零报错检查
+npm test                    # 纯离线全量单测（内置 node:sqlite 真实 D1 仿真）
+```
+
+### 核心环境变量与 Secrets 速查表
 
 | 变量名 | 部署位置 | 必填 | 用途说明 |
 | :--- | :--- | :---: | :--- |
-| `DATABASE_URL` | Vercel + GitHub Actions | **是** | Supabase / Neon PostgreSQL 连接串（支持 `6543` Pooler 端口） |
-| `GEMINI_API_KEY` | GitHub Actions / 本地 | **是*** | Google AI Studio 免费密钥（*也可改填 `LLM_API_KEY` 或走本机 MLX） |
+| `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions / 本地 CLI | **是** | Cloudflare 账号 ID（用于 D1 HTTP API 与 Wrangler 部署） |
+| `CLOUDFLARE_API_TOKEN` | GitHub Actions / 本地 CLI | **是** | 具备 Workers Scripts 与 D1 编辑权限的 API Token |
+| `CF_D1_DATABASE_ID` | GitHub Actions / 本地 CLI | **是** | 生产 Cloudflare D1 数据库 ID（与 `wrangler.jsonc` 一致） |
+| `GEMINI_API_KEY` | GitHub Actions / 本地 | **是*** | Google AI Studio 密钥（*也可改填 `LLM_API_KEY` 或走本机 MLX） |
 | `LLM_API_KEY` / `LLM_BASE_URL` | GitHub Actions / 本地 | 否 | 兼容 OpenAI 格式的备选大模型（如 DeepSeek、SiliconFlow） |
-| `NEXT_PUBLIC_SITE_URL` | Vercel | 推荐 | 正式站点根域名（如 `https://radar.aibuildon.com`），用于生成 Sitemap 与 Canonical |
-| `RESEND_API_KEY` | Vercel + GitHub Actions | 否 | 填入后自动开启订阅欢迎信与每日早 8 点多语言 Top 5 邮件推送 |
-| `RESEND_FROM_EMAIL` | Vercel + GitHub Actions | 否 | 已验证发件人地址（默认 `AI Founder Radar <digest@...>`） |
-| `REDDIT_CLIENT_ID` / `SECRET` | GitHub Actions / 本地 | 否 | 可选 Reddit 官方 OAuth 凭据（留空默认走免认证实时镜像源） |
-| `NEXT_PUBLIC_POSTHOG_KEY` | Vercel | 否 | 按需开启 PostHog / `NEXT_PUBLIC_GA_ID` / `NEXT_PUBLIC_CLARITY_ID` 埋点 |
-
-> **开启云端无人值守更新**：在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中添加 `DATABASE_URL` 和 `GEMINI_API_KEY` 即可激活 [`.github/workflows/radar-cron.yml`](./.github/workflows/radar-cron.yml) 每日双时段（北京时间早 `07:23` + 美西深夜 `23:23 PT` 冬夏令时自适应，配合每小时轻量状态对账与 Vercel 巡检兜底）自动采集。
+| `CF_ZONE_ID` / `CF_CACHE_PURGE_TOKEN` | GitHub Actions | 推荐 | 部署后自动刷新全球 Cloudflare 边缘缓存 |
+| `REVALIDATE_SECRET` | Worker Secret + Actions | 推荐 | 保护 `/api/revalidate` 与 `/api/cron/watchdog` 鉴权接口 |
+| `GITHUB_DISPATCH_TOKEN` | Worker Secret | 推荐 | 供 Cloudflare Cron Watchdog 准点派发 `radar-cron.yml` |
+| `TURNSTILE_SECRET_KEY` | Worker Secret | 推荐 | 订阅与反馈表单的服务端 Cloudflare Turnstile 校验密钥 |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Worker Secret + Actions | 否 | 填入后自动开启 Double Opt-In 确认信与每日早 8 点精选早报 |
+| `OPS_ALERT_WEBHOOK_URL` | Worker Secret + Actions | 否 | 同步异常、部署失败及单信源连续零产出时发送飞书/Slack/Telegram 告警 |
+| `NEXT_PUBLIC_SITE_URL` | `wrangler.jsonc` / Actions | 推荐 | 正式站点根域名（如 `https://radar.aibuildon.com`），用于 Sitemap 与 Canonical |
 
 ---
 

@@ -663,6 +663,24 @@ export function BoardFilterIsland({
       ) {
         const sid = detailLink.getAttribute("data-detail-signal-id");
         if (sid) openSignalDetailRef.current(sid);
+        return;
+      }
+
+      const toolboxLink = (ev.target as Element | null)?.closest?.(
+        "[data-toolbox-name]"
+      );
+      if (toolboxLink) {
+        const toolName = toolboxLink.getAttribute("data-toolbox-name") || "";
+        const toolCategory =
+          toolboxLink.getAttribute("data-toolbox-category") || undefined;
+        if (toolName) {
+          trackRadarEvent("toolbox_click", {
+            tool_name: toolName,
+            category: toolCategory,
+            locale,
+            placement: "sidebar",
+          });
+        }
       }
     };
 
@@ -679,7 +697,7 @@ export function BoardFilterIsland({
       window.removeEventListener(AFR_RESET_BOARD_HOME_EVENT, onResetHome);
       document.removeEventListener("click", onDelegatedClick);
     };
-  }, [allKnownById, defaultTab, isHubPage, isArchiveRoute]);
+  }, [allKnownById, defaultTab, isHubPage, isArchiveRoute, locale]);
 
   // Support `#sig-xxx` hash deep-linking
   useEffect(() => {
