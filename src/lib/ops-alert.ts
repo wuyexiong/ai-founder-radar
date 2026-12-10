@@ -280,13 +280,16 @@ export async function sendOpsAlert(
       signal: AbortSignal.timeout(5_000),
     });
 
+    const status = res.status;
+    await res.body?.cancel().catch(() => {});
+
     if (!res.ok) {
       return {
         attempted: true,
         ok: false,
         channel: built.channel,
-        status: res.status,
-        errorCode: `ALERT_HTTP_${res.status}`,
+        status,
+        errorCode: `ALERT_HTTP_${status}`,
       };
     }
 
@@ -294,7 +297,7 @@ export async function sendOpsAlert(
       attempted: true,
       ok: true,
       channel: built.channel,
-      status: res.status,
+      status,
     };
   } catch {
     return {

@@ -1,3 +1,5 @@
+import { createBoundedIpRateLimiter } from "@/lib/rate-limit";
+
 export const FEEDBACK_TYPES = [
   "suggestion",
   "bug",
@@ -14,32 +16,18 @@ export const FEEDBACK_MAX_PATH_LENGTH = 240;
 export const FEEDBACK_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const MAX_FEEDBACK_PER_WINDOW = 8;
 
-const ipBuckets = new Map<string, { count: number; resetAt: number }>();
+const feedbackIpLimiter = createBoundedIpRateLimiter({
+  windowMs: FEEDBACK_RATE_WINDOW_MS,
+  maxRequests: MAX_FEEDBACK_PER_WINDOW,
+  maxEntries: 2000,
+});
 
 export function resetFeedbackRateLimitForTests(): void {
-  ipBuckets.clear();
+  feedbackIpLimiter.reset();
 }
 
 export function checkFeedbackMemoryRateLimit(bucketKey: string): boolean {
-  const now = Date.now();
-  if (ipBuckets.size > 2000) {
-    for (const [k, v] of ipBuckets) {
-      if (v.resetAt <= now) ipBuckets.delete(k);
-    }
-  }
-  const existing = ipBuckets.get(bucketKey);
-  if (!existing || existing.resetAt <= now) {
-    ipBuckets.set(bucketKey, {
-      count: 1,
-      resetAt: now + FEEDBACK_RATE_WINDOW_MS,
-    });
-    return true;
-  }
-  if (existing.count >= MAX_FEEDBACK_PER_WINDOW) {
-    return false;
-  }
-  existing.count += 1;
-  return true;
+  return feedbackIpLimiter.check(bucketKey);
 }
 
 export function isValidFeedbackType(raw: unknown): raw is FeedbackType {

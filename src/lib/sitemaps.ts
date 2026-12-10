@@ -417,14 +417,29 @@ export async function buildSitemapShardEntriesWithStatus(
   const sigMatch = shardId.match(/^signals-(\d+)$/);
   if (sigMatch && sigMatch[1]) {
     const pageIdx = Number.parseInt(sigMatch[1], 10);
-    if (!Number.isSafeInteger(pageIdx) || pageIdx < 0) {
+    const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
+    if (
+      !Number.isSafeInteger(pageIdx) ||
+      pageIdx < 0 ||
+      start >= SITEMAP_SIGNALS_LIMIT
+    ) {
       return { entries: null, degraded: false };
     }
-    const start = pageIdx * SIGNAL_SITEMAP_SHARD_SIZE;
+    const corpusSnapshot = await getCorpusRuntimeSnapshot(ctx);
+    if (
+      corpusSnapshot &&
+      start >=
+        Math.min(
+          corpusSnapshot.sitemapShardSummary.totalCount,
+          SITEMAP_SIGNALS_LIMIT
+        )
+    ) {
+      return { entries: null, degraded: false };
+    }
     const sliceRes = await getIndexableSignalEntriesSliceWithStatus(
       start,
       SIGNAL_SITEMAP_SHARD_SIZE,
-      ctx
+      { ...ctx, corpusSnapshot }
     );
     if (sliceRes.entries.length === 0) {
       return { entries: null, degraded: sliceRes.degraded };

@@ -1,5 +1,6 @@
 import { type D1Executor, isWorkersRuntime, resolveEnvString } from "@/db/d1";
 import { getSiteUrl, isValidLocale, type Locale } from "@/i18n/config";
+import { createBoundedIpRateLimiter } from "@/lib/rate-limit";
 import { toSafeHttpUrl } from "@/lib/utils";
 import {
   deriveTraditionalFieldsLight,
@@ -25,33 +26,19 @@ export const CONFIRM_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 export const SUBSCRIBE_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW = 6;
 
-const ipBuckets = new Map<string, { count: number; resetAt: number }>();
+const subscribeIpLimiter = createBoundedIpRateLimiter({
+  windowMs: SUBSCRIBE_RATE_WINDOW_MS,
+  maxRequests: SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
+  maxEntries: 2000,
+});
 const textEncoder = new TextEncoder();
 
 export function resetSubscribeRateLimitForTests(): void {
-  ipBuckets.clear();
+  subscribeIpLimiter.reset();
 }
 
 export function checkMemoryIpRateLimit(bucketKey: string): boolean {
-  const now = Date.now();
-  if (ipBuckets.size > 2000) {
-    for (const [k, v] of ipBuckets) {
-      if (v.resetAt <= now) ipBuckets.delete(k);
-    }
-  }
-  const existing = ipBuckets.get(bucketKey);
-  if (!existing || existing.resetAt <= now) {
-    ipBuckets.set(bucketKey, {
-      count: 1,
-      resetAt: now + SUBSCRIBE_RATE_WINDOW_MS,
-    });
-    return true;
-  }
-  if (existing.count >= SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW) {
-    return false;
-  }
-  existing.count += 1;
-  return true;
+  return subscribeIpLimiter.check(bucketKey);
 }
 
 export function normalizeAndValidateEmail(raw: unknown): string | null {

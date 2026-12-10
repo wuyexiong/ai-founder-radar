@@ -257,17 +257,21 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Preact Ne
         "2026-11-24",
         "2026-11-23"
       );
-      assert.ok(dynamicPaths.includes("/llms.txt"));
-      assert.ok(dynamicPaths.includes("/llms-full.txt"));
+      // Wave 2 staticized llms*.txt, sitemaps, and RSS feeds into Workers Static Assets;
+      // dynamic revalidation reserves 100% of its 45-subrequest budget for dynamic daily archives.
+      assert.equal(dynamicPaths.includes("/llms.txt"), false);
+      assert.equal(dynamicPaths.includes("/llms-full.txt"), false);
       for (const loc of LOCALES) {
-        assert.ok(dynamicPaths.includes(`/${loc}/feed.xml`));
+        assert.equal(dynamicPaths.includes(`/${loc}/feed.xml`), false);
+        assert.ok(dynamicPaths.includes(`/${loc}/daily/2026-11-24`));
+        assert.ok(dynamicPaths.includes(`/${loc}/daily/2026-11-23`));
       }
       // Static SSG pages are excluded from daily dynamic cache purge
       assert.equal(dynamicPaths.includes("/en"), false);
 
-      // Compatibility alias still returns full paths when needed
+      // Compatibility alias matches collectDynamicRevalidatePaths
       const compatPaths = collectRevalidatePaths("2026-11-24", "2026-11-23");
-      assert.ok(compatPaths.includes("/llms.txt"));
+      assert.deepEqual(compatPaths, dynamicPaths);
     });
   });
 

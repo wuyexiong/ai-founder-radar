@@ -57,8 +57,8 @@ import {
 } from "@/lib/saved-portability";
 import { cn } from "@/lib/utils";
 import type {
+  ClientSignalItem,
   SignalCategory,
-  SignalItem,
   SourcePlatform,
 } from "@/types/signal";
 import { NewsletterCard } from "./NewsletterCard";
@@ -103,8 +103,8 @@ export interface BoardFilterIslandProps {
   isArchiveRoute?: boolean;
   hubKind?: "topic" | "source";
   hubSlug?: string;
-  items: SignalItem[];
-  extraLinkItems?: SignalItem[];
+  items: ClientSignalItem[];
+  extraLinkItems?: ClientSignalItem[];
   copy: BoardIslandCopy;
   turnstileSiteKey?: string;
   siteUrl?: string;
@@ -177,11 +177,11 @@ export function BoardFilterIsland({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveSearchResults, setArchiveSearchResults] = useState<
-    SignalItem[]
+    ClientSignalItem[]
   >([]);
   const [completedSearchKey, setCompletedSearchKey] = useState("");
   const [savedSnapshots, setSavedSnapshots] = useState<
-    Record<string, SignalItem>
+    Record<string, ClientSignalItem>
   >({});
   const [savedFeedback, setSavedFeedback] = useState<{
     tone: "success" | "error";
@@ -288,7 +288,7 @@ export function BoardFilterIsland({
     );
   }, [savedItems.length, activeTab]);
 
-  const toggleBookmark = (targetItem: SignalItem) => {
+  const toggleBookmark = (targetItem: ClientSignalItem) => {
     const willSave = !Boolean(savedSnapshots[targetItem.id]);
     trackRadarEvent("signal_bookmark", {
       signal_id: targetItem.id,
@@ -469,7 +469,7 @@ export function BoardFilterIsland({
 
         const data = (await res.json().catch(() => null)) as {
           ok?: boolean;
-          items?: SignalItem[];
+          items?: ClientSignalItem[];
         } | null;
         if (controller.signal.aborted) return;
 
@@ -570,7 +570,7 @@ export function BoardFilterIsland({
   };
 
   const allKnownById = useMemo(() => {
-    const map = new Map<string, SignalItem>();
+    const map = new Map<string, ClientSignalItem>();
     for (const it of items) map.set(it.id, it);
     for (const it of extraLinkItems) map.set(it.id, it);
     return map;
@@ -948,7 +948,7 @@ export function BoardFilterIsland({
 
   const handleExportSavedJson = () => {
     if (savedItems.length === 0) return;
-    const exportMap: Record<string, SignalItem> = {};
+    const exportMap: Record<string, ClientSignalItem> = {};
     for (const item of savedItems) {
       exportMap[item.id] = item;
     }

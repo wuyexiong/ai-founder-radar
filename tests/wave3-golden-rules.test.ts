@@ -220,7 +220,8 @@ describe("Wave 3 — SVG Sprite, Bounded Header SSR, Exact peerAvgScore & Lazy L
     const payload = await getRadarPayload("en");
     const trimmed = trimRadarPayloadForClient(payload);
     assert.ok(trimmed.items.length > 0);
-    assert.equal(trimmed.items[0]!.publishedAt, "");
+    assert.equal(trimmed.items[0]!.publishedAt, undefined);
+    assert.equal("publishedAt" in trimmed.items[0]!, false);
   });
 
   it("3. pre-aggregates exact topic/source avgScore in corpus_meta for 0-read exact peerAvgScore on signal details", async () => {

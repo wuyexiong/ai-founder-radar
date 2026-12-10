@@ -1,7 +1,7 @@
 import type { Locale } from "@/i18n/config";
 import type { CardLensLabels } from "@/i18n/dictionaries";
 import { resolveSignalOriginInfo } from "@/lib/x-share";
-import type { SignalCategory, SignalItem } from "@/types/signal";
+import type { ClientSignalItem, SignalCategory } from "@/types/signal";
 
 export type XCardTheme = "terminal_dark" | "editorial_light";
 
@@ -178,7 +178,7 @@ interface EditorialPalette {
 
 function getCategoryAccentColor(
   category: SignalCategory,
-  metricType: SignalItem["metricType"],
+  metricType: ClientSignalItem["metricType"],
   theme: XCardTheme
 ): string {
   const isLight = theme === "editorial_light";
@@ -195,7 +195,7 @@ function getCategoryAccentColor(
 }
 
 function getPlatformDotHex(
-  platform: SignalItem["sourcePlatform"],
+  platform: ClientSignalItem["sourcePlatform"],
   theme: XCardTheme
 ): string {
   const isLight = theme === "editorial_light";
@@ -222,8 +222,8 @@ function getPlatformDotHex(
 function getEditorialPalette(
   theme: XCardTheme,
   category: SignalCategory,
-  metricType: SignalItem["metricType"],
-  platform: SignalItem["sourcePlatform"]
+  metricType: ClientSignalItem["metricType"],
+  platform: ClientSignalItem["sourcePlatform"]
 ): EditorialPalette {
   const accentText = getCategoryAccentColor(category, metricType, theme);
   const dotColor = getPlatformDotHex(platform, theme);
@@ -373,7 +373,7 @@ function buildEditorialProductAnchor(
 }
 
 export interface RenderXCardParams {
-  item: SignalItem;
+  item: ClientSignalItem;
   locale: Locale;
   platformLabel: string;
   categoryLabel: string;

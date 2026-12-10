@@ -35,7 +35,10 @@ export function escapeXml(raw: string): string {
     .replace(/'/g, "&apos;");
 }
 
-function toRfc2822Date(isoOrDate: string, fallback: Date): string {
+function toRfc2822Date(isoOrDate: string | undefined, fallback: Date): string {
+  if (!isoOrDate) {
+    return fallback.toUTCString();
+  }
   const parsed = new Date(isoOrDate);
   if (!Number.isNaN(parsed.getTime())) {
     return parsed.toUTCString();

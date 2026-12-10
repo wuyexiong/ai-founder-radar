@@ -23,15 +23,13 @@ function ogNotFoundResponse(isHead = false): Response {
 
 export function registerOgRoutes(app: Hono<HonoAppEnv>): void {
   app.on(["GET", "HEAD"], "/opengraph-image", async (c) => {
-    const res = await serveStaticBrandOgImage({
+    const isHead = c.req.method === "HEAD";
+    return serveStaticBrandOgImage({
       request: c.req.raw,
       cacheControl: OG_CACHE_CONTROL,
       assets: c.env?.ASSETS ?? null,
+      isHead,
     });
-    if (c.req.method === "HEAD") {
-      return new Response(null, { status: res.status, headers: res.headers });
-    }
-    return res;
   });
 
   app.on(["GET", "HEAD"], "/og/*", async (c) => {
@@ -53,18 +51,14 @@ export function registerOgRoutes(app: Hono<HonoAppEnv>): void {
     const section = slug[1];
     const target = slug[2];
 
-    const respondValid = async (): Promise<Response> => {
-      const res = await serveStaticBrandOgImage({
+    const respondValid = async (): Promise<Response> =>
+      serveStaticBrandOgImage({
         request: c.req.raw,
         locale,
         cacheControl: OG_CACHE_CONTROL,
         assets: c.env?.ASSETS ?? null,
+        isHead,
       });
-      if (isHead) {
-        return new Response(null, { status: res.status, headers: res.headers });
-      }
-      return res;
-    };
 
     if (!section) {
       return respondValid();

@@ -188,8 +188,8 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return { cacheable: false, cacheControl: "private, no-store" };
   }
 
-  const buildKey = (rep: "html" | "md" = "html") => {
-    const keyUrl = new URL(url.origin + pathname);
+  const buildKey = (rep: "html" | "md" = "html", overridePath?: string) => {
+    const keyUrl = new URL(url.origin + (overridePath ?? pathname));
     if (rep !== "html") {
       keyUrl.searchParams.set("__afr_rep", rep);
     }
@@ -199,7 +199,8 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   const makePublicPolicy = (
     ttl: string,
     rep: "html" | "md" = "html",
-    isHeaderVariant = false
+    isHeaderVariant = false,
+    options?: { vary?: string; cacheKeyPath?: string }
   ): EdgeCachePolicy => ({
     cacheable: true,
     cacheControl: ttl,
@@ -207,9 +208,11 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
       ? EDGE_VARIANT_CLIENT_CACHE_CONTROL
       : ttl,
     cdnCacheControl: isHeaderVariant ? EDGE_VARIANT_CDN_CACHE_CONTROL : ttl,
-    ...(isHeaderVariant ? { vary: EDGE_VARIANT_VARY } : {}),
+    ...(options?.vary || isHeaderVariant
+      ? { vary: options?.vary ?? EDGE_VARIANT_VARY }
+      : {}),
     isHeaderNegotiatedVariant: isHeaderVariant,
-    cacheKeyRequest: buildKey(rep),
+    cacheKeyRequest: buildKey(rep, options?.cacheKeyPath),
   });
 
   // 2. 12-hour index layer: Sitemap / Root llms*.txt
@@ -222,13 +225,23 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
   }
 
-  // 3. 30-day immutable/archival layer: explicit Markdown routes & OG brand cards
-  if (
-    pathname.startsWith("/md/") ||
-    pathname.startsWith("/og/") ||
-    pathname === "/opengraph-image"
-  ) {
+  // 3. 30-day immutable/archival layer: explicit Markdown routes & deduplicated OG brand cards
+  if (pathname.startsWith("/md/")) {
     return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false);
+  }
+  if (pathname === "/opengraph-image") {
+    return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false, {
+      cacheKeyPath: "/opengraph-image",
+    });
+  }
+  if (pathname.startsWith("/og/")) {
+    const ogSegments = pathname.split("/").filter(Boolean);
+    const ogLocale = ogSegments[1];
+    // Every validated `/og/:locale/...` path streams the same static brand PNG (`/og-card-:locale.png`),
+    // so collapse thousands of per-slug cache keys down to 1 locale key in `caches.default`.
+    return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false, {
+      cacheKeyPath: isValidLocale(ogLocale) ? `/og/${ogLocale}` : pathname,
+    });
   }
 
   // Explicit .md suffix URL has its own unique path, safe for 30d public CDN caching
@@ -284,6 +297,8 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   }
 
   // /[locale]/signal/[id] -> 30d (covers canonical 200, short-link 308, and isolated Accept: text/markdown)
+  // Emit `Vary: Accept, Accept-Encoding` on BOTH HTML and negotiated Markdown outgoing responses so
+  // browsers/proxies never serve cached HTML to an `Accept: text/markdown` client on the same URL.
   if (
     segments.length === 3 &&
     second === "signal" &&
@@ -293,7 +308,9 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
       request.headers.get("accept")
     );
     const rep = isMdNegotiated ? "md" : "html";
-    return makePublicPolicy(EDGE_TTL_30_DAYS, rep, isMdNegotiated);
+    return makePublicPolicy(EDGE_TTL_30_DAYS, rep, isMdNegotiated, {
+      vary: EDGE_VARIANT_VARY,
+    });
   }
 
   return { cacheable: false, cacheControl: "no-store" };
@@ -537,6 +554,7 @@ export async function purgeCloudflareZoneUrls(params: {
         });
 
         if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
           recordFailure(`CF_PURGE_HTTP_${res.status}`);
           continue;
         }

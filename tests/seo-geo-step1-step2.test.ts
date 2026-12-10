@@ -14,6 +14,7 @@ import {
   EDGE_VARIANT_VARY,
   setEdgeCacheForTests,
 } from "../src/lib/edge-cache";
+import { getLocalRawRecords } from "../src/lib/local-fallback-dataset";
 import { collectDynamicRevalidatePaths } from "../src/lib/revalidate";
 import {
   buildPublisherOrganization,
@@ -29,7 +30,6 @@ import {
 import {
   clearSignalsRepoMemoryCache,
   getAllAvailableDates,
-  getLocalRawRecords,
   getRadarPayload,
   getSignalDetailPayload,
   HUB_DISPLAY_ITEMS_LIMIT,
@@ -306,10 +306,13 @@ describe("SEO & GEO Lossless Upgrade Suite (Astro 6 + Hono + D1)", () => {
         "2026-11-23",
         { signalShardCount: 3 }
       );
-      assert.ok(revalPaths.includes("/sitemaps/core.xml"));
-      assert.ok(revalPaths.includes("/sitemaps/signals-2.xml"));
-      assert.ok(revalPaths.includes("/zh/llms-full.txt"));
-      assert.ok(revalPaths.includes("/en/llms.txt"));
+      // Wave 2 staticized sitemaps/llms/feeds into Workers Static Assets; dynamic purge focuses solely on daily archives
+      assert.equal(revalPaths.includes("/sitemaps/core.xml"), false);
+      assert.equal(revalPaths.includes("/sitemaps/signals-2.xml"), false);
+      assert.equal(revalPaths.includes("/zh/llms-full.txt"), false);
+      assert.equal(revalPaths.includes("/en/llms.txt"), false);
+      assert.ok(revalPaths.includes("/en/daily/2026-11-24"));
+      assert.ok(revalPaths.includes("/zh/daily/2026-11-23"));
     });
   });
 
@@ -459,7 +462,8 @@ describe("SEO & GEO Lossless Upgrade Suite (Astro 6 + Hono + D1)", () => {
       const trimmedHome = trimRadarPayloadForClient(enHomePayload);
       assert.equal(trimmedHome.tools, undefined);
       for (const it of trimmedHome.items) {
-        assert.equal(it.titleZh, "");
+        assert.equal(it.titleZh, undefined);
+        assert.equal("titleZh" in it, false);
         assert.equal(
           it.translations,
           undefined,

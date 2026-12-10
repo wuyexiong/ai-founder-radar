@@ -410,16 +410,24 @@ export async function refreshCorpusRuntimeSnapshot(
     options?.shardSize ?? DEFAULT_CORPUS_SITEMAP_SHARD_SIZE
   );
 
+  // Collapse score histogram + per-source counts/revenue/lastmod/avg into ONE pass over `signal_items`
+  // (eliminating a redundant full-table `GROUP BY source_platform` scan on every offline refresh).
   const [
-    scoreRes,
+    sourceScoreRes,
     datesRes,
     hubsRes,
     sitemapDatesRes,
     topicAvgRes,
-    sourceAvgRes,
   ] = await d1.batch<Record<string, unknown>>([
     {
-      sql: `SELECT score, COUNT(*) AS cnt FROM signal_items GROUP BY score`,
+      sql: `SELECT
+              source_platform,
+              score,
+              COUNT(*) AS cnt,
+              SUM(CASE WHEN category = 'revenue' OR metric_type = 'revenue' THEN 1 ELSE 0 END) AS rev_cnt,
+              COALESCE(MAX(date_key), '') AS max_date
+            FROM signal_items
+            GROUP BY source_platform, score`,
     },
     {
       sql: `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
@@ -428,6 +436,7 @@ export async function refreshCorpusRuntimeSnapshot(
     {
       sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
             FROM hub_stats
+            WHERE kind = 'topic'
             LIMIT 64`,
     },
     {
@@ -443,11 +452,6 @@ export async function refreshCorpusRuntimeSnapshot(
             FROM signal_topics
             GROUP BY topic_slug`,
     },
-    {
-      sql: `SELECT source_platform AS slug, ROUND(AVG(score), 1) AS avg_score
-            FROM signal_items
-            GROUP BY source_platform`,
-    },
   ]);
 
   const topicAvgMap = new Map<string, number>();
@@ -457,23 +461,44 @@ export async function refreshCorpusRuntimeSnapshot(
       topicAvgMap.set(String(r.slug ?? ""), Math.round(avg * 10) / 10);
     }
   }
-  const sourceAvgMap = new Map<string, number>();
-  for (const r of sourceAvgRes?.results ?? []) {
-    const avg = Number(r.avg_score);
-    if (Number.isFinite(avg) && avg > 0) {
-      sourceAvgMap.set(String(r.slug ?? ""), Math.round(avg * 10) / 10);
-    }
-  }
 
   const scoreBuckets: Record<string, number> = {};
   let corpusSize = 0;
-  for (const row of scoreRes?.results ?? []) {
+  const sourceAggMap = new Map<
+    string,
+    { count: number; revenueCount: number; lastModifiedDate: string; scoreSum: number }
+  >();
+
+  for (const row of sourceScoreRes?.results ?? []) {
     const scoreNum = Number(row.score);
     const cnt = Math.floor(Number(row.cnt ?? 0));
+    const revCnt = Math.max(0, Math.floor(Number(row.rev_cnt ?? 0)));
+    const maxDate = String(row.max_date ?? "");
+    const platform = String(row.source_platform ?? "");
+
     if (Number.isFinite(scoreNum) && Number.isFinite(cnt) && cnt > 0) {
       const key = String(scoreNum);
       scoreBuckets[key] = (scoreBuckets[key] ?? 0) + cnt;
       corpusSize += cnt;
+
+      if (isValidSourcePlatform(platform)) {
+        const prev = sourceAggMap.get(platform);
+        if (prev) {
+          prev.count += cnt;
+          prev.revenueCount += revCnt;
+          prev.scoreSum += scoreNum * cnt;
+          if (maxDate > prev.lastModifiedDate) {
+            prev.lastModifiedDate = maxDate;
+          }
+        } else {
+          sourceAggMap.set(platform, {
+            count: cnt,
+            revenueCount: revCnt,
+            lastModifiedDate: maxDate,
+            scoreSum: scoreNum * cnt,
+          });
+        }
+      }
     }
   }
   const corpusAvgScore = computeCorpusAvgScoreFromBuckets(scoreBuckets);
@@ -483,15 +508,13 @@ export async function refreshCorpusRuntimeSnapshot(
     .filter(Boolean);
 
   const topics: CorpusHubTopicStat[] = [];
-  const sources: CorpusHubSourceStat[] = [];
   for (const r of hubsRes?.results ?? []) {
     const count = Math.floor(Number(r.signal_count ?? 0));
     if (!Number.isFinite(count) || count <= 0) continue;
     const revenueCount = Math.max(0, Math.floor(Number(r.revenue_count ?? 0)));
     const lastModifiedDate = String(r.last_modified_date ?? "");
-    const kind = String(r.kind ?? "");
     const slug = String(r.slug ?? "");
-    if (kind === "topic" && isValidTopicSlug(slug)) {
+    if (isValidTopicSlug(slug)) {
       const avgScore = topicAvgMap.get(slug);
       topics.push({
         slug,
@@ -500,17 +523,22 @@ export async function refreshCorpusRuntimeSnapshot(
         lastModifiedDate,
         ...(avgScore !== undefined ? { avgScore } : {}),
       });
-    } else if (kind === "source" && isValidSourcePlatform(slug)) {
-      const avgScore = sourceAvgMap.get(slug);
-      sources.push({
-        platform: slug,
-        count,
-        revenueCount,
-        lastModifiedDate,
-        ...(avgScore !== undefined ? { avgScore } : {}),
-      });
     }
   }
+
+  const sources: CorpusHubSourceStat[] = [];
+  for (const [platform, agg] of sourceAggMap.entries()) {
+    if (!isValidSourcePlatform(platform) || agg.count <= 0) continue;
+    const avgScore = Math.round((agg.scoreSum / agg.count) * 10) / 10;
+    sources.push({
+      platform,
+      count: agg.count,
+      revenueCount: agg.revenueCount,
+      lastModifiedDate: agg.lastModifiedDate,
+      ...(Number.isFinite(avgScore) && avgScore > 0 ? { avgScore } : {}),
+    });
+  }
+
   topics.sort((a, b) => b.count - a.count);
   sources.sort((a, b) => b.count - a.count);
 

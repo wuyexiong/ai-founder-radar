@@ -160,13 +160,33 @@ export interface BoardIslandCopy {
   newsletter: NewsletterIslandCopy;
 }
 
-export interface DetailActionsIslandCopy {
+export interface DetailPrimaryActionsCopy {
   visitProductCta: string;
   viewOriginalCta: string;
   copyShareCta: string;
   shareXCta: string;
+  card: Pick<
+    CardIslandCopy,
+    | "whatItIs"
+    | "monetization"
+    | "playbook"
+    | "lensByCategory"
+    | "shareLinkLabel"
+    | "copiedBrief"
+    | "saved"
+    | "save"
+  >;
+}
+
+export interface DetailRelatedSectionCopy {
   relatedHeading: string;
   relatedSubnote: string;
+  card: CardIslandCopy;
+}
+
+export interface DetailActionsIslandCopy
+  extends DetailPrimaryActionsCopy,
+    DetailRelatedSectionCopy {
   card: CardIslandCopy;
 }
 
@@ -329,6 +349,39 @@ export function buildBoardIslandCopy(locale: Locale): BoardIslandCopy {
     importError: dict.savedToolbar.importError,
     card: buildCardIslandCopy(locale),
     newsletter: buildNewsletterIslandCopy(locale),
+  };
+}
+
+export function buildDetailPrimaryActionsCopy(
+  locale: Locale
+): DetailPrimaryActionsCopy {
+  const dict = getDictionary(locale);
+  return {
+    visitProductCta: dict.signalDetail.visitProductCta,
+    viewOriginalCta: dict.signalDetail.viewOriginalCta,
+    copyShareCta: dict.signalDetail.copyShareCta,
+    shareXCta: dict.signalDetail.shareXCta,
+    card: {
+      whatItIs: dict.card.whatItIs,
+      monetization: dict.card.monetization,
+      playbook: dict.card.playbook,
+      lensByCategory: dict.card.lensByCategory,
+      shareLinkLabel: dict.card.shareLinkLabel,
+      copiedBrief: dict.card.copiedBrief,
+      saved: dict.card.saved,
+      save: dict.card.save,
+    },
+  };
+}
+
+export function buildDetailRelatedSectionCopy(
+  locale: Locale
+): DetailRelatedSectionCopy {
+  const dict = getDictionary(locale);
+  return {
+    relatedHeading: dict.signalDetail.relatedHeading,
+    relatedSubnote: dict.signalDetail.relatedSubnote,
+    card: buildCardIslandCopy(locale),
   };
 }
 

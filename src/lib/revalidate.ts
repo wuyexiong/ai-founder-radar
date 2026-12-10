@@ -86,34 +86,19 @@ export function collectTouchedHubSlugs(
 }
 
 /**
- * Collects ONLY dynamic Worker-served paths for `caches.default` and daily Cloudflare Zone Purge:
- * - Excludes Astro SSG Static Assets (`/[locale]`, `/[locale]/about`, `/[locale]/privacy`,
- *   `/[locale]/topic/*`, `/[locale]/source/*`), which update atomically on `wrangler deploy`;
- * - Includes today/previous/`dateKeys` dynamic daily archives, `llms*.txt`, RSS `feed.xml`,
- *   and active sitemap shards `signals-{0..N}.xml`.
+ * Collects ONLY genuinely dynamic Worker-served paths for `caches.default` and daily Cloudflare Zone Purge:
+ * - Excludes ALL Astro SSG Static Assets (`/[locale]`, `/[locale]/about`, `/[locale]/privacy`,
+ *   `/[locale]/topic/*`, `/[locale]/source/*`, `/sitemap.xml`, `/sitemaps/*.xml`, `/llms*.txt`,
+ *   `/[locale]/llms*.txt`, `/[locale]/feed.xml`), which update atomically on `wrangler deploy`;
+ * - Dedicates 100% of `/api/revalidate`'s 45-subrequest cap and Cloudflare Zone Purge budget
+ *   to dynamic `/[locale]/daily/[date]` archives.
  */
 export function collectDynamicRevalidatePaths(
   dateKey?: string | null,
   previousDateKey?: string | null,
   options?: TargetedHubSlugs
 ): string[] {
-  const shardCount = Math.max(
-    1,
-    Math.min(10, Math.floor(options?.signalShardCount ?? 1))
-  );
-
-  const paths = new Set<string>([
-    "/sitemap.xml",
-    "/sitemaps/core.xml",
-    "/sitemaps/hubs.xml",
-    "/sitemaps/daily.xml",
-    "/llms.txt",
-    "/llms-full.txt",
-  ]);
-
-  for (let i = 0; i < shardCount; i += 1) {
-    paths.add(`/sitemaps/signals-${i}.xml`);
-  }
+  const paths = new Set<string>();
 
   const validExtraDates = (options?.dateKeys ?? [])
     .filter((d): d is string => isPlausibleArchiveDate(d))
@@ -129,9 +114,6 @@ export function collectDynamicRevalidatePaths(
     for (const extraDate of validExtraDates) {
       paths.add(`/${loc}/daily/${extraDate}`);
     }
-    paths.add(`/${loc}/feed.xml`);
-    paths.add(`/${loc}/llms.txt`);
-    paths.add(`/${loc}/llms-full.txt`);
   }
 
   return Array.from(paths);
@@ -246,9 +228,9 @@ export interface BuildEdgeWarmupUrlsParams {
 
 /**
  * Post-deploy dynamic edge cache warmup URL builder:
- * Strictly excludes 0ms Static Assets (`/[locale]` homepages and Topic/Source Hubs),
- * dedicating 100% of warmup budget to dynamic `/[locale]/daily/[date]`, XML sitemaps,
- * `llms*.txt`, RSS feeds, and today's top `/[locale]/signal/[id]` SSR pages.
+ * Strictly excludes 0ms Static Assets (`/[locale]` homepages, Topic/Source Hubs, staticized sitemaps,
+ * `llms*.txt`, and RSS feeds), dedicating 100% of warmup budget to dynamic `/[locale]/daily/[date]`
+ * and today's top `/[locale]/signal/[id]` SSR pages.
  */
 export function buildEdgeWarmupUrls(
   params: BuildEdgeWarmupUrlsParams
@@ -260,15 +242,6 @@ export function buildEdgeWarmupUrls(
 
   const maxTopSignals = Math.max(0, Math.floor(params.maxTopSignals ?? 16));
   const maxUrls = Math.max(1, Math.floor(params.maxUrls ?? 160));
-  const shardCount = Math.max(
-    1,
-    Math.min(
-      10,
-      Math.floor(
-        params.signalShardCount ?? params.hubTargets?.signalShardCount ?? 1
-      )
-    )
-  );
   const urls: string[] = [];
   const seen = new Set<string>();
   const addUrl = (url: string) => {
@@ -284,26 +257,7 @@ export function buildEdgeWarmupUrls(
     }
   }
 
-  // 2. Dynamic Sitemaps + llms*.txt + 4-locale RSS Feeds
-  for (const path of [
-    "/sitemap.xml",
-    "/sitemaps/core.xml",
-    "/sitemaps/hubs.xml",
-    "/sitemaps/daily.xml",
-  ]) {
-    addUrl(`${base}${path}`);
-  }
-  for (let i = 0; i < shardCount; i += 1) {
-    addUrl(`${base}/sitemaps/signals-${i}.xml`);
-  }
-  addUrl(`${base}/llms.txt`);
-  addUrl(`${base}/llms-full.txt`);
-  for (const loc of LOCALES) {
-    addUrl(`${base}/${loc}/feed.xml`);
-    addUrl(`${base}/${loc}/llms.txt`);
-  }
-
-  // 3. Today's top signal detail pages (prioritize en / zh, then zh-TW / ja)
+  // 2. Today's top signal detail pages (prioritize en / zh, then zh-TW / ja)
   if (maxTopSignals > 0 && params.items && params.items.length > 0) {
     const validTopSignals = params.items
       .filter(

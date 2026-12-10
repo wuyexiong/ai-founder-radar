@@ -267,14 +267,17 @@ export async function executeWatchdogCheck(options?: {
       !isDryRunDispatch &&
       "inputs" in dispatchPayload
     ) {
+      await res.body?.cancel().catch(() => {});
       res = await postDispatch({ ref: dispatchRef });
     }
 
     if (!res.ok) {
+      const upstreamStatus = res.status;
+      await res.body?.cancel().catch(() => {});
       const hint =
-        res.status === 401 || res.status === 403
+        upstreamStatus === 401 || upstreamStatus === 403
           ? "请检查 GITHUB_DISPATCH_TOKEN 是否过期或权限不足"
-          : res.status === 422
+          : upstreamStatus === 422
             ? "请检查 workflow 是否因 60 天无提交被 GitHub 自动禁用"
             : "请查看 GitHub Actions 与 Worker 日志";
       await sendOpsAlert(
@@ -282,12 +285,12 @@ export async function executeWatchdogCheck(options?: {
           severity: "error",
           source: "cloudflare-watchdog",
           code: "GITHUB_DISPATCH_HTTP_ERROR",
-          title: `触发 GitHub Actions 失败 (HTTP ${res.status})`,
-          summary: `Cloudflare Cron (${effectiveMode}) 派发 ${WORKFLOW_FILE} 返回 HTTP ${res.status}。${hint}。`,
+          title: `触发 GitHub Actions 失败 (HTTP ${upstreamStatus})`,
+          summary: `Cloudflare Cron (${effectiveMode}) 派发 ${WORKFLOW_FILE} 返回 HTTP ${upstreamStatus}。${hint}。`,
           dateKey: today,
           details: {
             mode: effectiveMode,
-            upstreamStatus: res.status,
+            upstreamStatus,
             selectedCount,
             staticDeployCaughtUp,
             repository: repo,
@@ -302,7 +305,7 @@ export async function executeWatchdogCheck(options?: {
           ok: false,
           status: "dispatch_failed",
           code: "GITHUB_DISPATCH_HTTP_ERROR",
-          upstreamStatus: res.status,
+          upstreamStatus,
           mode: effectiveMode,
           dateKey: today,
           selectedCount,
@@ -311,6 +314,8 @@ export async function executeWatchdogCheck(options?: {
         },
       };
     }
+
+    await res.body?.cancel().catch(() => {});
 
     return {
       httpStatus: 200,

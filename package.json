@@ -30,7 +30,6 @@
     "opencc-js": "^1.4.2",
     "postgres": "^3.4.5",
     "preact": "^10.26.6",
-    "tailwind-merge": "^3.3.0",
     "tailwindcss": "^4.1.7"
   },
   "devDependencies": {

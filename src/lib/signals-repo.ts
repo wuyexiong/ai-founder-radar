@@ -18,6 +18,7 @@ import {
 } from "@/lib/corpus-meta";
 import { buildSafeFts5MatchQuery } from "@/lib/fts";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
+import { createBoundedIpRateLimiter } from "@/lib/rate-limit";
 import {
   getSourceCopy,
   getTopicCopy,
@@ -44,6 +45,7 @@ import {
   toTraditionalTwLight,
 } from "@/lib/zh-tw-light";
 import type {
+  ClientSignalItem,
   DailyOverview,
   IndieToolItem,
   LocalizedSignalFields,
@@ -54,8 +56,6 @@ import type {
   SourcePlatform,
   SummaryTranslations,
 } from "@/types/signal";
-
-export { getLocalRawRecords } from "@/lib/local-fallback-dataset";
 
 let cachedLocalFallbackMod:
   | typeof import("@/lib/local-fallback-dataset")
@@ -2062,32 +2062,18 @@ export const SEARCH_MAX_LIMIT = 30;
 export const SEARCH_RATE_WINDOW_MS = 60_000;
 export const SEARCH_MAX_REQUESTS_PER_WINDOW = 30;
 
-const searchIpBuckets = new Map<string, { count: number; resetAt: number }>();
+const searchIpLimiter = createBoundedIpRateLimiter({
+  windowMs: SEARCH_RATE_WINDOW_MS,
+  maxRequests: SEARCH_MAX_REQUESTS_PER_WINDOW,
+  maxEntries: 2000,
+});
 
 export function resetSearchRateLimitForTests(): void {
-  searchIpBuckets.clear();
+  searchIpLimiter.reset();
 }
 
 export function checkSearchMemoryRateLimit(bucketKey: string): boolean {
-  const now = Date.now();
-  if (searchIpBuckets.size > 2000) {
-    for (const [k, v] of searchIpBuckets) {
-      if (v.resetAt <= now) searchIpBuckets.delete(k);
-    }
-  }
-  const existing = searchIpBuckets.get(bucketKey);
-  if (!existing || existing.resetAt <= now) {
-    searchIpBuckets.set(bucketKey, {
-      count: 1,
-      resetAt: now + SEARCH_RATE_WINDOW_MS,
-    });
-    return true;
-  }
-  if (existing.count >= SEARCH_MAX_REQUESTS_PER_WINDOW) {
-    return false;
-  }
-  existing.count += 1;
-  return true;
+  return searchIpLimiter.check(bucketKey);
 }
 
 function matchesRawRecordSearch(
@@ -2222,7 +2208,7 @@ export async function searchSignalsCorpus(
            ORDER BY bm25(signal_fts)
            LIMIT ?2
          ) f
-         JOIN signal_items s ON s.rowid = f.rowid
+         CROSS JOIN signal_items s ON s.rowid = f.rowid
          ${filterWhereSql}
          ORDER BY s.score DESC, s.date_key DESC
          LIMIT ${limitParam}`,
@@ -2937,23 +2923,101 @@ export async function getSignalDetailPayload(
 const CLIENT_EN_CJK_RE =
   /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]/;
 
-function trimSignalItemForClient(item: SignalItem, locale: Locale): SignalItem {
-  const { translations: _omitTranslations, ...rest } = item;
+export type ClientRadarPagePayload = Omit<
+  RadarPagePayload,
+  "items" | "weeklyRevenueLeaders" | "tools"
+> & {
+  items: ClientSignalItem[];
+  weeklyRevenueLeaders?: ClientSignalItem[];
+  tools?: IndieToolItem[];
+};
+
+export type ClientSignalDetailPayload = Omit<
+  SignalDetailPayload,
+  "item" | "relatedItems" | "tools"
+> & {
+  item: ClientSignalItem;
+  relatedItems: ClientSignalItem[];
+  tools?: IndieToolItem[];
+};
+
+function trimSignalItemForClient(
+  item: SignalItem,
+  locale: Locale
+): ClientSignalItem {
+  const {
+    translations: _omitTranslations,
+    titleZh: rawTitleZh,
+    titleOrig: rawTitleOrig,
+    publishedAt: _omitPublishedAt,
+    productUrl: rawProductUrl,
+    discussionUrl: rawDiscussionUrl,
+    ...rest
+  } = item;
+
+  const trimmedTitleZh =
+    locale === "zh" && rawTitleZh && rawTitleZh !== item.title
+      ? rawTitleZh
+      : undefined;
+
   const shouldOmitTitleOrig =
-    !item.titleOrig ||
-    item.titleOrig === item.title ||
-    (locale === "en" && CLIENT_EN_CJK_RE.test(item.titleOrig));
+    !rawTitleOrig ||
+    rawTitleOrig === item.title ||
+    (locale === "en" && CLIENT_EN_CJK_RE.test(rawTitleOrig));
+  const trimmedTitleOrig = shouldOmitTitleOrig ? undefined : rawTitleOrig;
+
+  // Omit `discussionUrl` / `productUrl` whenever client-side `resolveSignalLinks()` derives the exact same pair from `sourceUrl`.
+  let keptProductUrl = rawProductUrl;
+  let keptDiscussionUrl = rawDiscussionUrl;
+  if (rawProductUrl || rawDiscussionUrl) {
+    const expected = resolveSignalLinks({
+      sourcePlatform: item.sourcePlatform,
+      sourceUrl: item.sourceUrl,
+      meta: {
+        productUrl: rawProductUrl,
+        discussionUrl: rawDiscussionUrl,
+      },
+    });
+    if (keptDiscussionUrl) {
+      const withoutDiscussion = resolveSignalLinks({
+        sourcePlatform: item.sourcePlatform,
+        sourceUrl: item.sourceUrl,
+        meta: { productUrl: keptProductUrl },
+      });
+      if (
+        withoutDiscussion.productUrl === expected.productUrl &&
+        withoutDiscussion.discussionUrl === expected.discussionUrl
+      ) {
+        keptDiscussionUrl = undefined;
+      }
+    }
+    if (keptProductUrl) {
+      const withoutProduct = resolveSignalLinks({
+        sourcePlatform: item.sourcePlatform,
+        sourceUrl: item.sourceUrl,
+        meta: { discussionUrl: keptDiscussionUrl },
+      });
+      if (
+        withoutProduct.productUrl === expected.productUrl &&
+        withoutProduct.discussionUrl === expected.discussionUrl
+      ) {
+        keptProductUrl = undefined;
+      }
+    }
+  }
+
   return {
     ...rest,
-    titleZh: locale === "zh" ? item.titleZh : "",
-    titleOrig: shouldOmitTitleOrig ? "" : item.titleOrig,
-    publishedAt: "",
+    ...(trimmedTitleZh ? { titleZh: trimmedTitleZh } : {}),
+    ...(trimmedTitleOrig ? { titleOrig: trimmedTitleOrig } : {}),
+    ...(keptProductUrl ? { productUrl: keptProductUrl } : {}),
+    ...(keptDiscussionUrl ? { discussionUrl: keptDiscussionUrl } : {}),
   };
 }
 
 export function trimRadarPayloadForClient(
   payload: RadarPagePayload
-): RadarPagePayload {
+): ClientRadarPagePayload {
   const { tools: _omitTools, ...rest } = payload;
   const isHub = Boolean(payload.hub);
   return {
@@ -2976,7 +3040,7 @@ export function trimRadarPayloadForClient(
 
 export function trimSignalDetailPayloadForClient(
   payload: SignalDetailPayload
-): SignalDetailPayload {
+): ClientSignalDetailPayload {
   const { tools: _omitTools, ...rest } = payload;
   return {
     ...rest,

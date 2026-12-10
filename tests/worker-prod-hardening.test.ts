@@ -609,7 +609,11 @@ describe("Worker Production 500/503 Hardening, 4-in-1 / 5-in-1 D1 Batching & Cac
     assert.ok(
       warmupUrls.includes("https://radar.aibuildon.com/zh/daily/2026-12-04")
     );
-    assert.ok(warmupUrls.includes("https://radar.aibuildon.com/sitemap.xml"));
+    assert.equal(
+      warmupUrls.includes("https://radar.aibuildon.com/sitemap.xml"),
+      false,
+      "Staticized sitemaps must NOT waste dynamic edge warmup budget"
+    );
 
     const warmedRes = await warmEdgeCacheUrls({
       urls: warmupUrls.slice(0, 4),

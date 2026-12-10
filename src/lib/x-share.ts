@@ -6,8 +6,8 @@ import { buildSignalDetailUrl, resolveOriginalSubtitle } from "@/lib/utils";
 import { getConfiguredXHandle, normalizeXHandle } from "@/lib/x-handle";
 export { getConfiguredXHandle, normalizeXHandle };
 import type {
+  ClientSignalItem,
   SignalCategory,
-  SignalItem,
   SourcePlatform,
 } from "@/types/signal";
 
@@ -351,7 +351,7 @@ function extractDedicatedProductHost(productUrl: string | null): string | null {
 }
 
 function extractExplicitProductName(
-  item: SignalItem,
+  item: ClientSignalItem,
   cleanedOrig: string | null,
   discussionUrl: string | null
 ): string | null {
@@ -462,7 +462,7 @@ function formatSourceProvenance(
  * 同时服务 X 三模式文案模板与 16:9 Canvas 分享配图。
  */
 export function resolveSignalOriginInfo(
-  item: SignalItem,
+  item: ClientSignalItem,
   locale: Locale
 ): SignalOriginInfo {
   const platformLabel =
@@ -580,7 +580,7 @@ export function resolveSignalOriginInfo(
 }
 
 function buildNoLinkOriginLines(
-  item: SignalItem,
+  item: ClientSignalItem,
   locale: Locale,
   origin: SignalOriginInfo
 ): string[] {
@@ -752,7 +752,7 @@ function getEngagementPrompt(locale: Locale, category: SignalCategory): string {
 
 function buildReplyCtaDraft(
   locale: Locale,
-  item: SignalItem,
+  item: ClientSignalItem,
   origin: SignalOriginInfo,
   replyUrl: string
 ): string {
@@ -849,7 +849,7 @@ function buildReplyCtaDraft(
 
 function buildQuickFooterLines(params: {
   locale: Locale;
-  item: SignalItem;
+  item: ClientSignalItem;
   origin: SignalOriginInfo;
   directUrl: string;
   xHandle: string | null;
@@ -905,7 +905,7 @@ function buildQuickFooterLines(params: {
 }
 
 function buildQuickIntentDraft(params: {
-  item: SignalItem;
+  item: ClientSignalItem;
   locale: Locale;
   lens: CardLensLabels;
   origin: SignalOriginInfo;
@@ -992,7 +992,7 @@ function buildQuickIntentDraft(params: {
 }
 
 export interface BuildXShareDraftsParams {
-  item: SignalItem;
+  item: ClientSignalItem;
   locale: Locale;
   lens: CardLensLabels;
   siteUrl: string;

@@ -75,6 +75,7 @@ export async function verifyOptionalTurnstileToken(params: {
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       return { ok: false, code: "TURNSTILE_FAILED", status: 403 };
     }
     data = (await res.json()) as {

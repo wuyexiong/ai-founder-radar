@@ -52,17 +52,17 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
 async function verifyLiveStaticAndDynamicEdge(
   siteUrl: string,
   dateKey: string
-): Promise<{ staticHomeOk: boolean; dynamicLlmsOk: boolean }> {
+): Promise<{ staticHomeOk: boolean; dynamicArchiveOk: boolean }> {
   let staticHomeOk = false;
-  let dynamicLlmsOk = false;
+  let dynamicArchiveOk = false;
 
   try {
-    const [homeRes, llmsRes] = await Promise.all([
+    const [homeRes, archiveRes] = await Promise.all([
       fetch(`${siteUrl}/en`, {
         method: "GET",
         signal: AbortSignal.timeout(10_000),
       }),
-      fetch(`${siteUrl}/llms.txt`, {
+      fetch(`${siteUrl}/en/daily/${dateKey}`, {
         method: "GET",
         signal: AbortSignal.timeout(10_000),
       }),
@@ -71,16 +71,20 @@ async function verifyLiveStaticAndDynamicEdge(
     if (homeRes.ok) {
       const html = await homeRes.text();
       staticHomeOk = html.includes(`data-active-date="${dateKey}"`);
+    } else {
+      await homeRes.body?.cancel().catch(() => {});
     }
-    if (llmsRes.ok) {
-      const text = await llmsRes.text();
-      dynamicLlmsOk = text.includes(`daily/${dateKey}`);
+    if (archiveRes.ok) {
+      const html = await archiveRes.text();
+      dynamicArchiveOk = html.includes(`data-active-date="${dateKey}"`);
+    } else {
+      await archiveRes.body?.cancel().catch(() => {});
     }
   } catch {
     // ignore transient verification probe errors
   }
 
-  return { staticHomeOk, dynamicLlmsOk };
+  return { staticHomeOk, dynamicArchiveOk };
 }
 
 async function pingIndexNow(
@@ -348,23 +352,23 @@ async function main() {
   if (isProdHost) {
     await new Promise((r) => setTimeout(r, 2000));
     let check = await verifyLiveStaticAndDynamicEdge(siteUrl, activeDate);
-    if (!check.dynamicLlmsOk && zonePurge.attempted) {
+    if (!check.dynamicArchiveOk && zonePurge.attempted) {
       await purgeCloudflareZoneUrls({ zoneId, urls: dynamicPurgeUrls });
       await new Promise((r) => setTimeout(r, 2000));
       check = await verifyLiveStaticAndDynamicEdge(siteUrl, activeDate);
     }
     console.log(
-      `🔎 边缘实时核验: /en(data-active-date=${activeDate})=${check.staticHomeOk ? "OK" : "PENDING"}, /llms.txt(daily/${activeDate})=${check.dynamicLlmsOk ? "OK" : "PENDING"}`
+      `🔎 边缘实时核验: /en(data-active-date=${activeDate})=${check.staticHomeOk ? "OK" : "PENDING"}, /en/daily/${activeDate}=${check.dynamicArchiveOk ? "OK" : "PENDING"}`
     );
-    if (!check.dynamicLlmsOk) {
+    if (!check.dynamicArchiveOk) {
       await sendOpsAlert({
         severity: "warning",
         source: "github-sync",
         code: "EDGE_CACHE_VERIFY_FAILED",
         title: "部署后边缘缓存核验未完全生效",
-        summary: `${siteUrl}/llms.txt 暂未展示 daily/${activeDate}，请检查 CF_CACHE_PURGE_TOKEN 权限。`,
+        summary: `${siteUrl}/en/daily/${activeDate} 暂未返回 data-active-date=${activeDate}，请检查 CF_CACHE_PURGE_TOKEN 权限。`,
         dateKey: activeDate,
-        actionUrl: `${siteUrl}/llms.txt`,
+        actionUrl: `${siteUrl}/en/daily/${activeDate}`,
       });
     }
 

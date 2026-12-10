@@ -32,7 +32,7 @@ import {
   X_SHARE_MODES,
   type XShareMode,
 } from "@/lib/x-share";
-import type { SignalItem, SourcePlatform } from "@/types/signal";
+import type { ClientSignalItem, SourcePlatform } from "@/types/signal";
 import { XBrandIcon } from "./XBrandIcon";
 export { XBrandIcon };
 
@@ -105,7 +105,7 @@ export function XShareModal({
   locale: Locale;
   copy: XShareIslandCopy;
   siteUrl?: string;
-  initialItem?: SignalItem;
+  initialItem?: ClientSignalItem;
   initialPlacement?: "card" | "detail";
 }) {
   const titleId = useId();
@@ -115,7 +115,7 @@ export function XShareModal({
   const imgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [activeState, setActiveState] = useState<{
-    item: SignalItem;
+    item: ClientSignalItem;
     placement: "card" | "detail";
   } | null>(
     initialItem ? { item: initialItem, placement: initialPlacement } : null

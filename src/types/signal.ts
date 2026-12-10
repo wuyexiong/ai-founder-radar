@@ -68,6 +68,21 @@ export interface SignalItem {
   translations?: SignalTranslations;
 }
 
+/**
+ * Slimmed client-island representation emitted by `trimSignalItemForClient`:
+ * omits server-only `translations` and redundant empty `titleZh`/`titleOrig`/`publishedAt` keys
+ * so Astro `<astro-island props>` drops unnecessary JSON keys. Every full `SignalItem` is assignable to it.
+ */
+export type ClientSignalItem = Omit<
+  SignalItem,
+  "translations" | "titleZh" | "titleOrig" | "publishedAt"
+> & {
+  titleZh?: string;
+  titleOrig?: string;
+  publishedAt?: string;
+  translations?: SignalTranslations;
+};
+
 export interface DailyOverview {
   dateKey: string;
   scannedCount: number;

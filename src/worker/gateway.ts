@@ -175,7 +175,8 @@ function buildNegotiated307Redirect(targetUrl: string): Response {
 
 function resolveOuterFastRejectOrRedirect(
   request: Request,
-  isDev: boolean
+  isDev: boolean,
+  hasStaticAssets: boolean
 ): Response | null {
   const method = request.method;
   const isGetOrHead = method === "GET" || method === "HEAD";
@@ -303,7 +304,20 @@ function resolveOuterFastRejectOrRedirect(
   if (
     firstSegment === "sitemap.xml" ||
     firstSegment === "llms.txt" ||
-    firstSegment === "llms-full.txt" ||
+    firstSegment === "llms-full.txt"
+  ) {
+    if (segments.length !== 1) {
+      return fastNotFoundResponse(isHead);
+    }
+    // In production Workers Static Assets (`dist/client/`), staticized sitemaps & llms*.txt are served
+    // before Worker invocation; any fallthrough into Worker means the file does not exist -> fast 404.
+    if (!isDev && hasStaticAssets) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
+  }
+
+  if (
     firstSegment === "opengraph-image" ||
     firstSegment === "robots.txt" ||
     firstSegment === "manifest.webmanifest" ||
@@ -317,8 +331,12 @@ function resolveOuterFastRejectOrRedirect(
     if (
       segments.length !== 2 ||
       !shard ||
-      !/^(?:core|hubs|daily|signals-\d{1,3})\.xml$/.test(shard)
+      !/^(?:core|hubs|daily|signals-[0-4])\.xml$/.test(shard)
     ) {
+      return fastNotFoundResponse(isHead);
+    }
+    // Non-existent shard (e.g. `signals-1.xml` when only `signals-0.xml` was built) falls through Static Assets -> fast 404 (0 D1 reads).
+    if (!isDev && hasStaticAssets) {
       return fastNotFoundResponse(isHead);
     }
     return null;
@@ -414,14 +432,22 @@ function resolveOuterFastRejectOrRedirect(
   // 6. Strict subpath shape & Empty Hub 404 enforcement under `/[locale]/...`
   const secondSegment = segments[1];
 
+  if (secondSegment === "about" || secondSegment === "privacy") {
+    return segments.length === 2 ? null : fastNotFoundResponse(isHead);
+  }
+
   if (
-    secondSegment === "about" ||
-    secondSegment === "privacy" ||
     secondSegment === "feed.xml" ||
     secondSegment === "llms.txt" ||
     secondSegment === "llms-full.txt"
   ) {
-    return segments.length === 2 ? null : fastNotFoundResponse(isHead);
+    if (segments.length !== 2) {
+      return fastNotFoundResponse(isHead);
+    }
+    if (!isDev && hasStaticAssets) {
+      return fastNotFoundResponse(isHead);
+    }
+    return null;
   }
 
   if (secondSegment === "daily") {
@@ -484,6 +510,10 @@ function buildInternalCacheResponse(
     response.status === 404 ? EDGE_TTL_FAST_404 : policy.cacheControl;
   headers.set("Cache-Control", internalTtl);
   headers.delete("CDN-Cache-Control");
+  // Internal `caches.default` keys already isolate representations (`?__afr_rep=md` vs HTML).
+  // Strip `Vary` before `caches.default.put` so Cloudflare Cache API stores reliably,
+  // while `applyOutgoingEdgeCacheHeaders` restores `policy.vary` on every outgoing response.
+  headers.delete("Vary");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -595,7 +625,9 @@ async function resolveSignalFastPathBeforeAstro(
       );
     }
     if (lookup.hit.canonicalSlug !== decoded) {
-      const targetPath = `/${locale}/signal/${encodeURIComponent(lookup.hit.canonicalSlug)}${url.search}`;
+      // Never append untrusted incoming `url.search` into a 30-day cached 308 `Location` header
+      // (prevents arbitrary query-string cache poisoning on query-stripped cache keys).
+      const targetPath = `/${locale}/signal/${encodeURIComponent(lookup.hit.canonicalSlug)}`;
       const headers: Record<string, string> = {
         Location: targetPath,
       };
@@ -666,7 +698,11 @@ export function createRadarWorkerGateway(options: {
         decorateWithSecurityHeaders(res, { isDev, requestUrl: request.url });
 
       // 1. < 0.05ms outer fast-reject & locale-negotiated 307/308 redirects
-      const fastResponse = resolveOuterFastRejectOrRedirect(request, isDev);
+      const fastResponse = resolveOuterFastRejectOrRedirect(
+        request,
+        isDev,
+        Boolean(env?.ASSETS)
+      );
       if (fastResponse) {
         return wrapSec(fastResponse);
       }
@@ -684,14 +720,17 @@ export function createRadarWorkerGateway(options: {
         try {
           const hit = await edgeCache.match(versionedCacheKey);
           if (hit) {
-            const matchedResponse =
-              request.method === "HEAD"
-                ? new Response(null, {
-                    status: hit.status,
-                    statusText: hit.statusText,
-                    headers: hit.headers,
-                  })
-                : hit;
+            let matchedResponse = hit;
+            if (request.method === "HEAD") {
+              if (hit.body) {
+                ctx.waitUntil(hit.body.cancel().catch(() => {}));
+              }
+              matchedResponse = new Response(null, {
+                status: hit.status,
+                statusText: hit.statusText,
+                headers: hit.headers,
+              });
+            }
             return wrapSec(
               applyOutgoingEdgeCacheHeaders(matchedResponse, policy, "HIT")
             );
@@ -721,8 +760,8 @@ export function createRadarWorkerGateway(options: {
           isDegraded ? "private, no-store" : "no-store"
         );
         headers.set("CDN-Cache-Control", "no-store");
-        if (policy.isHeaderNegotiatedVariant) {
-          headers.set("Vary", EDGE_VARIANT_VARY);
+        if (policy.vary || policy.isHeaderNegotiatedVariant) {
+          headers.set("Vary", policy.vary ?? EDGE_VARIANT_VARY);
         }
         return wrapSec(
           new Response(rawResponse.body, {
@@ -751,6 +790,17 @@ export function createRadarWorkerGateway(options: {
           headers.set("Cache-Control", EDGE_VARIANT_CLIENT_CACHE_CONTROL);
           headers.set("CDN-Cache-Control", EDGE_VARIANT_CDN_CACHE_CONTROL);
           headers.set("Vary", EDGE_VARIANT_VARY);
+          return wrapSec(
+            new Response(rawResponse.body, {
+              status: rawResponse.status,
+              statusText: rawResponse.statusText,
+              headers,
+            })
+          );
+        }
+        if (policy.vary && !rawResponse.headers.has("vary")) {
+          const headers = new Headers(rawResponse.headers);
+          headers.set("Vary", policy.vary);
           return wrapSec(
             new Response(rawResponse.body, {
               status: rawResponse.status,

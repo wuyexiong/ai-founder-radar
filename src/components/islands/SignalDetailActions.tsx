@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { buildLocalePath, type Locale } from "@/i18n/config";
-import type { DetailActionsIslandCopy } from "@/i18n/island-copy";
+import type {
+  DetailActionsIslandCopy,
+  DetailPrimaryActionsCopy,
+  DetailRelatedSectionCopy,
+} from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
 import {
   dispatchOpenXShare,
@@ -16,58 +20,68 @@ import {
   formatSignalShareBrief,
   toSafeHttpUrl,
 } from "@/lib/utils";
-import type { SignalItem } from "@/types/signal";
+import type { ClientSignalItem } from "@/types/signal";
 import { SignalCard } from "./SignalCard";
 import { CardIcon } from "./SignalCardIcons";
 
 const DETAIL_BOOKMARKS_SYNC_EVENT = "afr:detail-bookmarks-sync";
 
-export function SignalDetailActions({
-  section,
-  locale,
-  item,
-  relatedItems = [],
-  latestDateKey,
-  copy,
-  siteUrl,
-}: {
-  section: "actions" | "related";
-  locale: Locale;
-  item: SignalItem;
-  relatedItems?: SignalItem[];
-  latestDateKey?: string;
-  copy: DetailActionsIslandCopy;
-  siteUrl?: string;
-}) {
+export type SignalDetailActionsProps =
+  | {
+      section: "actions";
+      locale: Locale;
+      item: ClientSignalItem;
+      relatedItems?: ClientSignalItem[];
+      latestDateKey?: string;
+      copy: DetailPrimaryActionsCopy | DetailActionsIslandCopy;
+      siteUrl?: string;
+    }
+  | {
+      section: "related";
+      locale: Locale;
+      item?: ClientSignalItem;
+      relatedItems?: ClientSignalItem[];
+      latestDateKey?: string;
+      copy: DetailRelatedSectionCopy | DetailActionsIslandCopy;
+      siteUrl?: string;
+    };
+
+export function SignalDetailActions(props: SignalDetailActionsProps) {
+  const {
+    section,
+    locale,
+    item,
+    relatedItems = [],
+    latestDateKey,
+    siteUrl,
+  } = props;
   const [savedSnapshots, setSavedSnapshots] = useState<
-    Record<string, SignalItem>
+    Record<string, ClientSignalItem>
   >({});
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncAnchorKey =
+    item?.id ?? relatedItems.map((rel) => rel.id).join(",");
 
   useEffect(() => {
-    const { nextMap, migrated } = loadSavedSnapshotsFromStorage([
-      item,
-      ...relatedItems,
-    ]);
+    const hydrationSeeds = item ? [item, ...relatedItems] : relatedItems;
+    const { nextMap, migrated } = loadSavedSnapshotsFromStorage(hydrationSeeds);
     if (migrated) {
       writeSavedSnapshotsToStorage(nextMap);
     }
     setSavedSnapshots(nextMap);
 
     const onSync = () => {
-      setSavedSnapshots(
-        loadSavedSnapshotsFromStorage([item, ...relatedItems]).nextMap
-      );
+      setSavedSnapshots(loadSavedSnapshotsFromStorage(hydrationSeeds).nextMap);
     };
     window.addEventListener(DETAIL_BOOKMARKS_SYNC_EVENT, onSync);
     return () => {
       window.removeEventListener(DETAIL_BOOKMARKS_SYNC_EVENT, onSync);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
-  }, [item.id]);
+  }, [syncAnchorKey]);
 
-  const toggleBookmark = (targetItem: SignalItem) => {
+  const toggleBookmark = (targetItem: ClientSignalItem) => {
     const willSave = !Boolean(savedSnapshots[targetItem.id]);
     trackRadarEvent("signal_bookmark", {
       signal_id: targetItem.id,
@@ -90,15 +104,16 @@ export function SignalDetailActions({
   };
 
   if (section === "related") {
+    const relatedCopy = props.copy as DetailRelatedSectionCopy;
     if (relatedItems.length === 0) return null;
     return (
       <section className="mt-8">
         <div className="mb-3.5">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            {copy.relatedHeading}
+            {relatedCopy.relatedHeading}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            {copy.relatedSubnote}
+            {relatedCopy.relatedSubnote}
           </p>
         </div>
         <div className="space-y-3.5">
@@ -107,7 +122,7 @@ export function SignalDetailActions({
               key={rel.id}
               item={rel}
               locale={locale}
-              copy={copy.card}
+              copy={relatedCopy.card}
               siteUrl={siteUrl}
               isBookmarked={Boolean(savedSnapshots[rel.id])}
               hubDateHref={buildLocalePath(
@@ -126,29 +141,31 @@ export function SignalDetailActions({
     );
   }
 
-  const lens = copy.card.lensByCategory[item.category] ?? {
+  const copy = props.copy as DetailPrimaryActionsCopy;
+  const primaryItem = item!;
+  const lens = copy.card.lensByCategory[primaryItem.category] ?? {
     whatItIs: copy.card.whatItIs,
     monetization: copy.card.monetization,
     playbook: copy.card.playbook,
   };
   const signalSlug =
-    item.slug ||
+    primaryItem.slug ||
     buildSignalSeoSlug({
-      id: item.id,
-      titleOrig: item.titleOrig,
-      title: item.title,
-      metricsBadge: item.metricsBadge,
+      id: primaryItem.id,
+      titleOrig: primaryItem.titleOrig,
+      title: primaryItem.title,
+      metricsBadge: primaryItem.metricsBadge,
     });
-  const safeSourceUrl = toSafeHttpUrl(item.sourceUrl);
+  const safeSourceUrl = toSafeHttpUrl(primaryItem.sourceUrl);
   const { productUrl, discussionUrl } = resolveSignalLinks({
-    sourcePlatform: item.sourcePlatform,
-    sourceUrl: item.sourceUrl,
+    sourcePlatform: primaryItem.sourcePlatform,
+    sourceUrl: primaryItem.sourceUrl,
     meta: {
-      productUrl: item.productUrl,
-      discussionUrl: item.discussionUrl,
+      productUrl: primaryItem.productUrl,
+      discussionUrl: primaryItem.discussionUrl,
     },
   });
-  const isBookmarked = Boolean(savedSnapshots[item.id]);
+  const isBookmarked = Boolean(savedSnapshots[primaryItem.id]);
 
   const handleCopyShareBrief = async () => {
     const origin =
@@ -160,20 +177,20 @@ export function SignalDetailActions({
     const detailUrl = buildSignalDetailUrl({
       siteUrl: origin,
       locale,
-      signalId: item.id,
+      signalId: primaryItem.id,
       slug: signalSlug,
       utmSource: "share_brief",
     });
 
     const briefText = formatSignalShareBrief({
-      title: item.title,
-      metricsBadge: item.metricsBadge,
+      title: primaryItem.title,
+      metricsBadge: primaryItem.metricsBadge,
       whatItIsLabel: lens.whatItIs,
-      whatItIs: item.whatItIs,
+      whatItIs: primaryItem.whatItIs,
       monetizationLabel: lens.monetization,
-      businessSignal: item.businessSignal,
+      businessSignal: primaryItem.businessSignal,
       playbookLabel: lens.playbook,
-      indieTakeaway: item.indieTakeaway,
+      indieTakeaway: primaryItem.indieTakeaway,
       shareLinkLabel: copy.card.shareLinkLabel,
       permalink: detailUrl,
     });
@@ -206,9 +223,9 @@ export function SignalDetailActions({
 
     if (success) {
       trackRadarEvent("signal_copy_brief", {
-        signal_id: item.id,
-        platform: item.sourcePlatform,
-        category: item.category,
+        signal_id: primaryItem.id,
+        platform: primaryItem.sourcePlatform,
+        category: primaryItem.category,
         locale,
       });
       setCopied(true);
@@ -228,10 +245,10 @@ export function SignalDetailActions({
           rel="noopener noreferrer"
           onClick={() =>
             trackRadarEvent("signal_outbound_click", {
-              signal_id: item.id,
-              platform: item.sourcePlatform,
-              category: item.category,
-              score: item.score,
+              signal_id: primaryItem.id,
+              platform: primaryItem.sourcePlatform,
+              category: primaryItem.category,
+              score: primaryItem.score,
               locale,
               placement: "detail_product_cta",
             })
@@ -250,10 +267,10 @@ export function SignalDetailActions({
           rel="noopener noreferrer"
           onClick={() =>
             trackRadarEvent("signal_outbound_click", {
-              signal_id: item.id,
-              platform: item.sourcePlatform,
-              category: item.category,
-              score: item.score,
+              signal_id: primaryItem.id,
+              platform: primaryItem.sourcePlatform,
+              category: primaryItem.category,
+              score: primaryItem.score,
               locale,
               placement: "detail_source_cta",
             })
@@ -273,11 +290,11 @@ export function SignalDetailActions({
       <button
         type="button"
         onClick={() => {
-          dispatchOpenXShare(item, "detail");
+          dispatchOpenXShare(primaryItem, "detail");
           trackRadarEvent("signal_share_x", {
-            signal_id: item.id,
-            platform: item.sourcePlatform,
-            category: item.category,
+            signal_id: primaryItem.id,
+            platform: primaryItem.sourcePlatform,
+            category: primaryItem.category,
             locale,
             action: "open_studio",
             placement: "detail",
@@ -309,7 +326,7 @@ export function SignalDetailActions({
 
       <button
         type="button"
-        onClick={() => toggleBookmark(item)}
+        onClick={() => toggleBookmark(primaryItem)}
         className={cn(
           "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-medium transition-colors cursor-pointer",
           isBookmarked

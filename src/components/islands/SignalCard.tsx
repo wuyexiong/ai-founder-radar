@@ -15,8 +15,8 @@ import {
   toSafeHttpUrl,
 } from "@/lib/utils";
 import type {
+  ClientSignalItem,
   SignalCategory,
-  SignalItem,
   SourcePlatform,
 } from "@/types/signal";
 import { CardIcon } from "./SignalCardIcons";
@@ -51,7 +51,7 @@ const CATEGORY_BORDER_CLASS: Record<SignalCategory, string> = {
 const MAX_DISPLAY_TAGS = 3;
 
 export interface SignalCardProps {
-  item: SignalItem;
+  item: ClientSignalItem;
   locale: Locale;
   copy: CardIslandCopy;
   isBookmarked: boolean;
@@ -60,8 +60,8 @@ export interface SignalCardProps {
   archivedDateHref?: string;
   hubDateHref?: string;
   siteUrl?: string;
-  onToggleBookmark: (item: SignalItem) => void;
-  onOpenDetail?: (item: SignalItem) => void;
+  onToggleBookmark: (item: ClientSignalItem) => void;
+  onOpenDetail?: (item: ClientSignalItem) => void;
 }
 
 export function SignalCard({

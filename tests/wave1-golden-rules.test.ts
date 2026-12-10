@@ -220,7 +220,7 @@ describe("Wave 1 — Golden Rules Optimization & Hardening", () => {
       ],
     };
     const trimmed = trimRadarPayloadForClient(payloadWithMixedOrig);
-    assert.equal(trimmed.items[0]!.titleOrig, "");
+    assert.equal(trimmed.items[0]!.titleOrig, undefined);
     assert.equal(CJK_RE.test(JSON.stringify(trimmed.items)), false);
     assert.equal(trimmed.items[1]!.titleOrig, "CalMini — Fast team booking");
 
@@ -255,9 +255,14 @@ describe("Wave 1 — Golden Rules Optimization & Hardening", () => {
         false,
         `${astroRel} must lazy-load XShareModal`
       );
-      assert.ok(
+      assert.equal(
         src.includes('client:only="preact"'),
-        `${astroRel} must mount lazy modal wrapper with client:only="preact"`
+        false,
+        `${astroRel} must not eagerly hydrate lazy modals with client:only="preact"`
+      );
+      assert.ok(
+        src.includes("LazyFeedbackModal") && src.includes("client:idle"),
+        `${astroRel} must mount lazy modal wrapper with client:idle`
       );
     }
   });

@@ -39,6 +39,7 @@ import {
   SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
   SUBSCRIBE_RATE_WINDOW_MS,
 } from "@/lib/newsletter";
+import { readBoundedJsonBody } from "@/lib/rate-limit";
 import {
   collectDynamicRevalidatePaths,
   isAuthorizedRevalidateToken,
@@ -402,16 +403,22 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       );
     }
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
+    const parsedBody = await readBoundedJsonBody(c.req.raw, 8_192);
+    if (!parsedBody.ok) {
       return c.json(
-        { ok: false, code: "INVALID_JSON" },
-        400,
+        {
+          ok: false,
+          code:
+            parsedBody.reason === "TOO_LARGE"
+              ? "PAYLOAD_TOO_LARGE"
+              : "INVALID_JSON",
+        },
+        parsedBody.reason === "TOO_LARGE" ? 413 : 400,
         NO_STORE_HEADERS
       );
     }
+
+    const body = parsedBody.data;
 
     const payload =
       body && typeof body === "object"
@@ -532,14 +539,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
 
       if (existing) {
         if (existing.status === "active") {
-          if (existing.locale !== locale) {
-            await d1.run(
-              `UPDATE newsletter_subscribers
-               SET locale = ?1, updated_at = ?2
-               WHERE id = ?3`,
-              [locale, nowIso, existing.id]
-            );
-          }
+          // Never allow unauthenticated POSTs to silently alter an active subscriber's digest locale.
           return c.json(
             { ok: true, status: "already_subscribed" },
             200,
@@ -599,23 +599,12 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
           );
         }
 
-        const sent = await sendConfirmationEmail({
-          email,
-          locale,
-          confirmToken: nextConfirmToken,
-          unsubscribeToken: nextUnsubToken,
-          env: c.env as unknown as Record<string, unknown>,
-        });
-
-        if (!sent) {
-          return c.json(
-            { ok: false, code: "DELIVERY_FAILED" },
-            502,
-            NO_STORE_HEADERS
-          );
-        }
-
-        await d1.run(
+        // Reserve cooldown slot in D1 BEFORE invoking Resend so concurrent double-submits
+        // cannot burn duplicate confirmation emails against the 100/day free Resend cap.
+        const cooldownCutoffIso = new Date(
+          now.getTime() - CONFIRM_RESEND_COOLDOWN_MS
+        ).toISOString();
+        const reserveRes = await d1.run(
           `UPDATE newsletter_subscribers
            SET status = 'pending',
                locale = ?1,
@@ -625,7 +614,9 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
                confirmed_at = NULL,
                signup_ip_hash = ?5,
                updated_at = ?4
-           WHERE id = ?6`,
+           WHERE id = ?6
+             AND status != 'active'
+             AND (confirm_sent_at IS NULL OR confirm_sent_at <= ?7)`,
           [
             locale,
             nextUnsubToken,
@@ -633,8 +624,54 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
             nowIso,
             ipHash ?? existing.signup_ip_hash,
             existing.id,
+            cooldownCutoffIso,
           ]
         );
+        if ((reserveRes.meta?.changes ?? 0) === 0) {
+          return c.json(
+            { ok: true, status: "confirmation_required" },
+            200,
+            NO_STORE_HEADERS
+          );
+        }
+
+        const sent = await sendConfirmationEmail({
+          email,
+          locale,
+          confirmToken: nextConfirmToken,
+          unsubscribeToken: nextUnsubToken,
+          env: c.env as unknown as Record<string, unknown>,
+        });
+
+        if (!sent) {
+          await d1
+            .run(
+              `UPDATE newsletter_subscribers
+               SET status = ?1,
+                   locale = ?2,
+                   unsubscribe_token = ?3,
+                   confirm_token = ?4,
+                   confirm_sent_at = ?5,
+                   updated_at = ?6
+               WHERE id = ?7 AND confirm_token = ?8`,
+              [
+                existing.status,
+                existing.locale,
+                existing.unsubscribe_token,
+                existing.confirm_token,
+                existing.confirm_sent_at,
+                existing.updated_at,
+                existing.id,
+                nextConfirmToken,
+              ]
+            )
+            .catch(() => {});
+          return c.json(
+            { ok: false, code: "DELIVERY_FAILED" },
+            502,
+            NO_STORE_HEADERS
+          );
+        }
 
         return c.json(
           { ok: true, status: "confirmation_required" },
@@ -644,17 +681,18 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       }
 
       // Brand-new subscriber
+      const newSubId = `sub_${crypto.randomUUID()}`;
       const unsubscribeToken = generateRandomHexToken(24);
       const confirmToken = generateRandomHexToken(24);
 
       if (!canSendConfirmNow) {
         await d1.run(
-          `INSERT INTO newsletter_subscribers (
+          `INSERT OR IGNORE INTO newsletter_subscribers (
              id, email, locale, status, unsubscribe_token, confirm_token,
              confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
            ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, NULL, NULL, ?6, ?7, ?7)`,
           [
-            `sub_${crypto.randomUUID()}`,
+            newSubId,
             email,
             locale,
             unsubscribeToken,
@@ -670,6 +708,30 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
         );
       }
 
+      // Atomically claim the unique email row BEFORE sending via Resend to prevent double-send races.
+      const insertReserve = await d1.run(
+        `INSERT OR IGNORE INTO newsletter_subscribers (
+           id, email, locale, status, unsubscribe_token, confirm_token,
+           confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, NULL, ?7, ?6, ?6)`,
+        [
+          newSubId,
+          email,
+          locale,
+          unsubscribeToken,
+          confirmToken,
+          nowIso,
+          ipHash,
+        ]
+      );
+      if ((insertReserve.meta?.changes ?? 0) === 0) {
+        return c.json(
+          { ok: true, status: "confirmation_required" },
+          200,
+          NO_STORE_HEADERS
+        );
+      }
+
       const sent = await sendConfirmationEmail({
         email,
         locale,
@@ -679,28 +741,19 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       });
 
       if (!sent) {
+        await d1
+          .run(
+            `DELETE FROM newsletter_subscribers
+             WHERE id = ?1 AND status = 'pending' AND confirm_token = ?2`,
+            [newSubId, confirmToken]
+          )
+          .catch(() => {});
         return c.json(
           { ok: false, code: "DELIVERY_FAILED" },
           502,
           NO_STORE_HEADERS
         );
       }
-
-      await d1.run(
-        `INSERT INTO newsletter_subscribers (
-           id, email, locale, status, unsubscribe_token, confirm_token,
-           confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, NULL, ?7, ?6, ?6)`,
-        [
-          `sub_${crypto.randomUUID()}`,
-          email,
-          locale,
-          unsubscribeToken,
-          confirmToken,
-          nowIso,
-          ipHash,
-        ]
-      );
 
       return c.json(
         { ok: true, status: "confirmation_required" },
@@ -843,16 +896,22 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       );
     }
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
+    const parsedBody = await readBoundedJsonBody(c.req.raw, 16_384);
+    if (!parsedBody.ok) {
       return c.json(
-        { ok: false, code: "INVALID_JSON" },
-        400,
+        {
+          ok: false,
+          code:
+            parsedBody.reason === "TOO_LARGE"
+              ? "PAYLOAD_TOO_LARGE"
+              : "INVALID_JSON",
+        },
+        parsedBody.reason === "TOO_LARGE" ? 413 : 400,
         NO_STORE_HEADERS
       );
     }
+
+    const body = parsedBody.data;
 
     const payload =
       body && typeof body === "object"
@@ -1004,13 +1063,22 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     }
 
     let body: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = await c.req.json();
-      if (parsed && typeof parsed === "object") {
-        body = parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Empty body is valid
+    const parsedReval = await readBoundedJsonBody(c.req.raw, 16_384, {
+      allowEmpty: true,
+    });
+    if (!parsedReval.ok && parsedReval.reason === "TOO_LARGE") {
+      return c.json(
+        { ok: false, code: "PAYLOAD_TOO_LARGE" },
+        413,
+        NO_STORE_HEADERS
+      );
+    }
+    if (
+      parsedReval.ok &&
+      parsedReval.data &&
+      typeof parsedReval.data === "object"
+    ) {
+      body = parsedReval.data as Record<string, unknown>;
     }
 
     const dateKey = typeof body.dateKey === "string" ? body.dateKey : undefined;

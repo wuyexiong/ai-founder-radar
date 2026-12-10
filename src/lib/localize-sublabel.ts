@@ -1,5 +1,4 @@
 import type { Locale } from "@/i18n/config";
-import { toTraditionalTwLight } from "@/lib/zh-tw-light";
 
 type LocalizedText = Record<Locale, string>;
 
@@ -221,8 +220,8 @@ export function localizeSourceSublabel(
     }
   }
 
-  if (locale === "zh-TW" && HAS_CJK_RE.test(trimmed)) {
-    return (fallbackTwConvert ?? toTraditionalTwLight)(trimmed);
+  if (locale === "zh-TW" && fallbackTwConvert && HAS_CJK_RE.test(trimmed)) {
+    return fallbackTwConvert(trimmed);
   }
 
   return trimmed;

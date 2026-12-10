@@ -16,7 +16,8 @@ import {
 } from "@/i18n/config";
 import { getCardLensLabels, getDictionary } from "@/i18n/dictionaries";
 import {
-  buildDetailActionsIslandCopy,
+  buildDetailPrimaryActionsCopy,
+  buildDetailRelatedSectionCopy,
   buildFeedbackIslandCopy,
   buildNewsletterIslandCopy,
   buildXShareIslandCopy,
@@ -49,6 +50,7 @@ import {
   extractCanonicalSignalId,
   resolveOriginalSubtitle,
 } from "@/lib/utils";
+import { toTraditionalTwLight } from "@/lib/zh-tw-light";
 import type { SignalCategory } from "@/types/signal";
 import { RADAR_DEGRADED_HEADER } from "@/worker/types";
 
@@ -90,8 +92,9 @@ if (resolved.status === "error") {
 }
 
 if (resolved.status === "redirect") {
+  // Never append incoming `Astro.url.search` into a 30-day cached 308 `Location` header
   const redirectHeaders: Record<string, string> = {
-    Location: `/${locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}${Astro.url.search}`,
+    Location: `/${locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}`,
   };
   if (resolved.degraded) {
     redirectHeaders[RADAR_DEGRADED_HEADER] = "1";
@@ -139,7 +142,8 @@ const switcherHrefs = Object.fromEntries(
 ) as Record<Locale, string>;
 
 const issueHref = buildLocalePath(locale, item.dateKey, latestDateKey);
-const detailCopy = buildDetailActionsIslandCopy(locale);
+const primaryActionsCopy = buildDetailPrimaryActionsCopy(locale);
+const relatedSectionCopy = buildDetailRelatedSectionCopy(locale);
 const newsletterCopy = buildNewsletterIslandCopy(locale);
 const feedbackCopy = buildFeedbackIslandCopy(locale);
 const xShareCopy = buildXShareIslandCopy(locale);
@@ -166,7 +170,11 @@ const metricBadgeClass =
       ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
       : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30";
 
-const displaySublabel = localizeSourceSublabel(item.sourceSublabel, locale);
+const displaySublabel = localizeSourceSublabel(
+  item.sourceSublabel,
+  locale,
+  toTraditionalTwLight
+);
 const origSubtitle = resolveOriginalSubtitle({
   locale,
   title: item.title,
@@ -445,7 +453,7 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
           section="actions"
           locale={locale}
           item={trimmed.item}
-          copy={detailCopy}
+          copy={primaryActionsCopy}
           siteUrl={siteUrl}
         />
       </article>
@@ -550,10 +558,9 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
             client:idle
             section="related"
             locale={locale}
-            item={trimmed.item}
             relatedItems={trimmed.relatedItems}
             latestDateKey={latestDateKey}
-            copy={detailCopy}
+            copy={relatedSectionCopy}
             siteUrl={siteUrl}
           />
         )
@@ -586,13 +593,13 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
     </main>
 
     <LazyFeedbackModal
-      client:only="preact"
+      client:idle
       locale={locale}
       copy={feedbackCopy}
       turnstileSiteKey={turnstileSiteKey}
     />
     <LazyXShareModal
-      client:only="preact"
+      client:idle
       locale={locale}
       copy={xShareCopy}
       siteUrl={siteUrl}

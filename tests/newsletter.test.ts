@@ -637,7 +637,7 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
           );
           assert.equal(confirmRes2.status, 200);
 
-          // 6. Active subscriber submits again with new locale (zh -> ja) -> stays active, updates locale, 0 emails sent
+          // 6. Active subscriber submits again with different locale (zh -> ja) -> stays active, preserves original locale (anti-tamper), 0 emails sent
           const resActiveDup = await worker.fetch("/api/newsletter/subscribe", {
             method: "POST",
             headers: {
@@ -654,11 +654,11 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
             ok: true,
             status: "already_subscribed",
           });
-          const updatedLocaleRow = testD1.findSubscriberByEmail(
+          const preservedLocaleRow = testD1.findSubscriberByEmail(
             "newfounder@indie.io"
           )!;
-          assert.equal(updatedLocaleRow.status, "active");
-          assert.equal(updatedLocaleRow.locale, "ja");
+          assert.equal(preservedLocaleRow.status, "active");
+          assert.equal(preservedLocaleRow.locale, "zh");
           assert.equal(mock.calls.length, 2);
 
           // 7. Previously unsubscribed user re-subscribes -> requires Double Opt-in confirmation & rotates unsub token

@@ -1,5 +1,5 @@
 import { sanitizeSavedSignalItem } from "@/lib/saved-portability";
-import type { SignalItem } from "@/types/signal";
+import type { ClientSignalItem } from "@/types/signal";
 
 export const SAVED_ITEMS_STORAGE_KEY = "afr-saved-items";
 export const LEGACY_BOOKMARKS_STORAGE_KEY = "indieradar-bookmarks";
@@ -18,7 +18,7 @@ export interface OpenFeedbackDetail {
 }
 
 export interface OpenXShareDetail {
-  item: SignalItem;
+  item: ClientSignalItem;
   placement: "card" | "detail";
 }
 
@@ -42,7 +42,7 @@ export function dispatchOpenFeedback(placement: string): void {
 }
 
 export function dispatchOpenXShare(
-  item: SignalItem,
+  item: ClientSignalItem,
   placement: "card" | "detail"
 ): void {
   if (typeof window === "undefined") return;
@@ -54,12 +54,12 @@ export function dispatchOpenXShare(
 }
 
 export function loadSavedSnapshotsFromStorage(
-  liveItems: readonly SignalItem[] = []
+  liveItems: readonly ClientSignalItem[] = []
 ): {
-  nextMap: Record<string, SignalItem>;
+  nextMap: Record<string, ClientSignalItem>;
   migrated: boolean;
 } {
-  const nextMap: Record<string, SignalItem> = {};
+  const nextMap: Record<string, ClientSignalItem> = {};
   let migrated = false;
   if (typeof window === "undefined") {
     return { nextMap, migrated };
@@ -108,7 +108,7 @@ export function loadSavedSnapshotsFromStorage(
 }
 
 export function writeSavedSnapshotsToStorage(
-  map: Record<string, SignalItem>
+  map: Record<string, ClientSignalItem>
 ): void {
   if (typeof window === "undefined") return;
   try {

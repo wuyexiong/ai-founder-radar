@@ -22,7 +22,7 @@ export function LazyFeedbackModal({
   >(null);
 
   useEffect(() => {
-    if (LoadedModal) return;
+    if (import.meta.env.SSR || LoadedModal) return;
 
     let loading = false;
     const loadModal = (placement: string) => {

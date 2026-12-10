@@ -810,13 +810,21 @@ test("on-demand /api/revalidate enforces async double-SHA256 auth and caps local
 
   const dynPaths = collectDynamicRevalidatePaths("2026-11-24", "2026-11-23");
   assert.equal(dynPaths.includes("/en"), false, "SSG home excluded from dynamic purge");
+  assert.equal(
+    dynPaths.includes("/sitemap.xml"),
+    false,
+    "Staticized sitemap excluded from dynamic Worker purge"
+  );
   assert.ok(dynPaths.includes("/en/daily/2026-11-24"));
   assert.ok(dynPaths.includes("/zh/daily/2026-11-23"));
-  assert.ok(dynPaths.includes("/sitemap.xml"));
   assert.equal(SIGNALS_CORPUS_CACHE_TAG, "signals-corpus");
 
-  // Compat helper still works
-  assert.ok(collectRevalidatePaths("2026-11-24", "2026-11-23").includes("/sitemap.xml"));
+  // Compat alias still returns dynamic daily paths
+  assert.ok(
+    collectRevalidatePaths("2026-11-24", "2026-11-23").includes(
+      "/en/daily/2026-11-24"
+    )
+  );
 
   const indexNowUrls = buildIndexNowUrlList({
     siteUrl: "https://radar.aibuildon.com/",

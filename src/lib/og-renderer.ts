@@ -146,11 +146,13 @@ export async function serveStaticBrandOgImage(params: {
   locale?: Locale;
   cacheControl: string;
   assets?: StaticAssetsBindingLike | null;
+  isHead?: boolean;
 }): Promise<Response> {
   const validLocale =
     params.locale && LOCALES.includes(params.locale)
       ? params.locale
       : undefined;
+  const isHead = Boolean(params.isHead || params.request?.method === "HEAD");
   const assetPath = getStaticOgImagePath(validLocale);
   const headers = {
     "Content-Type": OG_CONTENT_TYPE,
@@ -164,16 +166,34 @@ export async function serveStaticBrandOgImage(params: {
       params.request?.url ?? "https://radar.aibuildon.com"
     );
     const assetRes = await params.assets.fetch(
-      new Request(assetUrl.toString(), { method: "GET" })
+      new Request(assetUrl.toString(), { method: isHead ? "HEAD" : "GET" })
     );
-    if (assetRes.ok && assetRes.body) {
-      return new Response(assetRes.body, { status: 200, headers });
+    if (assetRes.ok) {
+      if (isHead) {
+        await assetRes.body?.cancel().catch(() => {});
+        const headHeaders: Record<string, string> = { ...headers };
+        const contentLength = assetRes.headers.get("content-length");
+        if (contentLength) {
+          headHeaders["Content-Length"] = contentLength;
+        }
+        return new Response(null, { status: 200, headers: headHeaders });
+      }
+      if (assetRes.body) {
+        return new Response(assetRes.body, { status: 200, headers });
+      }
     }
+    await assetRes.body?.cancel().catch(() => {});
   }
 
   const cached = nodePngFileCache.get(assetPath);
   if (cached) {
-    return new Response(cached.slice(), { status: 200, headers });
+    return new Response(isHead ? null : cached.slice(), {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Length": String(cached.byteLength),
+      },
+    });
   }
 
   try {
@@ -183,7 +203,13 @@ export async function serveStaticBrandOgImage(params: {
     const diskBytes = new Uint8Array(new ArrayBuffer(raw.byteLength));
     diskBytes.set(raw);
     nodePngFileCache.set(assetPath, diskBytes);
-    return new Response(diskBytes.slice(), { status: 200, headers });
+    return new Response(isHead ? null : diskBytes.slice(), {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Length": String(diskBytes.byteLength),
+      },
+    });
   } catch {
     const redirectUrl = new URL(
       assetPath,

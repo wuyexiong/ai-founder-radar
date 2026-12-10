@@ -300,13 +300,13 @@ const showStorageBadge = storageMode === "d1" || isDev;
     {showBackToTop && <BackToTopButton locale={locale} />}
 
     <LazyFeedbackModal
-      client:only="preact"
+      client:idle
       locale={locale}
       copy={feedbackCopy}
       turnstileSiteKey={turnstileSiteKey}
     />
     <LazyXShareModal
-      client:only="preact"
+      client:idle
       locale={locale}
       copy={xShareCopy}
       siteUrl={siteUrl}

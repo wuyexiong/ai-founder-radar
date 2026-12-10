@@ -5,7 +5,7 @@ import {
   AFR_OPEN_X_SHARE_EVENT,
   type OpenXShareDetail,
 } from "@/lib/island-events";
-import type { SignalItem } from "@/types/signal";
+import type { ClientSignalItem } from "@/types/signal";
 import type { XShareModal as XShareModalType } from "./XShareModal";
 
 export function LazyXShareModal({
@@ -21,12 +21,12 @@ export function LazyXShareModal({
     typeof XShareModalType | null
   >(null);
   const pendingRef = useRef<{
-    item: SignalItem;
+    item: ClientSignalItem;
     placement: "card" | "detail";
   } | null>(null);
 
   useEffect(() => {
-    if (LoadedModal) return;
+    if (import.meta.env.SSR || LoadedModal) return;
 
     let loading = false;
     const onOpen = (ev: Event) => {

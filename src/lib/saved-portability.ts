@@ -1,6 +1,7 @@
 import type { Locale } from "@/i18n/config";
 import { buildSignalPermalink, toSafeHttpUrl } from "@/lib/utils";
 import type {
+  ClientSignalItem,
   MetricType,
   SignalCategory,
   SignalItem,
@@ -329,7 +330,9 @@ export function sanitizeSavedSignalItem(raw: unknown): SignalItem | null {
   };
 }
 
-export function sortSavedSignalItems(items: SignalItem[]): SignalItem[] {
+export function sortSavedSignalItems<T extends ClientSignalItem>(
+  items: T[]
+): T[] {
   return [...items].sort((a, b) => {
     if (a.dateKey !== b.dateKey) {
       return b.dateKey.localeCompare(a.dateKey);
@@ -342,7 +345,7 @@ export function sortSavedSignalItems(items: SignalItem[]): SignalItem[] {
  * 按日期倒序生成可直接导入 Obsidian / Notion / 飞书的 Markdown 调研笔记
  */
 export function formatSavedSignalsMarkdown(
-  items: SignalItem[],
+  items: ClientSignalItem[],
   locale: Locale,
   siteUrl: string
 ): string {
@@ -431,7 +434,7 @@ export function formatSavedSignalsMarkdown(
 }
 
 export function serializeSavedSignalsBackup(
-  map: Record<string, SignalItem>
+  map: Record<string, ClientSignalItem>
 ): string {
   const cleanItems: Record<string, SignalItem> = {};
   for (const [key, rawItem] of Object.entries(map)) {
@@ -463,7 +466,7 @@ export interface MergeSavedBackupResult {
 
 export function parseAndMergeSavedSignalsBackup(
   rawJson: string,
-  existing: Record<string, SignalItem>
+  existing: Record<string, ClientSignalItem>
 ): MergeSavedBackupResult {
   if (typeof rawJson !== "string" || rawJson.trim().length === 0) {
     throw new Error("EMPTY_BACKUP");

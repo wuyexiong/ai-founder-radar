@@ -78,7 +78,7 @@ const switcherHrefs = Object.fromEntries(
   </main>
 
   <LazyFeedbackModal
-    client:only="preact"
+    client:idle
     locale={locale}
     copy={feedbackCopy}
     turnstileSiteKey={turnstileSiteKey}
