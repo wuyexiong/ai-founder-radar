@@ -176,7 +176,7 @@ export function NewsletterCard({
               placement === "detail" ? "text-sm sm:text-[15px]" : "text-xs"
             )}
           >
-            <Mail className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+            <Mail class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
             <span>{copy.newsletterTitle}</span>
           </h2>
           <p

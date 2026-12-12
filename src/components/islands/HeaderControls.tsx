@@ -428,7 +428,7 @@ export function HeaderControls({
                 : "border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-700 dark:hover:bg-slate-800"
             )}
           >
-            <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+            <Calendar class="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
             <span>{formattedHeaderDate}</span>
             {activeDate === latestDate && (
               <span className="hidden rounded bg-emerald-500/15 px-1.5 py-0.5 font-sans text-[10px] leading-none font-semibold text-emerald-700 sm:inline dark:text-emerald-300">
@@ -436,7 +436,7 @@ export function HeaderControls({
               </span>
             )}
             <ChevronDown
-              className={cn(
+              class={cn(
                 "h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform",
                 datePickerOpen && "rotate-180"
               )}
@@ -523,22 +523,22 @@ export function HeaderControls({
       <div className="flex items-center gap-1.5 sm:gap-2">
         {isBoardLike && (
           <div className="relative hidden md:block">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
               onInput={(e) => handleDesktopSearchInput(e.currentTarget.value)}
               placeholder={copy.searchDesktop}
-              className="h-8 w-44 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none xl:w-56 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-blue-500"
+              className="block h-8 w-44 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none xl:w-56 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-blue-500"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => handleDesktopSearchInput("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="absolute right-2 top-1/2 inline-flex -translate-y-1/2 items-center justify-center text-slate-400 hover:text-slate-600 cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                <X class="h-3.5 w-3.5" />
               </button>
             )}
           </div>
@@ -562,7 +562,7 @@ export function HeaderControls({
                 : "border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-slate-700 dark:hover:bg-slate-800"
             )}
           >
-            <Globe className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
+            <Globe class="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
             <span>{LOCALE_LABELS[locale].short}</span>
           </button>
 
@@ -601,7 +601,7 @@ export function HeaderControls({
                     >
                       <span>{info.native}</span>
                       {active && (
-                        <Check className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <Check class="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                       )}
                     </a>
                   );
@@ -624,7 +624,7 @@ export function HeaderControls({
                 : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
             )}
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark class="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{copy.saved}</span>
             <span className="font-mono">{savedCount}</span>
           </button>
@@ -641,7 +641,7 @@ export function HeaderControls({
           title={copy.feedbackTriggerTooltip}
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700 sm:px-2.5 cursor-pointer dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
         >
-          <MessageSquarePlus className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+          <MessageSquarePlus class="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
           <span className="hidden sm:inline">{copy.feedbackTriggerLabel}</span>
         </button>
 
@@ -655,11 +655,11 @@ export function HeaderControls({
           className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:bg-slate-800 cursor-pointer"
         >
           {displayedThemeMode === "light" ? (
-            <Sun className="h-4 w-4 text-amber-500" />
+            <Sun class="h-4 w-4 text-amber-500" />
           ) : displayedThemeMode === "dark" ? (
-            <Moon className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <Moon class="h-4 w-4 text-blue-600 dark:text-blue-400" />
           ) : (
-            <Monitor className="h-4 w-4" />
+            <Monitor class="h-4 w-4" />
           )}
         </button>
       </div>

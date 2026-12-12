@@ -135,33 +135,33 @@ export function BoardFilterIsland({
         {
           id: "top",
           label: copy.tabs.top,
-          icon: <Flame className="h-3.5 w-3.5 text-orange-500" />,
+          icon: <Flame class="h-3.5 w-3.5 text-orange-500" />,
         },
         {
           id: "all",
           label: copy.tabs.all,
-          icon: <Layers className="h-3.5 w-3.5" />,
+          icon: <Layers class="h-3.5 w-3.5" />,
         },
         {
           id: "revenue",
           label: copy.tabs.revenue,
-          icon: <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />,
+          icon: <TrendingUp class="h-3.5 w-3.5 text-emerald-500" />,
         },
         {
           id: "launch",
           label: copy.tabs.launch,
-          icon: <Sparkles className="h-3.5 w-3.5 text-amber-500" />,
+          icon: <Sparkles class="h-3.5 w-3.5 text-amber-500" />,
         },
         {
           id: "pain_point",
           label: copy.tabs.pain_point,
-          icon: <Target className="h-3.5 w-3.5 text-blue-500" />,
+          icon: <Target class="h-3.5 w-3.5 text-blue-500" />,
         },
         {
           id: "ai_trend",
           label: copy.tabs.ai_trend,
           icon: (
-            <Terminal className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+            <Terminal class="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
           ),
         },
       ],
@@ -1028,7 +1028,7 @@ export function BoardFilterIsland({
       {/* Mobile search bar */}
       <div className="mb-4 md:hidden">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             ref={mobileSearchRef}
             type="text"
@@ -1039,7 +1039,7 @@ export function BoardFilterIsland({
               syncSearchToHeader(nextVal);
             }}
             placeholder={copy.searchMobile}
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 text-xs dark:border-slate-800 dark:bg-[#111827]"
+            className="block h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 text-xs dark:border-slate-800 dark:bg-[#111827]"
           />
           {searchQuery && (
             <button
@@ -1048,9 +1048,9 @@ export function BoardFilterIsland({
                 setSearchQuery("");
                 syncSearchToHeader("");
               }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+              className="absolute right-2.5 top-1/2 inline-flex -translate-y-1/2 items-center justify-center text-slate-400"
             >
-              <X className="h-4 w-4" />
+              <X class="h-4 w-4" />
             </button>
           )}
         </div>
@@ -1222,7 +1222,7 @@ export function BoardFilterIsland({
                       <span className="font-mono text-[10px] opacity-70">
                         {count}
                       </span>
-                      {selected && <X className="h-3 w-3 opacity-85" />}
+                      {selected && <X class="h-3 w-3 opacity-85" />}
                     </button>
                   );
                 })}
@@ -1236,7 +1236,7 @@ export function BoardFilterIsland({
                     {tagsExpanded ? (
                       <>
                         {copy.collapseAngles}
-                        <ChevronUp className="h-3 w-3" />
+                        <ChevronUp class="h-3 w-3" />
                       </>
                     ) : (
                       <>
@@ -1244,7 +1244,7 @@ export function BoardFilterIsland({
                           copy.expandAnglesTpl,
                           tagCounts.length - COLLAPSED_TAG_LIMIT
                         )}
-                        <ChevronDown className="h-3 w-3" />
+                        <ChevronDown class="h-3 w-3" />
                       </>
                     )}
                   </button>
@@ -1260,7 +1260,7 @@ export function BoardFilterIsland({
         <div className="mb-4 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3 dark:border-amber-500/25 dark:bg-amber-950/15">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 tabular-nums dark:text-slate-200">
-              <Bookmark className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              <Bookmark class="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
               {savedItems.length === 1
                 ? copy.savedTitleOne
                 : formatTpl(copy.savedTitleManyTpl, savedItems.length)}
@@ -1281,7 +1281,7 @@ export function BoardFilterIsland({
                 onClick={handleExportSavedMarkdown}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
               >
-                <FileText className="h-3.5 w-3.5" />
+                <FileText class="h-3.5 w-3.5" />
                 <span>{copy.exportMarkdown}</span>
               </button>
 
@@ -1291,7 +1291,7 @@ export function BoardFilterIsland({
                 onClick={handleExportSavedJson}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
               >
-                <Download className="h-3.5 w-3.5" />
+                <Download class="h-3.5 w-3.5" />
                 <span>{copy.exportJson}</span>
               </button>
 
@@ -1300,7 +1300,7 @@ export function BoardFilterIsland({
                 onClick={() => backupFileInputRef.current?.click()}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-900 bg-slate-900 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-slate-800 cursor-pointer dark:border-blue-500 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
-                <Upload className="h-3.5 w-3.5" />
+                <Upload class="h-3.5 w-3.5" />
                 <span>{copy.importJson}</span>
               </button>
             </div>
@@ -1369,7 +1369,7 @@ export function BoardFilterIsland({
         </div>
       ) : isCrossSearchPending ? (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white p-10 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
+          <Loader2 class="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
           <span>{copy.searchingArchive}</span>
         </div>
       ) : crossArchiveMatches.length === 0 ? (
@@ -1446,7 +1446,7 @@ export function BoardFilterIsland({
       {/* Cross-archive search loading indicator & matches */}
       {filteredItems.length > 0 && isCrossSearchPending && (
         <div className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-white/80 py-3.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-[#111827]/70 dark:text-slate-400">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+          <Loader2 class="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
           <span>{copy.searchingArchive}</span>
         </div>
       )}

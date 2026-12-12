@@ -1,10 +1,11 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { h } from "preact";
 import { renderToString } from "preact-render-to-string";
+import { BoardFilterIsland } from "../src/components/islands/BoardFilterIsland";
 import {
   HEADER_SSR_ARCHIVE_DATE_LIMIT,
   HeaderControls,
@@ -17,6 +18,7 @@ import {
 import { SignalDetailActions } from "../src/components/islands/SignalDetailActions";
 import { setD1ForTests } from "../src/db/d1";
 import {
+  buildBoardIslandCopy,
   buildCardIslandCopy,
   buildDetailActionsIslandCopy,
   buildHeaderIslandCopy,
@@ -305,5 +307,93 @@ describe("Wave 3 — SVG Sprite, Bounded Header SSR, Exact peerAvgScore & Lazy L
     const degradedHome = await getRadarPayload("en");
     assert.equal(degradedHome.storageMode, "local-fallback");
     assert.ok(degradedHome.items.length >= 5);
+  });
+
+  it("5. passes Preact `class` (never `className`) to all lucide-preact icons so SSR & hydrated search/header icons keep positioning and sizing", () => {
+    const collectFiles = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, ent.name);
+        if (ent.isDirectory()) out.push(...collectFiles(full));
+        else if (/\.(tsx|jsx|astro)$/.test(ent.name)) out.push(full);
+      }
+      return out;
+    };
+
+    const violations: string[] = [];
+    for (const file of collectFiles(resolve(process.cwd(), "src"))) {
+      const src = readFileSync(file, "utf8");
+      const importMatch = src.match(
+        /import\s*\{([^}]+)\}\s*from\s*["']lucide-preact["']/
+      );
+      if (!importMatch) continue;
+      const iconNames = importMatch[1]!
+        .split(",")
+        .map((s) => s.trim().split(/\s+as\s+/).pop() || "")
+        .filter(Boolean);
+      for (const icon of iconNames) {
+        const re = new RegExp(`<${icon}\\b[^>]*\\bclassName\\s*=`, "g");
+        if (re.test(src)) {
+          violations.push(`${file} uses className on <${icon}>`);
+        }
+      }
+    }
+    assert.deepEqual(
+      violations,
+      [],
+      "lucide-preact ignores className during Preact SSR; pass `class` instead"
+    );
+
+    const headerHtml = renderToString(
+      h(HeaderControls, {
+        locale: "zh",
+        copy: buildHeaderIslandCopy("zh"),
+        variant: "board",
+        switcherHrefs: {
+          en: "/en",
+          zh: "/zh",
+          "zh-TW": "/zh-TW",
+          ja: "/ja",
+        },
+        activeDate: "2026-12-10",
+        availableDates: ["2026-12-10"],
+      })
+    );
+    const headerLucideSvgs = headerHtml.match(/<svg[^>]*lucide[^>]*>/g) ?? [];
+    assert.ok(headerLucideSvgs.length >= 6);
+    for (const svgTag of headerLucideSvgs) {
+      assert.match(
+        svgTag,
+        /\bh-\d|\bh-3\.5\b/,
+        `HeaderControls lucide SVG lost height utility class in SSR: ${svgTag}`
+      );
+    }
+    const headerSearchSvg = headerLucideSvgs.find((s) =>
+      s.includes("lucide-search")
+    );
+    assert.ok(headerSearchSvg, "Expected desktop Search icon in HeaderControls");
+    assert.ok(headerSearchSvg.includes("absolute"));
+    assert.ok(headerSearchSvg.includes("left-2.5"));
+    assert.ok(headerSearchSvg.includes("top-1/2"));
+    assert.ok(headerSearchSvg.includes("-translate-y-1/2"));
+
+    const boardHtml = renderToString(
+      h(BoardFilterIsland, {
+        locale: "zh",
+        activeDate: "2026-12-10",
+        latestDate: "2026-12-10",
+        items: [],
+        copy: buildBoardIslandCopy("zh"),
+      })
+    );
+    const boardLucideSvgs = boardHtml.match(/<svg[^>]*lucide[^>]*>/g) ?? [];
+    const mobileSearchSvg = boardLucideSvgs.find((s) =>
+      s.includes("lucide-search")
+    );
+    assert.ok(mobileSearchSvg, "Expected mobile Search icon in BoardFilterIsland");
+    assert.ok(mobileSearchSvg.includes("absolute"));
+    assert.ok(mobileSearchSvg.includes("left-3"));
+    assert.ok(mobileSearchSvg.includes("top-1/2"));
+    assert.ok(mobileSearchSvg.includes("-translate-y-1/2"));
   });
 });
