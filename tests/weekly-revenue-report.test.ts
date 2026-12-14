@@ -23,7 +23,10 @@ import {
   parseSignalRevenueMetrics,
   type StoredWeeklyRevenueReport,
 } from "../src/lib/revenue-report";
-import { buildIndexNowUrlList } from "../src/lib/revalidate";
+import {
+  buildIndexNowUrlList,
+  collectWebDeployStaticPurgePaths,
+} from "../src/lib/revalidate";
 import {
   buildWeeklyRevenueJsonLd,
   buildWeeklyRevenueMetadata,
@@ -616,6 +619,11 @@ describe("Weekly Revenue Report — D1 Offline Sync, Snapshot, Gateway, Sitemaps
         "https://radar.aibuildon.com/zh/reports/weekly-revenue/2026-W50"
       )
     );
+
+    // Web-deploy static purge paths include weekly revenue landing pages & .md twins
+    const webPurgePaths = collectWebDeployStaticPurgePaths();
+    assert.ok(webPurgePaths.includes("/en/reports/weekly-revenue"));
+    assert.ok(webPurgePaths.includes("/zh/reports/weekly-revenue.md"));
 
     // Newsletter digest includes weekly report callout when latestWeeklyReportKey is set
     const digest = buildDigestContent({

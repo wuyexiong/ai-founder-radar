@@ -747,19 +747,43 @@ async function main() {
       );
 
       if (count >= MIN_HEALTHY_DAILY_SIGNALS) {
-        const needsDeploy = !staticCaughtUp;
+        // Still verify whether any newly completed ISO week needs Weekly Revenue Report synthesis/upgrade
+        let newlyGeneratedWeeklyReports: string[] = [];
+        try {
+          const weeklyRes = await syncCompletedWeeklyRevenueReports(d1, {
+            useLlm: true,
+          });
+          newlyGeneratedWeeklyReports = [
+            ...weeklyRes.generatedWeeks,
+            ...weeklyRes.upgradedWeeks,
+          ];
+          if (newlyGeneratedWeeklyReports.length > 0) {
+            console.log(
+              `📊 [Weekly Revenue Report] 幂等补检自动产出/升级周度真实收入榜: ${newlyGeneratedWeeklyReports.join(", ")}`
+            );
+          }
+        } catch (weeklyErr) {
+          console.warn(
+            "⚠️ 幂等补检周度真实收入榜跳过:",
+            formatSafeError(weeklyErr)
+          );
+        }
+
+        const hasWeeklyUpdates = newlyGeneratedWeeklyReports.length > 0;
+        const needsDeploy = !staticCaughtUp || hasWeeklyUpdates;
         console.log(
-          `⏭️ [AI Founder Radar] 幂等锁检测到今日 (${today}) 已在 D1 收录 ${count} 条商业信号（0 抓取 / 0 LLM 消耗，needsDeploy=${needsDeploy}）。`
+          `⏭️ [AI Founder Radar] 幂等锁检测到今日 (${today}) 已在 D1 收录 ${count} 条商业信号（0 抓取 / weeklyUpdated=${newlyGeneratedWeeklyReports.length}，needsDeploy=${needsDeploy}）。`
         );
         writeSyncOutcome({
           dateKey: today,
           previousDateKey,
-          contentChanged: false,
+          contentChanged: hasWeeklyUpdates,
           needsDeploy,
           newlyDistilledCount: 0,
           selectedCount: count,
           updatedAt,
           staticDeployedAt,
+          ...(hasWeeklyUpdates ? { newlyGeneratedWeeklyReports } : {}),
         });
         process.exit(0);
       }

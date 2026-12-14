@@ -153,6 +153,8 @@ export function collectWebDeployStaticPurgePaths(): string[] {
     paths.add(`/${loc}/about`);
     paths.add(`/${loc}/privacy`);
     paths.add(`/${loc}/submit`);
+    paths.add(`/${loc}/reports/weekly-revenue`);
+    paths.add(`/${loc}/reports/weekly-revenue.md`);
   }
   return Array.from(paths);
 }
