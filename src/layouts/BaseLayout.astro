@@ -53,16 +53,24 @@ function sanitizeHttpsOrigin(raw: string | undefined, fallback: string): string 
   }
 }
 
-const rawGaId = resolveEnvString(env, "NEXT_PUBLIC_GA_ID");
+const isDev = Boolean(
+  (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+);
+
+const rawGaId = isDev ? undefined : resolveEnvString(env, "NEXT_PUBLIC_GA_ID");
 const gaId = rawGaId && SAFE_GA_ID_RE.test(rawGaId) ? rawGaId : undefined;
 
-const rawClarityId = resolveEnvString(env, "NEXT_PUBLIC_CLARITY_ID");
+const rawClarityId = isDev
+  ? undefined
+  : resolveEnvString(env, "NEXT_PUBLIC_CLARITY_ID");
 const clarityId =
   rawClarityId && SAFE_CLARITY_ID_RE.test(rawClarityId)
     ? rawClarityId
     : undefined;
 
-const rawPosthogKey = resolveEnvString(env, "NEXT_PUBLIC_POSTHOG_KEY");
+const rawPosthogKey = isDev
+  ? undefined
+  : resolveEnvString(env, "NEXT_PUBLIC_POSTHOG_KEY");
 const posthogKey =
   rawPosthogKey && SAFE_POSTHOG_KEY_RE.test(rawPosthogKey)
     ? rawPosthogKey
@@ -73,7 +81,9 @@ const posthogHost = sanitizeHttpsOrigin(
   "https://us.i.posthog.com"
 );
 
-const rawCfBeaconToken = resolveEnvString(env, "NEXT_PUBLIC_CF_BEACON_TOKEN");
+const rawCfBeaconToken = isDev
+  ? undefined
+  : resolveEnvString(env, "NEXT_PUBLIC_CF_BEACON_TOKEN");
 const cfBeaconToken =
   rawCfBeaconToken && SAFE_CF_BEACON_TOKEN_RE.test(rawCfBeaconToken)
     ? rawCfBeaconToken

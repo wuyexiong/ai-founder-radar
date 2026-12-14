@@ -194,15 +194,30 @@ function resolveOuterFastRejectOrRedirect(
     return expiredAstroAssetNotFoundResponse(isHead);
   }
 
-  // Allow Vite/Astro dev server internal module paths in local `astro dev`
+  // Allow Vite/Astro dev server internal module & HMR ping paths in local `astro dev`
   if (
     isDev &&
     (pathname.startsWith("/@") ||
+      pathname.startsWith("/__") ||
       pathname.startsWith("/src/") ||
       pathname.startsWith("/node_modules/") ||
       pathname.startsWith("/_astro/"))
   ) {
     return null;
+  }
+
+  // Mirror production Workers Static Assets `html_handling: "drop-trailing-slash"` in local `astro dev`
+  if (isDev && isGetOrHead && pathname.length > 1 && pathname.endsWith("/")) {
+    const strippedPath = pathname.replace(/\/+$/, "") || "/";
+    const nextUrl = new URL(url.toString());
+    nextUrl.pathname = strippedPath;
+    return new Response(null, {
+      status: 307,
+      headers: {
+        Location: `${nextUrl.pathname}${nextUrl.search}`,
+        "Cache-Control": "no-store",
+      },
+    });
   }
 
   // Allow Astro 6 `@astrojs/cloudflare` build-time prerender RPCs on localhost (`POST /__astro_*`)

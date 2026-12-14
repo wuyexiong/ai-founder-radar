@@ -95,9 +95,26 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:4321` — without Cloudflare D1 bindings, the app automatically renders the built-in 4-language sample corpus ([`src/data/local-signals.json`](./src/data/local-signals.json)).
+Open `http://localhost:4321` — without Cloudflare D1 data, the app automatically renders the built-in 4-language sample corpus ([`src/data/local-signals.json`](./src/data/local-signals.json)).
 
-### 2. Initialize Cloudflare D1, Run Sync & Deploy
+> **How local `npm run dev` reads data**: Static hot routes (`/[locale]`, Topic/Source Hubs, RSS, Sitemaps, `llms*.txt`) read `.cache/build-snapshot.json` (auto-reloaded on update, falling back to `local-signals.json`), while dynamic SSR routes (`/[locale]/daily/[date]`, `/[locale]/signal/[id]`, `/api/signals/search`) query the local Wrangler D1 SQLite under `.wrangler/state/`. Production analytics scripts are disabled automatically during `astro dev`.
+
+### 2. Sync Production D1 Data for Local Dev (Read-Only, $0)
+
+To preview the exact latest production dataset locally without homepage/detail-page 404 drift (and without triggering Cloudflare's `d1 export` FTS5 virtual-table error):
+
+```bash
+# Authenticate once via `npx wrangler login` (or set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in .env.local)
+npm run sync:local-from-prod
+```
+
+What `npm run sync:local-from-prod` does:
+- Applies local D1 schema migrations (`wrangler d1 migrations apply ai-founder-radar-db --local`) automatically if needed.
+- Reads **public editorial tables only** (`daily_stats`, `hub_stats`, `corpus_meta`, `signal_items`) from remote Cloudflare D1 via keyset pagination (`0` remote writes, `0` Worker requests; private PII tables `newsletter_subscribers` and `user_feedback` are **never** pulled).
+- Rebuilds `signal_topics` and `rowid`-aligned `signal_fts` (FTS5 CJK bigrams) locally in one atomic SQLite transaction.
+- Regenerates `.cache/build-snapshot.json` directly from the synced local SQLite (`0` extra remote D1 reads).
+
+### 3. Initialize Cloudflare D1, Run Sync & Deploy
 
 ```bash
 # Apply SQLite + FTS5 schema migrations to local or remote Cloudflare D1
@@ -106,11 +123,11 @@ npx wrangler d1 migrations apply ai-founder-radar-db --local
 npx wrangler d1 migrations apply ai-founder-radar-db --remote
 
 # Configure .env.local with CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, CF_D1_DATABASE_ID, and GEMINI_API_KEY
-npm run radar:sync          # Fetch 8 sources, distill in 4 languages, write to D1 & audit sync_runs
-npm run sync:d1-snapshot    # Pull D1 build snapshot for static hot-page prerendering
-npm run build               # Build Astro 6 Hybrid + Cloudflare Worker bundle
-npm run preview             # Local workerd preview (wrangler dev)
-npm run deploy              # Deploy to Cloudflare Workers & Static Assets
+npm run radar:sync                 # Fetch 8 sources, distill in 4 languages, write to D1 & audit sync_runs
+npm run sync:d1-snapshot           # Pull D1 build snapshot (pass `-- --remote` to force remote D1)
+npm run build                      # Build Astro 6 Hybrid + Cloudflare Worker bundle
+npm run preview                    # Local workerd preview (wrangler dev)
+npm run deploy                     # Deploy to Cloudflare Workers & Static Assets
 ```
 
 ### Verification Commands

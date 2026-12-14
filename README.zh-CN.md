@@ -95,9 +95,26 @@ npm install
 npm run dev
 ```
 
-浏览器打开 `http://localhost:4321` —— 当未配置 Cloudflare D1 时，系统会自动降级读取内置的四语种精选样本数据（[`src/data/local-signals.json`](./src/data/local-signals.json)）。
+浏览器打开 `http://localhost:4321` —— 当未同步本地 D1 数据时，系统会自动降级读取内置的四语种精选样本数据（[`src/data/local-signals.json`](./src/data/local-signals.json)）。
 
-### 阶段 2：初始化 Cloudflare D1、运行采集与部署上线
+> **本地 `npm run dev` 双数据源说明**：首页、Topic/Source 专题页、RSS、Sitemap 与 `llms*.txt` 读取本地 `.cache/build-snapshot.json`（文件更新后会自动热重载，缺失时降级读 `local-signals.json`）；历史归档页（`/[locale]/daily/[date]`）、详情页（`/[locale]/signal/[id]`）与搜索接口读取 `.wrangler/state/` 下的本地模拟 D1 SQLite。开发态会自动跳过产线统计脚本，避免 `localhost` 产生 CORS 报错或污染线上数据。
+
+### 阶段 2：一键同步产线 D1 数据到本地开发（只读、`$0` 成本）
+
+如需让本地 `npm run dev` 与产线数据保持完全一致（同时避免首页与详情页不同步导致的 404，以及绕开 Cloudflare `wrangler d1 export --remote` 不支持 FTS5 虚表的限制）：
+
+```bash
+# 提前通过 `npx wrangler login` 登录一次（或在 .env.local 配置 CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN）
+npm run sync:local-from-prod
+```
+
+`npm run sync:local-from-prod` 会按序完成：
+- 自动补齐本地 Wrangler D1 Schema 迁移（`wrangler d1 migrations apply ai-founder-radar-db --local`）。
+- 仅以**只读**主键游标分页从远端 D1 拉取公开业务表（`daily_stats`、`hub_stats`、`corpus_meta`、`signal_items`），**0 远端写入、0 Worker 请求**，且**绝不拉取** `newsletter_subscribers` / `user_feedback` 等隐私表。
+- 在本地单个 SQLite 事务内原子写入并离线重建 `signal_topics` 与 `rowid` 1:1 对齐的 `signal_fts`（FTS5 中日韩分词表）。
+- 直接基于同步后的本地 SQLite 重新生成 `.cache/build-snapshot.json`（**0 额外远端 D1 读取**）。
+
+### 阶段 3：初始化 Cloudflare D1、运行采集与部署上线
 
 ```bash
 # 推送 SQLite + FTS5 表结构迁移至本地或远端 Cloudflare D1
@@ -106,11 +123,11 @@ npx wrangler d1 migrations apply ai-founder-radar-db --local
 npx wrangler d1 migrations apply ai-founder-radar-db --remote
 
 # 在 .env.local 中配置 CLOUDFLARE_ACCOUNT_ID、CLOUDFLARE_API_TOKEN、CF_D1_DATABASE_ID 与 GEMINI_API_KEY
-npm run radar:sync          # 抓取 8 大信源、四语种提炼入库 D1 并记录 sync_runs 健康审计
-npm run sync:d1-snapshot    # 拉取 D1 构建快照用于预渲染静态热页
-npm run build               # 构建 Astro 6 Hybrid + Worker 产物
-npm run preview             # 启动本地 workerd 仿真预览 (wrangler dev)
-npm run deploy              # 发布至 Cloudflare Workers & Static Assets
+npm run radar:sync                 # 抓取 8 大信源、四语种提炼入库 D1 并记录 sync_runs 健康审计
+npm run sync:d1-snapshot           # 拉取 D1 构建快照（加 `-- --remote` 可强制读远端 D1）
+npm run build                      # 构建 Astro 6 Hybrid + Worker 产物
+npm run preview                    # 启动本地 workerd 仿真预览 (wrangler dev)
+npm run deploy                     # 发布至 Cloudflare Workers & Static Assets
 ```
 
 ### 工程校验命令

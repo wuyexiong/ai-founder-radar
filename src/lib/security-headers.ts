@@ -4,6 +4,9 @@ export interface SecurityHeaderEntry {
 }
 
 export function buildContentSecurityPolicy(isDev: boolean): string {
+  const devConnectExtras = isDev
+    ? " ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*"
+    : "";
   return [
     "default-src 'self'",
     "base-uri 'self'",
@@ -15,7 +18,7 @@ export function buildContentSecurityPolicy(isDev: boolean): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://*.clarity.ms https://*.posthog.com https://challenges.cloudflare.com https://cloudflareinsights.com",
+    `connect-src 'self'${devConnectExtras} https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://*.clarity.ms https://*.posthog.com https://challenges.cloudflare.com https://cloudflareinsights.com`,
   ].join("; ");
 }
 

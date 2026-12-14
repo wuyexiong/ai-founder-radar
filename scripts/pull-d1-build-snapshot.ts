@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { config } from "dotenv";
 import type { D1Executor, D1StatementSpec } from "../src/db/d1";
 import { resolveCliD1Executor } from "../src/db/d1-cli";
@@ -128,7 +129,9 @@ function mapFullRowToRawRecord(row: D1FullSignalRow): RawSignalRecord {
   };
 }
 
-async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | null> {
+export async function pullSnapshotFromD1(
+  d1: D1Executor
+): Promise<BuildSnapshotData | null> {
   // Batch 1: daily_stats dates + hub_stats
   const [dailyRes, hubsRes] = await d1.batch<Record<string, unknown>>([
     {
@@ -384,6 +387,29 @@ async function pullSnapshotFromD1(d1: D1Executor): Promise<BuildSnapshotData | n
   };
 }
 
+export function writeBuildSnapshotFile(
+  snapshot: BuildSnapshotData,
+  outPath = resolve(process.cwd(), BUILD_SNAPSHOT_PATH)
+): {
+  outPath: string;
+  uniqueSignalCount: number;
+  activeTopicCount: number;
+  activeSourceCount: number;
+  sizeKb: string;
+} {
+  mkdirSync(dirname(outPath), { recursive: true });
+  const jsonText = JSON.stringify(snapshot);
+  writeFileSync(outPath, jsonText, "utf8");
+
+  return {
+    outPath,
+    uniqueSignalCount: Object.keys(snapshot.signalsById).length,
+    activeTopicCount: Object.keys(snapshot.topicItemIds).length,
+    activeSourceCount: Object.keys(snapshot.sourceItemIds).length,
+    sizeKb: (Buffer.byteLength(jsonText, "utf8") / 1024).toFixed(1),
+  };
+}
+
 async function main() {
   const forceRemote = process.argv.includes("--remote");
   const forceLocal = process.argv.includes("--local");
@@ -406,25 +432,23 @@ async function main() {
     snapshot = buildFallbackSnapshotFromLocalDataset();
   }
 
-  const outPath = resolve(process.cwd(), BUILD_SNAPSHOT_PATH);
-  mkdirSync(dirname(outPath), { recursive: true });
-  const jsonText = JSON.stringify(snapshot);
-  writeFileSync(outPath, jsonText, "utf8");
-
-  const uniqueSignalCount = Object.keys(snapshot.signalsById).length;
-  const activeTopicCount = Object.keys(snapshot.topicItemIds).length;
-  const activeSourceCount = Object.keys(snapshot.sourceItemIds).length;
-  const sizeKb = (Buffer.byteLength(jsonText, "utf8") / 1024).toFixed(1);
+  const stats = writeBuildSnapshotFile(snapshot);
 
   console.log(
-    `📸 构建窄快照已生成 -> ${BUILD_SNAPSHOT_PATH} (mode=${snapshot.storageMode}, activeDate=${snapshot.activeDate}, 去重信号=${uniqueSignalCount} 条, 非空专题=${activeTopicCount}/12, 非空信源=${activeSourceCount}/8, 体积=${sizeKb} KB)`
+    `📸 构建窄快照已生成 -> ${BUILD_SNAPSHOT_PATH} (mode=${snapshot.storageMode}, activeDate=${snapshot.activeDate}, 去重信号=${stats.uniqueSignalCount} 条, 非空专题=${stats.activeTopicCount}/12, 非空信源=${stats.activeSourceCount}/8, 体积=${stats.sizeKb} KB)`
   );
 }
 
-main().catch((err) => {
-  console.error(
-    "❌ 快照导出失败:",
-    err instanceof Error ? err.message : String(err)
-  );
-  process.exit(1);
-});
+const isDirectEntrypoint =
+  Boolean(process.argv[1]) &&
+  pathToFileURL(resolve(process.argv[1]!)).href === import.meta.url;
+
+if (isDirectEntrypoint) {
+  main().catch((err) => {
+    console.error(
+      "❌ 快照导出失败:",
+      err instanceof Error ? err.message : String(err)
+    );
+    process.exit(1);
+  });
+}
