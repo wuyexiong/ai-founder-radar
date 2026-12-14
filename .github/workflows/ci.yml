@@ -54,3 +54,51 @@ jobs:
 
       - name: Verify production Cloudflare Worker build (offline fallback mode)
         run: npm run build
+
+  e2e:
+    name: Offline Real-Browser E2E Smoke (Playwright)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "true"
+      CLOUDFLARE_ACCOUNT_ID: ""
+      CLOUDFLARE_API_TOKEN: ""
+      ASTRO_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve installed Playwright version
+        id: pw_version
+        run: |
+          PW_VER=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium browser
+        id: pw_cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw_version.outputs.version }}
+
+      - name: Install Playwright Chromium & system dependencies
+        run: |
+          if [ "${{ steps.pw_cache.outputs.cache-hit }}" != "true" ]; then
+            npx playwright install chromium
+          fi
+          npx playwright install-deps chromium
+
+      - name: Build offline Astro 6 Hybrid Worker artifact
+        run: npm run build
+
+      - name: Run offline Playwright E2E smoke suite
+        run: npm run test:e2e

@@ -11,6 +11,8 @@
 /dist/
 /out/
 /build
+/playwright-report/
+/test-results/
 .dev.vars
 
 # misc & certificates

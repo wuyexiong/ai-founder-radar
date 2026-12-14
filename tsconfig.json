@@ -15,7 +15,9 @@
     "worker-configuration.d.ts",
     "src/**/*",
     "scripts/**/*.ts",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "e2e/**/*.ts",
+    "playwright.config.ts"
   ],
   "exclude": ["node_modules", "dist", ".wrangler", ".cache"]
 }

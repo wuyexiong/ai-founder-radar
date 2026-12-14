@@ -1,0 +1,538 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
+import { TOPIC_SLUGS } from "../src/lib/seo-taxonomy";
+
+const LOCALES = ["en", "zh", "zh-TW", "ja"] as const;
+const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff]/;
+
+const OPTIONAL_THIRD_PARTY_HOSTS = [
+  "static.cloudflareinsights.com",
+  "cloudflareinsights.com",
+  "us.i.posthog.com",
+  "us-assets.i.posthog.com",
+  "eu.i.posthog.com",
+  "eu-assets.i.posthog.com",
+  "challenges.cloudflare.com",
+  "www.googletagmanager.com",
+  "www.clarity.ms",
+];
+
+function isAllowedLocalOrigin(urlStr: string): boolean {
+  try {
+    const u = new URL(urlStr);
+    return u.hostname === "127.0.0.1" || u.hostname === "localhost";
+  } catch {
+    return urlStr.startsWith("data:") || urlStr.startsWith("blob:") || urlStr === "about:blank";
+  }
+}
+
+function isOptionalThirdParty(urlStr: string): boolean {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    return OPTIONAL_THIRD_PARTY_HOSTS.some(
+      (allowed) => host === allowed || host.endsWith(`.${allowed}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface PageRuntimeAudit {
+  consoleErrors: string[];
+  pageErrors: string[];
+  hydrationWarnings: string[];
+  unexpectedExternalRequests: string[];
+  assertClean: () => void;
+}
+
+async function attachOfflineAndConsoleAudit(
+  context: BrowserContext,
+  page: Page
+): Promise<PageRuntimeAudit> {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const hydrationWarnings: string[] = [];
+  const unexpectedExternalRequests: string[] = [];
+
+  await context.route("**/*", async (route) => {
+    const url = route.request().url();
+    if (isAllowedLocalOrigin(url)) {
+      await route.continue();
+      return;
+    }
+    if (isOptionalThirdParty(url)) {
+      // Fulfill optional third-party analytics/captcha scripts offline (0 external traffic)
+      await route.fulfill({
+        status: 200,
+        contentType: url.endsWith(".js")
+          ? "application/javascript; charset=utf-8"
+          : "application/json; charset=utf-8",
+        body: url.endsWith(".js") ? "" : "{}",
+      });
+      return;
+    }
+    unexpectedExternalRequests.push(url);
+    await route.abort("blockedbyclient");
+  });
+
+  page.on("pageerror", (err) => {
+    pageErrors.push(err.message || String(err));
+  });
+
+  page.on("console", (msg) => {
+    const text = msg.text();
+    const type = msg.type();
+    if (type === "error") {
+      consoleErrors.push(text);
+    }
+    if (
+      /hydrat|did not match|text content does not match|expected server html/i.test(
+        text
+      )
+    ) {
+      hydrationWarnings.push(`[${type}] ${text}`);
+    }
+  });
+
+  return {
+    consoleErrors,
+    pageErrors,
+    hydrationWarnings,
+    unexpectedExternalRequests,
+    assertClean() {
+      expect(
+        consoleErrors,
+        `Unexpected console errors: ${consoleErrors.join(" | ")}`
+      ).toEqual([]);
+      expect(
+        pageErrors,
+        `Unexpected page errors: ${pageErrors.join(" | ")}`
+      ).toEqual([]);
+      expect(
+        hydrationWarnings,
+        `Hydration warnings detected: ${hydrationWarnings.join(" | ")}`
+      ).toEqual([]);
+      expect(
+        unexpectedExternalRequests,
+        `Unexpected outbound requests in offline E2E: ${unexpectedExternalRequests.join(" | ")}`
+      ).toEqual([]);
+    },
+  };
+}
+
+async function waitForIslandsHydrated(page: Page): Promise<void> {
+  // Wait for Preact `client:idle` islands (HeaderControls + BoardFilterIsland) to hydrate
+  await page.waitForFunction(() => {
+    const islands = Array.from(document.querySelectorAll("astro-island"));
+    return (
+      islands.length > 0 &&
+      islands.every((el) => !el.hasAttribute("ssr"))
+    );
+  });
+}
+
+test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => {
+  test("1. renders /en, /zh, /zh-TW, /ja under UTC & Asia/Shanghai with 0 console/page/hydration errors and 0 EN CJK leak", async ({
+    browser,
+    baseURL,
+  }) => {
+    for (const timezoneId of ["UTC", "Asia/Shanghai"] as const) {
+      const context = await browser.newContext({
+        baseURL,
+        timezoneId,
+        viewport: { width: 1280, height: 800 },
+      });
+      const page = await context.newPage();
+      const audit = await attachOfflineAndConsoleAudit(context, page);
+
+      try {
+        for (const loc of LOCALES) {
+          const res = await page.goto(`/${loc}`, { waitUntil: "networkidle" });
+          expect(res?.status(), `/${loc} status`).toBe(200);
+          await waitForIslandsHydrated(page);
+
+          const activeDate = await page
+            .locator("[data-active-date]")
+            .first()
+            .getAttribute("data-active-date");
+          expect(activeDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+          const cardCount = await page.locator("article[id^='sig-']").count();
+          expect(cardCount, `/${loc} renders signal cards`).toBeGreaterThan(0);
+
+          if (loc === "en") {
+            // Verify UI chrome (header, sidebar, footer, meta title/description) has zero CJK leaks
+            const chromeText = await page.evaluate(() => {
+              const parts = [
+                document.title,
+                document
+                  .querySelector('meta[name="description"]')
+                  ?.getAttribute("content") ?? "",
+                document.querySelector("header")?.textContent ?? "",
+                document.querySelector("aside")?.textContent ?? "",
+                document.querySelector("footer")?.textContent ?? "",
+              ];
+              return parts.join(" ");
+            });
+            expect(
+              CJK_RE.test(chromeText),
+              `/en UI chrome/metadata leaked CJK under ${timezoneId}: ${chromeText.slice(0, 200)}`
+            ).toBe(false);
+          }
+        }
+
+        audit.assertClean();
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  test("2. verifies all visible header & filter-bar lucide-* SVG icons keep compact dimensions (no 24px default bloat)", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    const audit = await attachOfflineAndConsoleAudit(context, page);
+
+    try {
+      await page.goto("/en", { waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+
+      const iconMetrics = await page.evaluate(() => {
+        const svgs = Array.from(
+          document.querySelectorAll("header svg.lucide, main svg.lucide")
+        );
+        return svgs
+          .map((svg) => {
+            const rect = svg.getBoundingClientRect();
+            return {
+              cls: svg.getAttribute("class") || "",
+              width: Math.round(rect.width * 10) / 10,
+              height: Math.round(rect.height * 10) / 10,
+              visible: rect.width > 0 && rect.height > 0,
+            };
+          })
+          .filter((m) => m.visible);
+      });
+
+      expect(iconMetrics.length).toBeGreaterThanOrEqual(8);
+      for (const icon of iconMetrics) {
+        expect(
+          icon.width,
+          `lucide icon (${icon.cls}) width bloated beyond 20px: ${icon.width}px`
+        ).toBeLessThanOrEqual(20);
+        expect(
+          icon.height,
+          `lucide icon (${icon.cls}) height bloated beyond 20px: ${icon.height}px`
+        ).toBeLessThanOrEqual(20);
+        expect(
+          icon.width,
+          `lucide icon (${icon.cls}) collapsed below 10px: ${icon.width}px`
+        ).toBeGreaterThanOrEqual(10);
+      }
+
+      audit.assertClean();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("3. supports date dropdown archive switch, symmetric locale switch, 6 category tabs, source filter & #tag filter", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    const audit = await attachOfflineAndConsoleAudit(context, page);
+
+    try {
+      await page.goto("/en", { waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+
+      // 3a. Open date dropdown & switch to an archive date
+      const dateTrigger = page.locator(
+        'header button[aria-controls="daily-archive-popover"]'
+      );
+      await dateTrigger.click();
+      const popover = page.locator("#daily-archive-popover");
+      await expect(popover).toBeVisible();
+
+      const archiveLinks = popover.locator('a[href*="/daily/"]');
+      const archiveLinkCount = await archiveLinks.count();
+      expect(archiveLinkCount).toBeGreaterThan(0);
+
+      const targetArchiveHref = await archiveLinks.first().getAttribute("href");
+      expect(targetArchiveHref).toMatch(/^\/en\/daily\/\d{4}-\d{2}-\d{2}$/);
+      await archiveLinks.first().click();
+      await page.waitForURL(`**${targetArchiveHref}`);
+      await waitForIslandsHydrated(page);
+
+      const expectedDate = targetArchiveHref!.split("/").pop()!;
+      await expect(
+        page.locator(`[data-active-date="${expectedDate}"]`).first()
+      ).toBeVisible();
+
+      // 3b. Symmetric locale switch from /en/daily/:date -> /zh/daily/:date
+      const langTrigger = page.locator('header button[aria-haspopup="listbox"]');
+      await langTrigger.click();
+      const zhOption = page.locator('header a[role="option"]', {
+        hasText: "简体中文",
+      });
+      await expect(zhOption).toBeVisible();
+      await zhOption.click();
+      await page.waitForURL(`**/zh/daily/${expectedDate}`);
+      await waitForIslandsHydrated(page);
+      expect(await page.locator("html").getAttribute("lang")).toBe("zh-CN");
+
+      // 3c. Navigate back to /en home and test all 6 category tabs
+      await page.goto("/en", { waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+
+      const tabBar = page.locator("main div.sticky").first();
+      const tabButtons = tabBar.locator("button");
+      expect(await tabButtons.count()).toBe(6);
+
+      // Click each of the 6 tabs (All, Verified Revenue, New Launches, Buyer Pain, AI & OSS, Top Picks)
+      for (const idx of [1, 2, 3, 4, 5, 0]) {
+        await tabButtons.nth(idx).click();
+      }
+      // Switch to "All Signals" so all sources and #tags are available
+      await tabButtons.nth(1).click();
+
+      // 3d. Source platform filter capsule
+      const sourceBar = page.locator('main button[title^="Filter by "]').first();
+      if ((await sourceBar.count()) > 0) {
+        await sourceBar.click();
+        await expect(page).toHaveURL(/[?&]source=/);
+        // Clicking again clears source filter
+        await sourceBar.click();
+        await expect(page).not.toHaveURL(/[?&]source=/);
+      }
+
+      // 3e. #Tag filter capsule
+      const tagButton = page
+        .locator("main button")
+        .filter({ hasText: /^#/ })
+        .first();
+      expect(await tagButton.count()).toBeGreaterThan(0);
+      await tagButton.click();
+      await expect(page).toHaveURL(/[?&]tag=/);
+      // Click again to clear tag filter
+      await tagButton.click();
+      await expect(page).not.toHaveURL(/[?&]tag=/);
+
+      audit.assertClean();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("4. verifies desktop search input linkage, clear button alignment & /api/signals/search JSON response", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    const audit = await attachOfflineAndConsoleAudit(context, page);
+
+    try {
+      await page.goto("/en", { waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+
+      const searchInput = page.locator('header input[type="text"]');
+      await expect(searchInput).toBeVisible();
+
+      // Type a common query and capture real /api/signals/search response
+      const searchResponsePromise = page.waitForResponse(
+        (res) =>
+          res.url().includes("/api/signals/search") &&
+          res.request().method() === "GET"
+      );
+
+      await searchInput.fill("AI");
+      const searchRes = await searchResponsePromise;
+      expect(searchRes.status()).toBe(200);
+      const searchJson = (await searchRes.json()) as {
+        ok: boolean;
+        items: unknown[];
+      };
+      expect(searchJson.ok).toBe(true);
+      expect(Array.isArray(searchJson.items)).toBe(true);
+
+      // Verify clear (X) button appears inside the search input and stays vertically centered
+      const searchContainer = searchInput.locator("..");
+      const clearBtn = searchContainer.locator("button");
+      await expect(clearBtn).toBeVisible();
+
+      const inputBox = await searchInput.boundingBox();
+      const clearBox = await clearBtn.boundingBox();
+      expect(inputBox).not.toBeNull();
+      expect(clearBox).not.toBeNull();
+
+      const inputCenterY = inputBox!.y + inputBox!.height / 2;
+      const clearCenterY = clearBox!.y + clearBox!.height / 2;
+      expect(
+        Math.abs(clearCenterY - inputCenterY),
+        `Clear button misaligned vertically: inputCenterY=${inputCenterY}, clearCenterY=${clearCenterY}`
+      ).toBeLessThanOrEqual(4);
+      expect(clearBox!.x + clearBox!.width).toBeLessThanOrEqual(
+        inputBox!.x + inputBox!.width + 1
+      );
+
+      // Clear icon itself stays compact (h-3.5 w-3.5 -> ~14px)
+      const clearSvgBox = await clearBtn.locator("svg").boundingBox();
+      expect(clearSvgBox).not.toBeNull();
+      expect(clearSvgBox!.width).toBeLessThanOrEqual(18);
+      expect(clearSvgBox!.height).toBeLessThanOrEqual(18);
+
+      // Clicking clear resets input
+      await clearBtn.click();
+      await expect(searchInput).toHaveValue("");
+      await expect(clearBtn).toHaveCount(0);
+
+      audit.assertClean();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("5. supports bookmark persistence, light/dark theme toggle, and signal detail navigation + return", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    const audit = await attachOfflineAndConsoleAudit(context, page);
+
+    try {
+      await page.goto("/en", { waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+
+      // 5a. Bookmark the first signal card & verify header Saved counter + persistence across reload
+      const firstCard = page.locator("article[id^='sig-']").first();
+      const firstCardId = await firstCard.getAttribute("id");
+      expect(firstCardId).toMatch(/^sig-/);
+
+      const bookmarkBtn = firstCard.locator(
+        'button[aria-label*="Save"], button[aria-label*="Bookmark"], button[title*="Save"], button[title*="Bookmark"]'
+      ).first();
+      await bookmarkBtn.click();
+
+      const savedHeaderBtn = page.locator("header button", { hasText: "Saved" });
+      await expect(savedHeaderBtn).toContainText("1");
+
+      // Reload & verify localStorage persistence
+      await page.reload({ waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+      await expect(savedHeaderBtn).toContainText("1");
+
+      // Open Saved tab and verify saved item renders
+      await savedHeaderBtn.click();
+      await expect(page.locator(`article#${firstCardId}`)).toBeVisible();
+      // Exit Saved tab back to default
+      await savedHeaderBtn.click();
+
+      // 5b. Light / Dark theme toggle
+      const themeBtn = page.locator(
+        'header button[aria-label*="Color theme" i], header button[title*="Color theme" i]'
+      );
+      await expect(themeBtn).toBeVisible();
+      const initialDark = await page.evaluate(() =>
+        document.documentElement.classList.contains("dark")
+      );
+      // Cycle system -> light -> dark -> system and confirm class changes at least once
+      let sawToggle = false;
+      for (let i = 0; i < 3; i += 1) {
+        await themeBtn.click();
+        const nextDark = await page.evaluate(() =>
+          document.documentElement.classList.contains("dark")
+        );
+        if (nextDark !== initialDark) {
+          sawToggle = true;
+          break;
+        }
+      }
+      expect(sawToggle, "Theme button must toggle html.dark class").toBe(true);
+
+      // 5c. Navigate into signal detail page & return cleanly
+      const detailLink = page
+        .locator(`article#${firstCardId} a[href*="/en/signal/"]`)
+        .first();
+      const detailHref = await detailLink.getAttribute("href");
+      expect(detailHref).toContain("/en/signal/");
+      await detailLink.click();
+      await page.waitForURL("**/en/signal/**");
+      await waitForIslandsHydrated(page);
+
+      await expect(page.locator("h1").first()).toBeVisible();
+      const backLink = page.locator('header a[href^="/en"]').nth(1);
+      await backLink.click();
+      await page.waitForURL((u) => u.pathname === "/en" || u.pathname.startsWith("/en/daily/"));
+      await waitForIslandsHydrated(page);
+
+      audit.assertClean();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("6. enforces trailing-slash redirect and 404 on invalid date & empty/invalid topic hub", async ({
+    request,
+  }) => {
+    // 6a. Trailing-slash redirect (`/en/` -> `/en`, `/zh/` -> `/zh`)
+    const enTrailing = await request.get("/en/", { maxRedirects: 0 });
+    expect([301, 307, 308]).toContain(enTrailing.status());
+    expect(enTrailing.headers()["location"]).toMatch(/\/en$/);
+
+    const zhTrailing = await request.get("/zh/", { maxRedirects: 0 });
+    expect([301, 307, 308]).toContain(zhTrailing.status());
+    expect(zhTrailing.headers()["location"]).toMatch(/\/zh$/);
+
+    // 6b. Invalid date -> 404 + noindex
+    const invalidDateRes = await request.get("/en/daily/2026-99-99");
+    expect(invalidDateRes.status()).toBe(404);
+    expect(invalidDateRes.headers()["x-robots-tag"]).toContain("noindex");
+
+    const unarchivedDateRes = await request.get("/en/daily/2020-01-01");
+    expect(unarchivedDateRes.status()).toBe(404);
+
+    // 6c. Unknown topic slug -> 404 + noindex
+    const invalidTopicRes = await request.get("/en/topic/nonexistent-empty-hub");
+    expect(invalidTopicRes.status()).toBe(404);
+    expect(invalidTopicRes.headers()["x-robots-tag"]).toContain("noindex");
+
+    // 6d. If any canonical topic has 0 signals in the built artifact (offline local-signals build),
+    // verify falling through Static Assets into Worker returns genuine 404!
+    const emptyCanonicalTopic = TOPIC_SLUGS.find(
+      (slug) =>
+        !existsSync(resolve(process.cwd(), `dist/client/en/topic/${slug}.html`))
+    );
+    if (emptyCanonicalTopic) {
+      const emptyTopicRes = await request.get(
+        `/en/topic/${emptyCanonicalTopic}`
+      );
+      expect(emptyTopicRes.status()).toBe(404);
+      expect(emptyTopicRes.headers()["x-robots-tag"]).toContain("noindex");
+    }
+  });
+});

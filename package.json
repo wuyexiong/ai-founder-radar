@@ -14,6 +14,7 @@
     "cf-typegen": "wrangler types --env-file /dev/null --strict-vars=false",
     "typecheck": "astro check && tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:e2e": "playwright test",
     "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include=\"src/**\" tests/*.test.ts",
     "radar:sync": "node --import tsx --use-env-proxy scripts/sync-radar.ts",
     "radar:backfill": "node --import tsx --use-env-proxy scripts/sync-radar.ts --backfill-only",
@@ -35,6 +36,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.4",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.15.21",
     "dotenv": "^16.5.0",
     "tsx": "^4.19.4",
