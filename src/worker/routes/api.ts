@@ -103,7 +103,7 @@ const CONFIRM_PAGE_COPY: Record<
     confirmed: {
       badge: "SUBSCRIPTION ACTIVE",
       title: "Subscription Confirmed!",
-      desc: "Your email is verified and active. Starting tomorrow around 8:00 AM (UTC+8), you'll receive the Top 5 verified Micro-SaaS launches & MRR signals.",
+      desc: "Your email is verified and active. Right after each daily 23:30 US Pacific sync (14:30 PDT / 15:30 PST UTC+8), you'll receive the Top 5 verified Micro-SaaS launches & MRR signals.",
       cta: "Explore Today's Radar →",
     },
     invalid_or_expired: {
@@ -122,8 +122,8 @@ const CONFIRM_PAGE_COPY: Record<
   zh: {
     confirmed: {
       badge: "订阅已激活",
-      title: "早报订阅已确认激活！",
-      desc: "你的邮箱已完成验证。从明早 8 点起，我们将每日为你推送 Top 5 经过交叉验证的海外新产品、真实 MRR 营收拆解与痛点信号。",
+      title: "日报订阅已确认激活！",
+      desc: "你的邮箱已完成验证。每天美西 23:30（北京时间 14:30/15:30）全量更新完成后，我们将为你推送 Top 5 经过交叉验证的海外新产品、真实 MRR 营收拆解与痛点信号。",
       cta: "立即浏览今日商业雷达 →",
     },
     invalid_or_expired: {
@@ -142,8 +142,8 @@ const CONFIRM_PAGE_COPY: Record<
   "zh-TW": {
     confirmed: {
       badge: "訂閱已啟用",
-      title: "早報訂閱已確認啟用！",
-      desc: "你的信箱已完成驗證。從明早 8 點起，我們將每日為你推送 Top 5 經過驗證的海外新產品、真實 MRR 營收拆解與痛點信號。",
+      title: "日報訂閱已確認啟用！",
+      desc: "你的信箱已完成驗證。每天美西 23:30（台北時間 14:30/15:30）全量更新完成後，我們將為你推送 Top 5 經過驗證的海外新產品、真實 MRR 營收拆解與痛點信號。",
       cta: "立即瀏覽今日商業雷達 →",
     },
     invalid_or_expired: {
@@ -163,7 +163,7 @@ const CONFIRM_PAGE_COPY: Record<
     confirmed: {
       badge: "購読有効化完了",
       title: "メルマガ購読が確認・有効化されました！",
-      desc: "メールアドレスの確認が完了しました。明朝8時頃より、厳選された海外Micro-SaaSローンチ＆リアルMRR事例 Top 5 をお届けします。",
+      desc: "メールアドレスの確認が完了しました。毎日 23:30 PT（日本時間 15:30/16:30）の全量更新後に、厳選された海外Micro-SaaSローンチ＆リアルMRR事例 Top 5 をお届けします。",
       cta: "本日のレーダーを見る →",
     },
     invalid_or_expired: {
@@ -191,8 +191,8 @@ const UNSUB_COPY: Record<
     back: "Back to AI Founder Radar →",
   },
   zh: {
-    title: "已成功退订早报",
-    desc: "你的邮箱已从 AI Founder Radar 每日推送名单中移除，不会再收到早报邮件。",
+    title: "已成功退订日报",
+    desc: "你的邮箱已从 AI Founder Radar 每日推送名单中移除，不会再收到日报邮件。",
     back: "返回 AI Founder Radar 首页 →",
   },
   "zh-TW": {

@@ -452,9 +452,9 @@ describe("Wave 2 — Staticized Sitemaps/LLMs/RSS, D1 Indexes, Subscribe Batch &
       });
       assert.equal(sentEmails.length, 0);
 
-      // Staggered cron verification: GitHub Actions `:43` vs Cloudflare Cron `:23`
-      assert.equal(WINDOWED_RECONCILE_CRON, "43 0,1,2,6,7,23 * * *");
-      assert.equal(CLOUDFLARE_PUBLISHER_CRON, "23 1,6,7,23 * * *");
+      // Staggered cron verification: GitHub Actions `:50` vs Cloudflare Cron `:30` (23:30 PT daily)
+      assert.equal(WINDOWED_RECONCILE_CRON, "50 6,7,8,9,10 * * *");
+      assert.equal(CLOUDFLARE_PUBLISHER_CRON, "30 6,7,8,9 * * *");
       const workflowYml = readFileSync(
         resolve(process.cwd(), ".github/workflows/radar-cron.yml"),
         "utf8"

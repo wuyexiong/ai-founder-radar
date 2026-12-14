@@ -40,16 +40,13 @@ import {
   buildIncrementalSyncPlan,
   CLOUDFLARE_PUBLISHER_CRON,
   computeMergedScannedCount,
+  DAILY_PRIMARY_PDT_CRON,
+  DAILY_PRIMARY_PST_CRON,
   evaluateScheduleGate,
   getShanghaiDateKey,
   getUsPacificUtcOffsetHours,
   HOURLY_RECONCILE_CRON,
   interleaveCandidateStreams,
-  MORNING_BACKUP_CRON,
-  MORNING_LATE_BACKUP_CRON,
-  MORNING_PRIMARY_CRON,
-  US_NIGHT_PDT_CRON,
-  US_NIGHT_PST_CRON,
   WINDOWED_RECONCILE_CRON,
 } from "../src/lib/sync-schedule";
 import {
@@ -548,10 +545,8 @@ test("radar-cron GitHub Actions workflow uses windowed quota-safe reconciliation
     "idempotent D1 skip wired from pre-checkout schedule gate"
   );
   assert.ok(
-    yml.includes(
-      "SKIP_IF_US_NIGHT_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_us_night_synced }}"
-    ),
-    "US night supplement D1 idempotency lock wired"
+    yml.includes("daily_primary") && yml.includes("daily_recovery"),
+    "daily US Pacific primary & recovery dispatch modes wired"
   );
   assert.ok(yml.includes("sync_mode:"), "Cloudflare Cron dispatch sync_mode input defined");
   assert.ok(yml.includes("npm run sync:d1-snapshot"));
@@ -561,67 +556,43 @@ test("radar-cron GitHub Actions workflow uses windowed quota-safe reconciliation
 });
 
 test("sync-schedule DST gate and incremental deduplication planner cover winter/summer & App Store cap", () => {
-  const summerQueuedLate = new Date("2026-07-15T07:08:00Z");
+  const summerQueuedLate = new Date("2026-07-15T06:40:00Z"); // 23:40 PDT (UTC-7)
   assert.equal(getUsPacificUtcOffsetHours(summerQueuedLate), -7);
 
   const pdtInSummer = evaluateScheduleGate({
     eventName: "schedule",
-    scheduleCron: US_NIGHT_PDT_CRON,
+    scheduleCron: DAILY_PRIMARY_PDT_CRON,
     now: summerQueuedLate,
   });
   assert.equal(pdtInSummer.shouldRun, true);
-  assert.equal(pdtInSummer.isUsNightSupplement, true);
+  assert.equal(pdtInSummer.isDailyPrimary, true);
 
   const pstInSummer = evaluateScheduleGate({
     eventName: "schedule",
-    scheduleCron: US_NIGHT_PST_CRON,
+    scheduleCron: DAILY_PRIMARY_PST_CRON,
     now: summerQueuedLate,
   });
   assert.equal(pstInSummer.shouldRun, false);
-  assert.equal(pstInSummer.isUsNightSupplement, true);
+  assert.equal(pstInSummer.isDailyPrimary, false);
 
-  const winterQueuedLate = new Date("2026-11-24T08:08:00Z");
+  const winterQueuedLate = new Date("2026-11-24T07:40:00Z"); // 23:40 PST (UTC-8)
   assert.equal(getUsPacificUtcOffsetHours(winterQueuedLate), -8);
 
   const pdtInWinter = evaluateScheduleGate({
     eventName: "schedule",
-    scheduleCron: US_NIGHT_PDT_CRON,
+    scheduleCron: DAILY_PRIMARY_PDT_CRON,
     now: winterQueuedLate,
   });
   assert.equal(pdtInWinter.shouldRun, false);
 
   const pstInWinter = evaluateScheduleGate({
     eventName: "schedule",
-    scheduleCron: US_NIGHT_PST_CRON,
+    scheduleCron: DAILY_PRIMARY_PST_CRON,
     now: winterQueuedLate,
   });
   assert.equal(pstInWinter.shouldRun, true);
-  assert.equal(pstInWinter.isUsNightSupplement, true);
+  assert.equal(pstInWinter.isDailyPrimary, true);
 
-  assert.equal(
-    evaluateScheduleGate({
-      eventName: "schedule",
-      scheduleCron: MORNING_BACKUP_CRON,
-      now: winterQueuedLate,
-    }).shouldRun,
-    true
-  );
-  assert.equal(
-    evaluateScheduleGate({
-      eventName: "schedule",
-      scheduleCron: MORNING_LATE_BACKUP_CRON,
-      now: winterQueuedLate,
-    }).shouldRun,
-    true
-  );
-  assert.equal(
-    evaluateScheduleGate({
-      eventName: "schedule",
-      scheduleCron: MORNING_PRIMARY_CRON,
-      now: winterQueuedLate,
-    }).shouldRun,
-    true
-  );
   assert.equal(
     evaluateScheduleGate({
       eventName: "workflow_dispatch",
@@ -630,20 +601,84 @@ test("sync-schedule DST gate and incremental deduplication planner cover winter/
     true
   );
 
+  // Old morning slot (07:23 BJT = 15:23 PST) is now silent (0-cost skip)
   assert.equal(
     evaluateScheduleGate({
       eventName: "schedule",
       scheduleCron: WINDOWED_RECONCILE_CRON,
       now: new Date("2026-11-24T23:23:00Z"),
     }).shouldRun,
-    true
+    false
   );
+
+  // Winter PST (UTC-8): 06:50 UTC = 22:50 PST -> silent; 07:50 UTC = 23:50 PST -> daily primary
+  assert.equal(
+    evaluateScheduleGate({
+      eventName: "schedule",
+      scheduleCron: WINDOWED_RECONCILE_CRON,
+      now: new Date("2026-11-25T06:50:00Z"),
+    }).shouldRun,
+    false
+  );
+  const winterPrimary = evaluateScheduleGate({
+    eventName: "schedule",
+    scheduleCron: WINDOWED_RECONCILE_CRON,
+    alreadyLiveOnSite: false,
+    now: new Date("2026-11-25T07:50:00Z"),
+  });
+  assert.equal(winterPrimary.shouldRun, true);
+  assert.equal(winterPrimary.isDailyPrimary, true);
+  assert.equal(
+    evaluateScheduleGate({
+      eventName: "schedule",
+      scheduleCron: WINDOWED_RECONCILE_CRON,
+      alreadyLiveOnSite: true,
+      now: new Date("2026-11-25T07:50:00Z"),
+    }).shouldRun,
+    false
+  );
+
+  // Summer PDT (UTC-7): 06:50 UTC = 23:50 PDT -> daily primary; 10:50 UTC = 03:50 PDT -> silent
+  const summerPrimary = evaluateScheduleGate({
+    eventName: "schedule",
+    scheduleCron: WINDOWED_RECONCILE_CRON,
+    alreadyLiveOnSite: false,
+    now: new Date("2026-07-15T06:50:00Z"),
+  });
+  assert.equal(summerPrimary.shouldRun, true);
+  assert.equal(summerPrimary.isDailyPrimary, true);
+  assert.equal(
+    evaluateScheduleGate({
+      eventName: "schedule",
+      scheduleCron: WINDOWED_RECONCILE_CRON,
+      now: new Date("2026-07-15T10:50:00Z"),
+    }).shouldRun,
+    false
+  );
+
+  // Catch-up hours (00:50 / 01:50 / 02:50 PT) skip if live, recover if not live
   assert.equal(
     evaluateScheduleGate({
       eventName: "schedule",
       scheduleCron: HOURLY_RECONCILE_CRON,
       alreadyLiveOnSite: true,
-      now: new Date("2026-11-25T00:23:00Z"),
+      now: new Date("2026-11-25T08:30:00Z"), // 00:30 PST
+    }).shouldRun,
+    false
+  );
+  const recoverySlot = evaluateScheduleGate({
+    eventName: "schedule",
+    scheduleCron: HOURLY_RECONCILE_CRON,
+    alreadyLiveOnSite: false,
+    now: new Date("2026-11-25T09:30:00Z"), // 01:30 PST
+  });
+  assert.equal(recoverySlot.shouldRun, true);
+  assert.equal(recoverySlot.isDailyRecovery, true);
+  assert.equal(
+    evaluateScheduleGate({
+      eventName: "schedule",
+      scheduleCron: HOURLY_RECONCILE_CRON,
+      now: new Date("2026-11-24T19:30:00Z"), // 11:30 PST
     }).shouldRun,
     false
   );
@@ -651,40 +686,7 @@ test("sync-schedule DST gate and incremental deduplication planner cover winter/
     evaluateScheduleGate({
       eventName: "schedule",
       scheduleCron: HOURLY_RECONCILE_CRON,
-      alreadyLiveOnSite: false,
-      now: new Date("2026-11-25T00:23:00Z"),
-    }).shouldRun,
-    true
-  );
-  assert.equal(
-    evaluateScheduleGate({
-      eventName: "schedule",
-      scheduleCron: HOURLY_RECONCILE_CRON,
-      now: new Date("2026-07-15T06:23:00Z"),
-    }).isUsNightSupplement,
-    true
-  );
-  assert.equal(
-    evaluateScheduleGate({
-      eventName: "schedule",
-      scheduleCron: HOURLY_RECONCILE_CRON,
-      now: new Date("2026-11-25T07:23:00Z"),
-    }).isUsNightSupplement,
-    true
-  );
-  assert.equal(
-    evaluateScheduleGate({
-      eventName: "schedule",
-      scheduleCron: HOURLY_RECONCILE_CRON,
-      now: new Date("2026-11-24T19:23:00Z"),
-    }).shouldRun,
-    false
-  );
-  assert.equal(
-    evaluateScheduleGate({
-      eventName: "schedule",
-      scheduleCron: HOURLY_RECONCILE_CRON,
-      now: new Date("2026-11-25T10:23:00Z"),
+      now: new Date("2026-11-25T11:30:00Z"), // 03:30 PST
     }).shouldRun,
     false
   );

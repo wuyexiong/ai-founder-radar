@@ -7,9 +7,10 @@ import {
 import { sendOpsAlert } from "@/lib/ops-alert";
 import {
   CLOUDFLARE_PUBLISHER_CRON,
+  DAILY_PRIMARY_PT_HOUR,
+  DAILY_WATCHDOG_PT_HOUR,
   getShanghaiDateKey,
   getZonedHour,
-  hasCompletedUsNightSupplement,
   MIN_HEALTHY_DAILY_SIGNALS,
 } from "@/lib/sync-schedule";
 
@@ -20,25 +21,20 @@ const WORKFLOW_FILE = "radar-cron.yml";
 export const WATCHDOG_CRON_SCHEDULE = CLOUDFLARE_PUBLISHER_CRON;
 
 export type WatchdogScheduleMode =
-  | "morning_primary"
-  | "morning_watchdog"
-  | "us_night_supplement"
+  | "daily_primary"
+  | "daily_watchdog"
   | "skip_inactive_slot";
 
 export function resolveScheduledWatchdogMode(
   date: Date = new Date()
 ): WatchdogScheduleMode {
-  const bjtHour = getZonedHour("Asia/Shanghai", date);
   const ptHour = getZonedHour("America/Los_Angeles", date);
 
-  if (bjtHour === 7) {
-    return "morning_primary";
+  if (ptHour === DAILY_PRIMARY_PT_HOUR) {
+    return "daily_primary";
   }
-  if (ptHour === 23) {
-    return "us_night_supplement";
-  }
-  if (bjtHour >= 8 && bjtHour <= 10) {
-    return "morning_watchdog";
+  if (ptHour === DAILY_WATCHDOG_PT_HOUR) {
+    return "daily_watchdog";
   }
   return "skip_inactive_slot";
 }
@@ -62,16 +58,15 @@ interface WatchdogDailyStatRow {
   selected_count: number;
   updated_at: string | null;
   static_deployed_at: string | null;
-  us_night_checked_at: string | null;
 }
 
 /**
  * Cross-cloud Cron Publisher & Self-Healing Watchdog backed by Cloudflare D1:
+ * - Single daily full collection anchored to 23:30 PT (America/Los_Angeles, auto-DST);
  * - `skip_inactive_slot`: 0 D1 reads, 0 external calls (< 0.05ms CPU);
- * - `morning_primary` / `morning_watchdog`: healthy iff `selected_count >= MIN_HEALTHY_DAILY_SIGNALS`
- *   AND `static_deployed_at >= updated_at` (eliminating the "D1 written, SSG deploy failed" blind spot);
- * - `us_night_supplement`: healthy iff `hasCompletedUsNightSupplement(us_night_checked_at)`
- *   AND `static_deployed_at >= updated_at`.
+ * - `daily_primary` (23:30 PT) & `daily_watchdog` (01:30 PT): healthy iff
+ *   `selected_count >= MIN_HEALTHY_DAILY_SIGNALS` AND `static_deployed_at >= updated_at`
+ *   (eliminating the "D1 written, SSG deploy failed" blind spot).
  */
 export async function executeWatchdogCheck(options?: {
   dryRun?: boolean;
@@ -84,7 +79,7 @@ export async function executeWatchdogCheck(options?: {
   const now = options?.now ?? new Date();
   const explicitMode = options?.mode;
   const effectiveMode: WatchdogScheduleMode =
-    explicitMode ?? "morning_watchdog";
+    explicitMode ?? "daily_watchdog";
   const today = getShanghaiDateKey(now);
   const isDryRunDispatch = Boolean(options?.dryRun);
   const env = options?.env;
@@ -130,11 +125,10 @@ export async function executeWatchdogCheck(options?: {
   let selectedCount = 0;
   let updatedAt: string | null = null;
   let staticDeployedAt: string | null = null;
-  let usNightCheckedAt: string | null = null;
 
   try {
     const row = await d1.first<WatchdogDailyStatRow>(
-      `SELECT selected_count, updated_at, static_deployed_at, us_night_checked_at
+      `SELECT selected_count, updated_at, static_deployed_at
        FROM daily_stats
        WHERE date_key = ?1
        LIMIT 1`,
@@ -143,7 +137,6 @@ export async function executeWatchdogCheck(options?: {
     selectedCount = Number(row?.selected_count ?? 0);
     updatedAt = row?.updated_at ?? null;
     staticDeployedAt = row?.static_deployed_at ?? null;
-    usNightCheckedAt = row?.us_night_checked_at ?? null;
   } catch {
     await sendOpsAlert(
       {
@@ -169,14 +162,7 @@ export async function executeWatchdogCheck(options?: {
   );
 
   const isHealthy =
-    effectiveMode === "us_night_supplement"
-      ? hasCompletedUsNightSupplement({
-          dateKey: today,
-          selectedCount,
-          updatedAt: usNightCheckedAt,
-          now,
-        }) && staticDeployCaughtUp
-      : selectedCount >= MIN_HEALTHY_DAILY_SIGNALS && staticDeployCaughtUp;
+    selectedCount >= MIN_HEALTHY_DAILY_SIGNALS && staticDeployCaughtUp;
 
   if (isHealthy && !isDryRunDispatch) {
     return {
@@ -231,20 +217,16 @@ export async function executeWatchdogCheck(options?: {
   const dispatchUrl = `https://api.github.com/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`;
   const dispatchPayload = isDryRunDispatch
     ? { ref: dispatchRef, inputs: { reconcile_only: "true" } }
-    : explicitMode === "morning_primary"
-      ? { ref: dispatchRef, inputs: { sync_mode: "morning_primary" } }
-      : explicitMode === "us_night_supplement"
-        ? { ref: dispatchRef, inputs: { sync_mode: "us_night_supplement" } }
-        : explicitMode === "morning_watchdog"
-          ? { ref: dispatchRef, inputs: { sync_mode: "morning_recovery" } }
-          : { ref: dispatchRef };
+    : explicitMode === "daily_primary"
+      ? { ref: dispatchRef, inputs: { sync_mode: "daily_primary" } }
+      : explicitMode === "daily_watchdog"
+        ? { ref: dispatchRef, inputs: { sync_mode: "daily_recovery" } }
+        : { ref: dispatchRef };
 
   const dispatchedStatus =
-    effectiveMode === "morning_primary"
+    effectiveMode === "daily_primary"
       ? "dispatched_primary"
-      : effectiveMode === "us_night_supplement"
-        ? "dispatched_supplement"
-        : "dispatched_recovery";
+      : "dispatched_recovery";
 
   try {
     const postDispatch = (payload: Record<string, unknown>) =>

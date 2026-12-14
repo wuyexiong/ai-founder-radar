@@ -315,23 +315,38 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
       `Expected USING COVERING INDEX, got: ${coveringDetail}`
     );
 
-    // Watchdog orthogonal state checks on daily_stats:
-    // Case A: D1 written (selected_count=28, updated_at='...00:05Z'), but SSG deploy failed (static_deployed_at=NULL) -> Watchdog MUST self-heal!
-    const morningNow = new Date("2026-12-04T00:23:00Z"); // 08:23 BJT -> morning_watchdog
-    assert.equal(resolveScheduledWatchdogMode(morningNow), "morning_watchdog");
+    // Watchdog orthogonal state checks on daily_stats (single daily 23:30 PT primary + 01:30 PT watchdog):
+    // Verify DST resolution for both PST (winter) and PDT (summer), and retired morning slot skip:
+    const pstPrimaryNow = new Date("2026-12-04T07:30:00Z"); // 23:30 PST (Dec 3), BJT Dec 4 15:30
+    const pstWatchdogNow = new Date("2026-12-04T09:30:00Z"); // 01:30 PST (Dec 4), BJT Dec 4 17:30
+    const pdtPrimaryNow = new Date("2026-07-15T06:30:00Z"); // 23:30 PDT (Jul 14), BJT Jul 15 14:30
+    const pdtWatchdogNow = new Date("2026-07-15T08:30:00Z"); // 01:30 PDT (Jul 15), BJT Jul 15 16:30
+    assert.equal(resolveScheduledWatchdogMode(pstPrimaryNow), "daily_primary");
+    assert.equal(resolveScheduledWatchdogMode(pstWatchdogNow), "daily_watchdog");
+    assert.equal(resolveScheduledWatchdogMode(pdtPrimaryNow), "daily_primary");
+    assert.equal(resolveScheduledWatchdogMode(pdtWatchdogNow), "daily_watchdog");
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-12-04T06:30:00Z")), // 22:30 PST (non-matching DST slot)
+      "skip_inactive_slot"
+    );
+    assert.equal(
+      resolveScheduledWatchdogMode(new Date("2026-12-04T23:30:00Z")), // 15:30 PST / 07:30 BJT (retired morning slot)
+      "skip_inactive_slot"
+    );
 
+    // Case A: D1 written (selected_count=28, updated_at='...07:35Z'), but SSG deploy failed (static_deployed_at=NULL) -> Watchdog MUST self-heal!
     await testD1.executor.run(
       `INSERT OR REPLACE INTO daily_stats (
          date_key, scanned_count, selected_count, estimated_read_minutes,
          summary_note, summary_translations_json, updated_at, static_deployed_at, us_night_checked_at
-       ) VALUES ('2026-12-04', 240, 28, 12, 'ok', '{}', '2026-12-03T23:30:00.000Z', NULL, NULL)`
+       ) VALUES ('2026-12-04', 240, 28, 12, 'ok', '{}', '2026-12-04T07:35:00.000Z', NULL, '2026-12-04T07:35:00.000Z')`
     );
 
     const mockDispatch = installFetchMock(() => new Response(null, { status: 204 }));
     try {
       const undeployedRes = await executeWatchdogCheck({
-        mode: "morning_watchdog",
-        now: morningNow,
+        mode: "daily_watchdog",
+        now: pstWatchdogNow,
         d1: testD1.executor,
         env: { GITHUB_DISPATCH_TOKEN: "ghp_test_token" },
       });
@@ -339,13 +354,13 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
       assert.equal(undeployedRes.body.dispatched, true);
       assert.equal(mockDispatch.calls.length, 1);
 
-      // Case B: static_deployed_at >= updated_at -> morning_watchdog is healthy (0 GitHub dispatches!)
+      // Case B: static_deployed_at >= updated_at -> daily_watchdog is healthy (0 GitHub dispatches!)
       await testD1.executor.run(
-        `UPDATE daily_stats SET static_deployed_at = '2026-12-03T23:35:00.000Z' WHERE date_key = '2026-12-04'`
+        `UPDATE daily_stats SET static_deployed_at = '2026-12-04T07:40:00.000Z' WHERE date_key = '2026-12-04'`
       );
       const deployedRes = await executeWatchdogCheck({
-        mode: "morning_watchdog",
-        now: morningNow,
+        mode: "daily_watchdog",
+        now: pstWatchdogNow,
         d1: testD1.executor,
         env: { GITHUB_DISPATCH_TOKEN: "ghp_test_token" },
       });
@@ -353,30 +368,22 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
       assert.equal(deployedRes.body.dispatched, false);
       assert.equal(mockDispatch.calls.length, 1);
 
-      // Case C: 23:23 PST (07:23 UTC) US night supplement when 0 new items were added -> us_night_checked_at prevents duplicate re-runs WITHOUT touching updated_at!
-      const usNightNow = new Date("2026-12-04T07:23:00Z"); // 23:23 PST on Dec 3, BJT Dec 4 15:23
-      assert.equal(
-        resolveScheduledWatchdogMode(usNightNow),
-        "us_night_supplement"
-      );
-      await testD1.executor.run(
-        `UPDATE daily_stats SET us_night_checked_at = '2026-12-04T07:24:00.000Z' WHERE date_key = '2026-12-04'`
-      );
-      const usNightHealthy = await executeWatchdogCheck({
-        mode: "us_night_supplement",
-        now: usNightNow,
+      // Case C: 23:30 PST primary check on an already healthy & deployed date is idempotent (0 duplicate dispatches!)
+      const primaryHealthy = await executeWatchdogCheck({
+        mode: "daily_primary",
+        now: pstPrimaryNow,
         d1: testD1.executor,
         env: { GITHUB_DISPATCH_TOKEN: "ghp_test_token" },
       });
-      assert.equal(usNightHealthy.body.status, "healthy");
-      assert.equal(usNightHealthy.body.dispatched, false);
+      assert.equal(primaryHealthy.body.status, "healthy");
+      assert.equal(primaryHealthy.body.dispatched, false);
 
       // Scheduled entrypoint wires Cron controller cleanly
       assert.equal(WATCHDOG_CRON_SCHEDULE, CLOUDFLARE_PUBLISHER_CRON);
       const waited: Promise<unknown>[] = [];
       await handleRadarScheduled(
         {
-          scheduledTime: new Date("2026-12-04T19:23:00Z").getTime(), // inactive slot
+          scheduledTime: new Date("2026-12-04T19:30:00Z").getTime(), // inactive slot
           cron: CLOUDFLARE_PUBLISHER_CRON,
         },
         {},

@@ -61,7 +61,7 @@ const EN_ABOUT: AboutDocCopy = {
   seoTitle:
     "About AI Founder Radar — 8 Primary Signal Sources & Commercial Scoring Methodology",
   description:
-    "How AI Founder Radar scans 8 global founder & buyer communities twice daily to distill verified Micro-SaaS MRR, IAP grossing winners, and replicable solo-founder playbooks.",
+    "How AI Founder Radar scans 8 global founder & buyer communities daily at 23:30 US Pacific to distill verified Micro-SaaS MRR, IAP grossing winners, and replicable solo-founder playbooks.",
   breadcrumbLabel: "About & Methodology",
   eyebrow: "Editorial Methodology & Open Architecture",
   h1: "Signal Over Hype: How AI Founder Radar Curates Profitable Indie Opportunities",
@@ -82,9 +82,9 @@ const EN_ABOUT: AboutDocCopy = {
       body: "Published symmetrically across English, Simplified Chinese, Traditional Chinese, and Japanese with permanent daily archives, evergreen niche hubs, RSS 2.0 feeds, and llms.txt indexing.",
     },
   ],
-  sourcesHeading: "8 Primary Global Signal Sources (Twice-Daily Sync)",
+  sourcesHeading: "8 Primary Global Signal Sources (Daily Pre-Reset Sync)",
   sourcesIntro:
-    "Our scheduled pipeline runs twice daily (07:23 UTC+8 & 23:23 US Pacific) across eight primary channels, applying cross-day URL deduplication before commercial scoring:",
+    "Our scheduled pipeline runs once daily at 23:30 US Pacific (auto-DST: 14:30 PDT / 15:30 PST in UTC+8), right before Product Hunt's 00:01 PT reset, across eight primary channels with cross-day URL deduplication:",
   sourcesCols: {
     platform: "Primary Source",
     signalType: "Signal Category",
@@ -176,7 +176,7 @@ const ZH_ABOUT: AboutDocCopy = {
   seoTitle:
     "关于 AI Founder Radar — 8 大海外一手商业信源与评分筛选标准说明",
   description:
-    "透明披露 AI Founder Radar 如何每日双时段扫描 TrustMRR、美日 App Store 畅销榜、Product Hunt、Show/Ask HN、Acquire 与 Reddit，提炼真实 MRR 与可复制出海商机。",
+    "透明披露 AI Founder Radar 如何于每日美西 23:30 PT（北京时间 14:30/15:30）全量扫描 TrustMRR、美日 App Store 畅销榜、Product Hunt、Show/Ask HN、Acquire 与 Reddit，提炼真实 MRR 与可复制出海商机。",
   breadcrumbLabel: "关于与算法标准",
   eyebrow: "编辑部方法论与开源架构说明",
   h1: "拒绝大模型参数水文：AI Founder Radar 如何筛选离钱最近的出海商业信号",
@@ -197,9 +197,9 @@ const ZH_ABOUT: AboutDocCopy = {
       body: "原生支持简中、繁中、英语、日语四语种对称互链，配齐每日静态归档、12 大常青赛道专题库、四语种 RSS 2.0 订阅源与 llms.txt AI 搜索协议。",
     },
   ],
-  sourcesHeading: "8 大海外一手商业信源矩阵（每日早晚双时段同步）",
+  sourcesHeading: "8 大海外一手商业信源矩阵（每日美西收官全量同步）",
   sourcesIntro:
-    "系统于北京时间每日早间 07:23 及美西深夜 23:23 PT 自动运行并行采集管线，执行跨日 URL 指纹防重与多语种提炼：",
+    "系统于每日美西 23:30 PT（自动适配夏/冬令时，对应北京时间 14:30 / 15:30，Product Hunt 00:01 PT 换榜前 30 分钟）自动运行完整并行采集管线，收录几乎完整一天的海外动态并执行跨日 URL 指纹防重与多语种提炼：",
   sourcesCols: {
     platform: "一手信源平台",
     signalType: "信号类型",
@@ -282,7 +282,7 @@ const ZH_ABOUT: AboutDocCopy = {
   ],
   openSourceHeading: "MIT 开源架构与社区共建",
   openSourceBody:
-    "本项目基于 MIT 协议完整开源（Astro 6 Hybrid + Preact 轻量孤岛 + Hono 边缘网关 + Cloudflare Workers 静态托管 + Cloudflare D1 SQLite/FTS5 + GitHub Actions 原子发刊 + Resend 早报）。如果你有值得追踪的海外信源建议或发现任何问题，欢迎点击右上角「反馈」或前往 GitHub 提交 Issue。",
+    "本项目基于 MIT 协议完整开源（Astro 6 Hybrid + Preact 轻量孤岛 + Hono 边缘网关 + Cloudflare Workers 静态托管 + Cloudflare D1 SQLite/FTS5 + GitHub Actions 原子发刊 + Resend 日报）。如果你有值得追踪的海外信源建议或发现任何问题，欢迎点击右上角「反馈」或前往 GitHub 提交 Issue。",
   exploreCta: "← 返回查看今日最新商业信号",
   privacyCta: "阅读隐私与数据透明政策 →",
 };
@@ -291,7 +291,7 @@ const ZH_TW_ABOUT: AboutDocCopy = {
   seoTitle:
     "關於 AI Founder Radar — 8 大海外一手商業來源與評分篩選標準說明",
   description:
-    "透明公開 AI Founder Radar 如何每日雙時段掃描 TrustMRR、美日 App Store 暢銷榜、Product Hunt、Show/Ask HN、Acquire 與 Reddit，提煉真實 MRR 與獨立開發商機。",
+    "透明公開 AI Founder Radar 如何於每日美西 23:30 PT（台北時間 14:30/15:30）全量掃描 TrustMRR、美日 App Store 暢銷榜、Product Hunt、Show/Ask HN、Acquire 與 Reddit，提煉真實 MRR 與獨立開發商機。",
   breadcrumbLabel: "關於與演算法標準",
   eyebrow: "編輯部方法論與開源架構說明",
   h1: "拒絕模型跑分水文：AI Founder Radar 如何篩選離錢最近的出海商業信號",
@@ -312,9 +312,9 @@ const ZH_TW_ABOUT: AboutDocCopy = {
       body: "原生支援繁中、簡中、英語、日語四語系對稱互連，內建每日靜態歸檔、12 大常青賽道專題庫、四語系 RSS 2.0 訂閱源與 llms.txt AI 搜尋標準。",
     },
   ],
-  sourcesHeading: "8 大海外一手商業來源矩陣（每日雙時段自動同步）",
+  sourcesHeading: "8 大海外一手商業來源矩陣（每日美西收官全量同步）",
   sourcesIntro:
-    "系統於每日台北時間早間 07:23 與美西深夜 23:23 PT 執行平行採集管線，完成跨日 URL 防重與多語系商業提煉：",
+    "系統於每日美西 23:30 PT（自動適配夏/冬令時，對應台北時間 14:30 / 15:30，Product Hunt 00:01 PT 換榜前 30 分鐘）執行完整平行採集管線，收錄幾乎完整一天的海外動態並完成跨日 URL 防重與多語系商業提煉：",
   sourcesCols: {
     platform: "一手來源平台",
     signalType: "信號類型",
@@ -406,7 +406,7 @@ const JA_ABOUT: AboutDocCopy = {
   seoTitle:
     "AI Founder Radar について — 8つの海外一次情報ソースと商業スコア採点基準",
   description:
-    "TrustMRR、日米App Store売上ランキング、Product Hunt、Hacker News、Acquire.com、Redditから毎日2回リアルなMRR収益事例と顧客課題を厳選する仕組みを公開。",
+    "TrustMRR、日米App Store売上ランキング、Product Hunt、Hacker News、Acquire.com、Redditから毎日米国太平洋時間23:30 PTにリアルなMRR収益事例と顧客課題を厳選する仕組みを公開。",
   breadcrumbLabel: "運営・採点基準",
   eyebrow: "編集メソドロジー＆オープンソース設計",
   h1: "ノイズを排し、個人開発で再現可能な「リアルな収益シグナル」だけを構造化",
@@ -427,9 +427,9 @@ const JA_ABOUT: AboutDocCopy = {
       body: "日本語・英語・中国語（簡体/繁体）の4言語で完全対称のパーマリンク、テーマ別特集ハブ、RSS 2.0フィード、AI検索向け llms.txt を提供しています。",
     },
   ],
-  sourcesHeading: "8大グローバル一次情報ソース（毎日2回自動スキャン）",
+  sourcesHeading: "8大グローバル一次情報ソース（毎日23:30 PT 自動スキャン）",
   sourcesIntro:
-    "毎日2回（日本時間 08:23 および米国太平洋時間深夜 23:23 PT）に並列収集パイプラインを実行し、過去データのURL重複排除と商業スコアリングを行います：",
+    "毎日米国太平洋時間 23:30 PT（夏時間・冬時間自動対応／日本時間 15:30・16:30、Product Hunt 日次更新の30分前）に並列収集パイプラインを実行し、丸1日分の海外動向をURL重複排除のうえ商業スコアリングします：",
   sourcesCols: {
     platform: "一次情報ソース",
     signalType: "シグナル種別",
@@ -524,7 +524,7 @@ const EN_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "Privacy Policy",
   eyebrow: "Privacy & Transparency",
   h1: "Privacy Policy & Data Handling Practices",
-  lastUpdatedLabel: "Last Updated: December 10, 2026",
+  lastUpdatedLabel: "Last Updated: December 14, 2026",
   lead:
     "AI Founder Radar is designed to be read without mandatory accounts, invasive tracking pixels, or dark patterns. Below is an exact breakdown of what stays in your browser and what minimal data is processed when you interact with optional features.",
   sections: [
@@ -544,7 +544,7 @@ const EN_PRIVACY: PrivacyDocCopy = {
     {
       title: "2. Email Digest Subscriptions & Double Opt-In",
       paragraphs: [
-        "If you voluntarily subscribe to the daily 8 AM digest, we store your email address, selected language, subscription status, and confirmation timestamps in Cloudflare D1 (managed SQLite) accessed exclusively via server-side Worker APIs, protected by Cloudflare Turnstile anti-bot verification.",
+        "If you voluntarily subscribe to the daily digest (sent right after each 23:30 US Pacific sync), we store your email address, selected language, subscription status, and confirmation timestamps in Cloudflare D1 (managed SQLite) accessed exclusively via server-side Worker APIs, protected by Cloudflare Turnstile anti-bot verification.",
       ],
       bullets: [
         "Double Opt-In Protection: New signups remain pending until you click the verification link sent via Resend, preventing unauthorized third-party signups.",
@@ -583,9 +583,9 @@ const ZH_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "隐私政策",
   eyebrow: "数据最小化与合规透明",
   h1: "隐私政策与数据处理说明",
-  lastUpdatedLabel: "最近更新：2026 年 12 月 10 日",
+  lastUpdatedLabel: "最近更新：2026 年 12 月 14 日",
   lead:
-    "AI Founder Radar 坚持「免注册登录即可完整阅读」的极简隐私原则。我们尽量将个性化状态留在你的本地浏览器中，仅在你主动订阅早报或提交反馈时处理必要的最小化数据。",
+    "AI Founder Radar 坚持「免注册登录即可完整阅读」的极简隐私原则。我们尽量将个性化状态留在你的本地浏览器中，仅在你主动订阅日报或提交反馈时处理必要的最小化数据。",
   sections: [
     {
       title: "1. 免登录浏览与浏览器本地存储（Local Storage & Cookie）",
@@ -601,14 +601,14 @@ const ZH_PRIVACY: PrivacyDocCopy = {
       ],
     },
     {
-      title: "2. 每日邮件早报订阅与防骚扰机制",
+      title: "2. 每日邮件日报订阅与防骚扰机制",
       paragraphs: [
-        "当你主动输入邮箱订阅每日早 8 点精选早报时，我们会在由 Cloudflare Workers 服务端隔离访问的 Cloudflare D1（SQLite）数据库中保存你的邮箱地址、语言偏好与激活状态，配合 Cloudflare Turnstile 人机校验并通过 Resend 发送邮件。",
+        "当你主动输入邮箱订阅每日精选日报（每日美西 23:30 PT / 北京时间 14:30–15:30 更新后发出）时，我们会在由 Cloudflare Workers 服务端隔离访问的 Cloudflare D1（SQLite）数据库中保存你的邮箱地址、语言偏好与激活状态，配合 Cloudflare Turnstile 人机校验并通过 Resend 发送邮件。",
       ],
       bullets: [
         "双重确认激活（Double Opt-in）：新提交邮箱默认为待确认（pending）状态，仅在你本人点击确认邮件链接后才会激活推送，杜绝他人恶意代填。",
         "零明文 IP 防刷限流：接口限流仅保存加盐 SHA-256 单向哈希值，不落盘存储用户的明文 IP 地址。",
-        "随时一键退订：每封早报底部及邮件头（遵循 RFC 8058 标准）均提供免登录一键退订入口；我们绝不会向任何第三方出售或共享订阅者邮箱。",
+        "随时一键退订：每封日报底部及邮件头（遵循 RFC 8058 标准）均提供免登录一键退订入口；我们绝不会向任何第三方出售或共享订阅者邮箱。",
       ],
     },
     {
@@ -627,7 +627,7 @@ const ZH_PRIVACY: PrivacyDocCopy = {
     {
       title: "5. 你的数据权利与联系方式",
       paragraphs: [
-        "你可随时在浏览器中清除本地收藏与 Cookie，点击任意邮件底部的退订链接终止早报推送，或通过站内「反馈」入口及 GitHub 开源仓库（github.com/wuyexiong/ai-founder-radar）联系我们删除相关记录。",
+        "你可随时在浏览器中清除本地收藏与 Cookie，点击任意邮件底部的退订链接终止日报推送，或通过站内「反馈」入口及 GitHub 开源仓库（github.com/wuyexiong/ai-founder-radar）联系我们删除相关记录。",
       ],
     },
   ],
@@ -642,7 +642,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "隱私權政策",
   eyebrow: "資料最小化與合規透明",
   h1: "隱私權政策與資料處理說明",
-  lastUpdatedLabel: "最後更新：2026 年 12 月 10 日",
+  lastUpdatedLabel: "最後更新：2026 年 12 月 14 日",
   lead:
     "AI Founder Radar 堅持「免註冊登入即可完整閱讀」的極簡隱私原則。所有個人化閱讀設定皆優先保存在你的本機瀏覽器，僅在你主動訂閱電子報或送出回饋時處理必要的最小化資料。",
   sections: [
@@ -662,7 +662,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
     {
       title: "2. 每日電子報訂閱與雙重驗證機制",
       paragraphs: [
-        "當你主動填寫信箱訂閱每日早 8 點早報時，我們會在由 Cloudflare Workers 服務端隔離存取的 Cloudflare D1（SQLite）資料庫中儲存你的信箱、語系偏好與確認時間，搭配 Cloudflare Turnstile 驗證並透過 Resend 發送信件。",
+        "當你主動填寫信箱訂閱每日精選電子報（每日美西 23:30 PT / 台北時間 14:30–15:30 更新後寄出）時，我們會在由 Cloudflare Workers 服務端隔離存取的 Cloudflare D1（SQLite）資料庫中儲存你的信箱、語系偏好與確認時間，搭配 Cloudflare Turnstile 驗證並透過 Resend 發送信件。",
       ],
       bullets: [
         "雙重確認啟用（Double Opt-in）：新登記信箱須點擊確認信連結才會正式啟用，防止他人冒用代填。",
@@ -701,7 +701,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
   breadcrumbLabel: "プライバシーポリシー",
   eyebrow: "データ最小化と透明性",
   h1: "プライバシーポリシー・データ取扱方針",
-  lastUpdatedLabel: "最終更新日：2026年12月10日",
+  lastUpdatedLabel: "最終更新日：2026年12月14日",
   lead:
     "AI Founder Radarはアカウント登録不要ですべてのコンテンツを閲覧できるよう設計されています。個人設定はお使いのブラウザ内にローカル保存し、任意のメルマガ購読やフィードバック送信時のみ最小限のデータを処理します。",
   sections: [
@@ -721,7 +721,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
     {
       title: "2. 日刊メルマガ購読とダブルオプトイン保護",
       paragraphs: [
-        "毎朝8時のダイジェスト配信をご自身の意思で購読登録された場合、Cloudflare Workersサーバー側からのみアクセス可能なCloudflare D1（SQLite）にメールアドレス、希望言語、確認ステータスを保存し、Cloudflare Turnstileによるボット対策のもとResend経由で配信します。",
+        "日刊ダイジェスト配信（毎日 23:30 PT／日本時間 15:30–16:30 更新後に配信）をご自身の意思で購読登録された場合、Cloudflare Workersサーバー側からのみアクセス可能なCloudflare D1（SQLite）にメールアドレス、希望言語、確認ステータスを保存し、Cloudflare Turnstileによるボット対策のもとResend経由で配信します。",
       ],
       bullets: [
         "ダブルオプトイン認証：登録直後は保留（pending）状態となり、確認メール内のリンクをクリックした後にのみ配信が有効化されます。",

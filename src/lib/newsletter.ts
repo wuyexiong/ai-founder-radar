@@ -255,7 +255,7 @@ const CONFIRM_EMAIL_COPY: Record<
 > = {
   en: {
     subject: "Confirm your subscription — AI Founder Radar",
-    heading: "Confirm your email to activate the 8 AM digest",
+    heading: "Confirm your email to activate the daily digest",
     intro:
       "Click the button below within 48 hours to confirm your email and receive the daily Top 5 verified Micro-SaaS launches, real MRR breakdowns, and high-intent user pain points.",
     cta: "Confirm Subscription →",
@@ -264,30 +264,30 @@ const CONFIRM_EMAIL_COPY: Record<
     unsubText: "One-click unsubscribe",
   },
   zh: {
-    subject: "请确认订阅 AI Founder Radar — 每日 5 分钟出海搞钱早报",
-    heading: "点击下方按钮，激活每日早 8 点精选早报",
+    subject: "请确认订阅 AI Founder Radar — 每日 5 分钟出海搞钱日报",
+    heading: "点击下方按钮，激活每日精选日报",
     intro:
-      "收到你的早报订阅请求。请在 48 小时内点击下方按钮确认邮箱归属，激活每日 Top 5 海外新产品、真实 MRR 营收拆解与高付费意愿痛点推送。",
-    cta: "确认激活早报订阅 →",
+      "收到你的日报订阅请求。请在 48 小时内点击下方按钮确认邮箱归属，激活每日美西 23:30（北京时间 14:30/15:30）更新后的 Top 5 海外新产品、真实 MRR 营收拆解与高付费意愿痛点推送。",
+    cta: "确认激活日报订阅 →",
     ignoreNote:
-      "如果这不是你本人的操作，请直接忽略此邮件——未点击确认前我们绝不会向你发送任何早报。",
+      "如果这不是你本人的操作，请直接忽略此邮件——未点击确认前我们绝不会向你发送任何日报。",
     unsubText: "一键退订",
   },
   "zh-TW": {
-    subject: "請確認訂閱 AI Founder Radar — 每日 5 分鐘出海變現早報",
-    heading: "點擊下方按鈕，啟用每日早 8 點精選早報",
+    subject: "請確認訂閱 AI Founder Radar — 每日 5 分鐘出海變現日報",
+    heading: "點擊下方按鈕，啟用每日精選日報",
     intro:
-      "收到你的早報訂閱請求。請於 48 小時內點擊下方按鈕確認信箱歸屬，啟用每日 Top 5 海外新產品、真實 MRR 營收拆解與痛點推送。",
-    cta: "確認啟用早報訂閱 →",
+      "收到你的日報訂閱請求。請於 48 小時內點擊下方按鈕確認信箱歸屬，啟用每日美西 23:30（台北時間 14:30/15:30）更新後的 Top 5 海外新產品、真實 MRR 營收拆解與痛點推送。",
+    cta: "確認啟用日報訂閱 →",
     ignoreNote:
-      "若非你本人操作，請直接忽略此信件——未點擊確認前我們絕不會向你發送任何早報。",
+      "若非你本人操作，請直接忽略此信件——未點擊確認前我們絕不會向你發送任何日報。",
     unsubText: "取消訂閱",
   },
   ja: {
     subject: "【要確認】AI Founder Radar 日刊メルマガの購読確認",
-    heading: "下のボタンをクリックして毎朝8時の配信を有効化してください",
+    heading: "下のボタンをクリックして日刊ダイジェスト配信を有効化してください",
     intro:
-      "AI Founder Radar への購読リクエストを受け付けました。48時間以内に下のボタンをクリックしてメールアドレスを確認し、海外Micro-SaaS・リアルMRR事例 Top 5 の日刊配信を開始してください。",
+      "AI Founder Radar への購読リクエストを受け付けました。48時間以内に下のボタンをクリックしてメールアドレスを確認し、毎日 23:30 PT（日本時間 15:30/16:30）更新後の海外Micro-SaaS・リアルMRR事例 Top 5 の日刊配信を開始してください。",
     cta: "購読を確認して有効化する →",
     ignoreNote:
       "お心当たりがない場合はこのまま破棄してください。確認リンクをクリックしない限りメールは配信されません。",
@@ -353,23 +353,23 @@ const WELCOME_COPY: Record<
     subject: "Welcome to AI Founder Radar — Daily 5-Min Indie & MRR Digest",
     heading: "You're on the AI Founder Radar list!",
     intro:
-      "Every morning around 8:00 AM (UTC+8), you'll receive the Top 5 verified Micro-SaaS launches, real MRR breakdowns, and high-intent user pain points.",
+      "Every day right after our 23:30 US Pacific sync (14:30 PDT / 15:30 PST UTC+8), you'll receive the Top 5 verified Micro-SaaS launches, real MRR breakdowns, and high-intent user pain points.",
     cta: "Read Today's Radar →",
     unsubText: "One-click unsubscribe",
   },
   zh: {
-    subject: "欢迎订阅 AI Founder Radar — 每日 5 分钟出海搞钱与 MRR 灵感早报",
+    subject: "欢迎订阅 AI Founder Radar — 每日 5 分钟出海搞钱与 MRR 灵感日报",
     heading: "订阅成功！欢迎加入 AI Founder Radar",
     intro:
-      "每天早上 8 点左右，我们将为你精选推送 5 条经过交叉验证的海外新产品、真实 MRR 营收拆解与高付费意愿痛点灵感。",
+      "每天美西 23:30（北京时间 14:30/15:30）全量更新完成后，我们将为你精选推送 5 条经过交叉验证的海外新产品、真实 MRR 营收拆解与高付费意愿痛点灵感。",
     cta: "立即查看今日精选看板 →",
-    unsubText: "一键退订早报",
+    unsubText: "一键退订日报",
   },
   "zh-TW": {
-    subject: "歡迎訂閱 AI Founder Radar — 每日 5 分鐘出海變現與 MRR 靈感早報",
+    subject: "歡迎訂閱 AI Founder Radar — 每日 5 分鐘出海變現與 MRR 靈感日報",
     heading: "訂閱成功！歡迎加入 AI Founder Radar",
     intro:
-      "每天早上 8 點左右，我們將為你精選推送 5 則經過驗證的海外新產品、真實 MRR 營收拆解與高付費意願痛點靈感。",
+      "每天美西 23:30（台北時間 14:30/15:30）全量更新完成後，我們將為你精選推送 5 則經過驗證的海外新產品、真實 MRR 營收拆解與高付費意願痛點靈感。",
     cta: "立即查看今日精選看板 →",
     unsubText: "一鍵取消訂閱",
   },
@@ -377,7 +377,7 @@ const WELCOME_COPY: Record<
     subject: "AI Founder Radar ご購読ありがとうございます — 毎日5分の海外SaaS・MRRダイジェスト",
     heading: "ご登録ありがとうございます！",
     intro:
-      "毎朝8時頃、厳選された海外Micro-SaaSの最新ローンチ、リアルなMRR収益事例、ユーザーの課題シグナル Top 5 をお届けします。",
+      "毎日米国太平洋時間 23:30 PT（日本時間 15:30/16:30）の全量更新後に、厳選された海外Micro-SaaSの最新ローンチ、リアルなMRR収益事例、ユーザーの課題シグナル Top 5 をお届けします。",
     cta: "本日のレーダーを見る →",
     unsubText: "配信停止はこちら",
   },
@@ -505,7 +505,7 @@ const DIGEST_LABELS: Record<
     unsubText: "Unsubscribe",
   },
   zh: {
-    subject: (date, topTitle) => `⚡ [${date} 早报] ${topTitle} | AI Founder Radar`,
+    subject: (date, topTitle) => `⚡ [${date} 日报] ${topTitle} | AI Founder Radar`,
     heading: (date) => `${date} · 每日出海搞钱精选 Top 5`,
     whatLabel: "📌 是什么：",
     moneyLabel: "💵 怎么赚：",
@@ -515,7 +515,7 @@ const DIGEST_LABELS: Record<
     unsubText: "一键退订",
   },
   "zh-TW": {
-    subject: (date, topTitle) => `⚡ [${date} 早報] ${topTitle} | AI Founder Radar`,
+    subject: (date, topTitle) => `⚡ [${date} 日報] ${topTitle} | AI Founder Radar`,
     heading: (date) => `${date} · 每日出海變現精選 Top 5`,
     whatLabel: "📌 是什麼：",
     moneyLabel: "💵 怎麼賺：",
@@ -668,13 +668,13 @@ export async function sendDailyNewsletterDigests(params: {
 
   if (!hasResendConfigured(params.env)) {
     console.log(
-      "ℹ️ 未配置 RESEND_API_KEY，跳过每日邮件早报群发（订阅邮箱均已安全保存在 newsletter_subscribers 表）。"
+      "ℹ️ 未配置 RESEND_API_KEY，跳过每日邮件日报群发（订阅邮箱均已安全保存在 newsletter_subscribers 表）。"
     );
     return;
   }
 
   if (allItems.length === 0) {
-    console.log("ℹ️ 今日无新增有效商业信号，跳过邮件早报群发。");
+    console.log("ℹ️ 今日无新增有效商业信号，跳过邮件日报群发。");
     return;
   }
 
@@ -689,7 +689,7 @@ export async function sendDailyNewsletterDigests(params: {
 
   if (unsent.length === 0) {
     console.log(
-      `📬 邮件早报检查完成（今日 ${dateKey} 无待发送的活跃已确认订阅者）。`
+      `📬 邮件日报检查完成（今日 ${dateKey} 无待发送的活跃已确认订阅者）。`
     );
     return;
   }
@@ -717,7 +717,7 @@ export async function sendDailyNewsletterDigests(params: {
   let sentCount = 0;
 
   console.log(
-    `📬 开始通过 Resend Batch API 向 ${pending.length} 位活跃订阅者发送 ${dateKey} 早报（每批最多 ${batchSize} 封）...`
+    `📬 开始通过 Resend Batch API 向 ${pending.length} 位活跃订阅者发送 ${dateKey} 日报（每批最多 ${batchSize} 封）...`
   );
 
   for (let offset = 0; offset < pending.length; offset += batchSize) {
@@ -770,6 +770,6 @@ export async function sendDailyNewsletterDigests(params: {
   }
 
   console.log(
-    `✅ 每日邮件早报发送完成（成功 ${sentCount}/${pending.length} 封）。`
+    `✅ 每日邮件日报发送完成（成功 ${sentCount}/${pending.length} 封）。`
   );
 }

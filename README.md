@@ -46,7 +46,7 @@ Most AI newsletters drown builders in big-tech press releases, funding announcem
 
 ## 8 Primary Signal Sources
 
-Twice daily (`07:23 UTC+8` morning briefing + `23:23 PT` US late-night pre-reset supplement), the collector pipeline scans 8 complementary overseas ecosystems in parallel, deduplicates against historical and same-day URLs, records per-source health audits (`sync_runs`), and scores commercial viability (`1.0–10.0`):
+Once daily at `23:30 PT` (`America/Los_Angeles`, auto-DST: `14:30 PDT` / `15:30 PST` UTC+8, 31 minutes before Product Hunt's `00:01 PT` daily reset), the collector pipeline scans 8 complementary overseas ecosystems in parallel, deduplicates against historical URLs, records per-source health audits (`sync_runs`), and scores commercial viability (`1.0–10.0`):
 
 | Source | Signal Category | Collection Method | Commercial Focus |
 | :--- | :--- | :--- | :--- |
@@ -65,7 +65,7 @@ Twice daily (`07:23 UTC+8` morning briefing + `23:23 PT` US late-night pre-reset
 
 ```mermaid
 flowchart LR
-  Cron["⏰ Cloudflare Cron Watchdog + GitHub Actions (07:23 UTC+8 & 23:23 PT)"] --> Collectors["📡 8-Source Parallel Collectors + sync_runs Audit"]
+  Cron["⏰ Cloudflare Cron Watchdog + GitHub Actions (Daily 23:30 PT / 14:30–15:30 UTC+8)"] --> Collectors["📡 8-Source Parallel Collectors + sync_runs Audit"]
   Collectors --> Distiller["🧠 Offline AI Commercial Lens (EN / ZH / ZH-TW / JA)"]
   Distiller --> D1[("🗄️ Cloudflare D1 (SQLite + FTS5 CJK Bigrams)")]
   D1 --> Build["🏗️ D1 Snapshot → Astro 6 Static Hot Pages + Wrangler Deploy"]
@@ -151,7 +151,7 @@ npm test                    # Pure offline unit tests (node:sqlite real D1 simul
 | `REVALIDATE_SECRET` | Worker Secret + Actions | Recommended | Secures `/api/revalidate` & `/api/cron/watchdog` endpoints |
 | `GITHUB_DISPATCH_TOKEN` | Worker Secret | Recommended | Lets Cloudflare Cron Watchdog dispatch `radar-cron.yml` automatically |
 | `TURNSTILE_SECRET_KEY` | Worker Secret | Recommended | Server-side Cloudflare Turnstile verification for subscribe/feedback forms |
-| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Worker Secret + Actions | No | Activates Double Opt-In confirmation emails & daily 8 AM digest |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Worker Secret + Actions | No | Activates Double Opt-In confirmation emails & daily post-sync digest |
 | `OPS_ALERT_WEBHOOK_URL` | Worker Secret + Actions | No | Sends failure & consecutive-zero source alerts to Feishu/Slack/Discord/Telegram |
 | `NEXT_PUBLIC_SITE_URL` | `wrangler.jsonc` / Actions | Recommended | Canonical production origin (e.g., `https://radar.aibuildon.com`) |
 

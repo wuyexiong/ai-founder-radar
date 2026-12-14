@@ -623,7 +623,7 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
           );
           assert.equal(confirmRes1.status, 200);
           const confirmHtml = await confirmRes1.text();
-          assert.ok(confirmHtml.includes("早报订阅已确认激活"));
+          assert.ok(confirmHtml.includes("日报订阅已确认激活"));
           assert.ok(confirmHtml.includes('content="noindex, nofollow"'));
           const confirmedRow = testD1.findSubscriberByEmail(
             "newfounder@indie.io"
@@ -795,7 +795,7 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
         `/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`
       );
       assert.equal(okGet.status, 200);
-      assert.ok((await okGet.text()).includes("已成功退订早报"));
+      assert.ok((await okGet.text()).includes("已成功退订日报"));
       const unsubRow = testD1.findSubscriberById("u_zh")!;
       assert.equal(unsubRow.status, "unsubscribed");
       assert.equal(unsubRow.confirmToken, null);

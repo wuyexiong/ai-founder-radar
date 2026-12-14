@@ -51,7 +51,6 @@ import {
   computeMergedScannedCount,
   evaluateScheduleGate,
   getShanghaiDateKey,
-  hasCompletedUsNightSupplement,
   interleaveCandidateStreams,
   MIN_HEALTHY_DAILY_SIGNALS,
 } from "../src/lib/sync-schedule";
@@ -640,9 +639,6 @@ async function main() {
   const skipIfTodaySynced =
     process.argv.includes("--skip-if-synced") ||
     process.env.SKIP_IF_TODAY_SYNCED?.trim().toLowerCase() === "true";
-  const skipIfUsNightSynced =
-    process.argv.includes("--skip-if-us-night-synced") ||
-    process.env.SKIP_IF_US_NIGHT_SYNCED?.trim().toLowerCase() === "true";
 
   const d1 = dryRunNoDb
     ? null
@@ -695,16 +691,15 @@ async function main() {
     process.exit(0);
   }
 
-  if ((skipIfTodaySynced || skipIfUsNightSynced) && d1) {
+  if (skipIfTodaySynced && d1) {
     try {
       const recentStats = await d1.query<{
         date_key: string;
         selected_count: number;
         updated_at: string | null;
-        us_night_checked_at: string | null;
         static_deployed_at: string | null;
       }>(
-        `SELECT date_key, selected_count, updated_at, us_night_checked_at, static_deployed_at
+        `SELECT date_key, selected_count, updated_at, static_deployed_at
          FROM daily_stats
          ORDER BY date_key DESC
          LIMIT 3`
@@ -718,13 +713,12 @@ async function main() {
 
       const count = Number(existingToday?.selected_count ?? 0);
       const updatedAt = existingToday?.updated_at ?? null;
-      const usNightCheckedAt = existingToday?.us_night_checked_at ?? null;
       const staticDeployedAt = existingToday?.static_deployed_at ?? null;
       const staticCaughtUp = Boolean(
         staticDeployedAt && updatedAt && staticDeployedAt >= updatedAt
       );
 
-      if (skipIfTodaySynced && count >= MIN_HEALTHY_DAILY_SIGNALS) {
+      if (count >= MIN_HEALTHY_DAILY_SIGNALS) {
         const needsDeploy = !staticCaughtUp;
         console.log(
           `⏭️ [AI Founder Radar] 幂等锁检测到今日 (${today}) 已在 D1 收录 ${count} 条商业信号（0 抓取 / 0 LLM 消耗，needsDeploy=${needsDeploy}）。`
@@ -742,36 +736,9 @@ async function main() {
         process.exit(0);
       }
 
-      if (
-        skipIfUsNightSynced &&
-        hasCompletedUsNightSupplement({
-          dateKey: today,
-          selectedCount: count,
-          updatedAt: usNightCheckedAt,
-        })
-      ) {
-        const needsDeploy = !staticCaughtUp;
-        console.log(
-          `⏭️ [AI Founder Radar] 美西深夜补采幂等锁检测到今日 (${today}) 已完成补采核验（共 ${count} 条，0 抓取 / 0 LLM 消耗，needsDeploy=${needsDeploy}）。`
-        );
-        writeSyncOutcome({
-          dateKey: today,
-          previousDateKey,
-          contentChanged: false,
-          needsDeploy,
-          newlyDistilledCount: 0,
-          selectedCount: count,
-          updatedAt,
-          staticDeployedAt,
-        });
-        process.exit(0);
-      }
-
-      if (skipIfTodaySynced) {
-        console.log(
-          `🔄 [AI Founder Radar] 兜底调度检测到今日 (${today}) 尚未达到健康发刊线（当前 ${count} 条），自动触发补跑...`
-        );
-      }
+      console.log(
+        `🔄 [AI Founder Radar] 兜底调度检测到今日 (${today}) 尚未达到健康发刊线（当前 ${count} 条），自动触发补跑...`
+      );
     } catch (err) {
       console.warn(
         "⚠️ 检查 D1 今日同步状态失败，继续执行完整同步:",
@@ -849,9 +816,11 @@ async function main() {
   resetScannedCandidatesCount();
   const runStartedAtMs = Date.now();
   const runMode: SyncRunMode =
-    scheduleGate.isUsNightSupplement || skipIfUsNightSynced
+    syncPlan.isSupplementRun && !skipIfTodaySynced
       ? "supplement"
-      : process.env.GITHUB_EVENT_NAME === "schedule" || skipIfTodaySynced
+      : process.env.GITHUB_EVENT_NAME === "schedule" ||
+          skipIfTodaySynced ||
+          scheduleGate.isDailyPrimary
         ? "primary"
         : "manual";
 
@@ -1204,10 +1173,7 @@ async function main() {
   const nextUpdatedAt = contentChanged
     ? nowIso
     : existingTodayStat?.updated_at || nowIso;
-  const isUsNightWindow = Boolean(
-    scheduleGate.isUsNightSupplement || skipIfUsNightSynced
-  );
-  const nextUsNightCheckedAt = isUsNightWindow
+  const nextUsNightCheckedAt = scheduleGate.isDailyPrimary
     ? nowIso
     : (existingTodayStat?.us_night_checked_at ?? null);
   const existingStaticDeployedAt =
@@ -1223,7 +1189,7 @@ async function main() {
 
   // Orthogonal timestamps:
   // - `updated_at` advances ONLY when actual signal/summary content changes;
-  // - `us_night_checked_at` advances whenever 23:23 PT supplement completes (even if 0 new items);
+  // - `us_night_checked_at` records 23:30 PT primary window completion (kept schema-compatible);
   // - `static_deployed_at` is NEVER touched here (written only by `mark-static-deployed.ts` after `wrangler deploy`).
   await d1.run(
     `INSERT INTO daily_stats (

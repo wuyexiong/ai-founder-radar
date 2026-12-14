@@ -821,7 +821,7 @@ function buildReplyCtaDraft(
     lines.push(`詳細ビジネス分析：${replyUrl}`);
     lines.push(
       "",
-      "毎朝5分で TrustMRR / Product Hunt / Show HN / Reddit など海外8大ソースからリアルな収益事例と課題だけを厳選。"
+      "毎日5分で TrustMRR / Product Hunt / Show HN / Reddit など海外8大ソースからリアルな収益事例と課題だけを厳選。"
     );
     return lines.join("\n");
   }

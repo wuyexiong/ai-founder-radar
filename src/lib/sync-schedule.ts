@@ -1,13 +1,15 @@
-// Staggered +20m after Cloudflare Cron Trigger (`23 1,6,7,23 * * *`) to prevent concurrent runner collisions
-export const WINDOWED_RECONCILE_CRON = "43 0,1,2,6,7,23 * * *";
-export const CLOUDFLARE_PUBLISHER_CRON = "23 1,6,7,23 * * *";
-export const HOURLY_RECONCILE_CRON = "23 * * * *";
-export const MORNING_PRIMARY_CRON = "23 23 * * *";
-export const MORNING_BACKUP_CRON = "17 0 * * *";
-export const MORNING_LATE_BACKUP_CRON = "13 1 * * *";
-export const US_NIGHT_PDT_CRON = "33 6 * * *";
-export const US_NIGHT_PST_CRON = "33 7 * * *";
-export const MORNING_CATCHUP_BJT_HOURS = [8, 9, 10] as const;
+// Single daily full sync at 23:30 US Pacific (America/Los_Angeles, auto-DST:
+// UTC 06:30 in PDT / UTC 07:30 in PST = BJT 14:30 / 15:30, 31m before Product Hunt 00:01 PT reset).
+// Cloudflare Cron runs at `:30` (23:30 PT primary + 01:30 PT self-healing watchdog);
+// GitHub Actions failsafe runs staggered +20m at `:50` (23:50 PT primary + 00:50/01:50/02:50 PT recovery).
+export const CLOUDFLARE_PUBLISHER_CRON = "30 6,7,8,9 * * *";
+export const WINDOWED_RECONCILE_CRON = "50 6,7,8,9,10 * * *";
+export const HOURLY_RECONCILE_CRON = "30 * * * *";
+export const DAILY_PRIMARY_PDT_CRON = "30 6 * * *";
+export const DAILY_PRIMARY_PST_CRON = "30 7 * * *";
+export const DAILY_PRIMARY_PT_HOUR = 23;
+export const DAILY_WATCHDOG_PT_HOUR = 1;
+export const DAILY_CATCHUP_PT_HOURS = [0, 1, 2] as const;
 export const MIN_HEALTHY_DAILY_SIGNALS = 10;
 
 export function getShanghaiDateKey(date: Date = new Date()): string {
@@ -31,8 +33,8 @@ export interface ScheduleGateDecision {
   shouldRun: boolean;
   reason: string;
   usPacificOffsetHours: -7 | -8;
-  isUsNightSupplement: boolean;
-  isMorningBackup: boolean;
+  isDailyPrimary: boolean;
+  isDailyRecovery: boolean;
 }
 
 /**
@@ -57,44 +59,13 @@ export function getUsPacificUtcOffsetHours(date: Date = new Date()): -7 | -8 {
 }
 
 /**
- * Checks whether today's US late-night (23:xx America/Los_Angeles) incremental supplement
- * has already completed in `daily_stats`:
- * - In PDT (UTC-7), 23:00 PDT starts at 14:00 Asia/Shanghai;
- * - In PST (UTC-8), 23:00 PST starts at 15:00 Asia/Shanghai.
- * Used by both Cloudflare Worker Cron and GitHub Actions to guarantee 0 duplicate LLM runs.
- */
-export function hasCompletedUsNightSupplement(params: {
-  dateKey: string;
-  selectedCount: number;
-  updatedAt?: Date | string | null;
-  now?: Date;
-}): boolean {
-  if (params.selectedCount < MIN_HEALTHY_DAILY_SIGNALS || !params.updatedAt) {
-    return false;
-  }
-  const updatedDate =
-    params.updatedAt instanceof Date
-      ? params.updatedAt
-      : new Date(params.updatedAt);
-  if (Number.isNaN(updatedDate.getTime())) {
-    return false;
-  }
-  if (getShanghaiDateKey(updatedDate) !== params.dateKey) {
-    return false;
-  }
-  const usOffset = getUsPacificUtcOffsetHours(params.now ?? new Date());
-  const windowStartBjtHour = usOffset === -7 ? 14 : 15;
-  return getZonedHour("Asia/Shanghai", updatedDate) >= windowStartBjtHour;
-}
-
-/**
  * Evaluates whether a scheduled GitHub Actions cron invocation should run:
- * - Supports hourly state-reconciliation (`23 * * * *`) with strict quota protection:
- *   1) 07:xx Asia/Shanghai -> primary morning edition
- *   2) 23:xx America/Los_Angeles -> US late-night incremental supplement (auto-DST)
- *   3) 08/09/10 Asia/Shanghai -> bounded morning self-healing catch-up (skips if site/DB already live)
- *   4) All other hours -> 0-cost immediate skip
- * - Also preserves deterministic evaluation for explicit legacy cron slots.
+ * - Single daily full collection anchored to 23:30–23:50 America/Los_Angeles (auto-DST),
+ *   aligned with Product Hunt's 00:01 PT daily reset and full US coast-to-coast day close:
+ *   1) 23:xx America/Los_Angeles -> daily primary full sync (skips if site already live)
+ *   2) 00/01/02 America/Los_Angeles -> bounded self-healing catch-up (skips if site/DB already live)
+ *   3) All other hours (including DST-inactive UTC slots) -> 0-cost immediate skip
+ * - Also preserves deterministic evaluation for explicit PDT/PST cron slots.
  */
 export function evaluateScheduleGate(params: {
   eventName?: string;
@@ -109,13 +80,19 @@ export function evaluateScheduleGate(params: {
   const usPacificOffsetHours = getUsPacificUtcOffsetHours(now);
 
   if (eventName === "schedule") {
+    const ptHour = getZonedHour("America/Los_Angeles", now);
+
     if (params.gateApproved) {
+      const isDailyPrimary = ptHour === DAILY_PRIMARY_PT_HOUR;
+      const isDailyRecovery = (
+        DAILY_CATCHUP_PT_HOURS as readonly number[]
+      ).includes(ptHour);
       return {
         shouldRun: true,
-        reason: `已通过前置门禁放行 (${scheduleCron || HOURLY_RECONCILE_CRON})`,
+        reason: `已通过前置门禁放行 (${scheduleCron || WINDOWED_RECONCILE_CRON})`,
         usPacificOffsetHours,
-        isUsNightSupplement: getZonedHour("America/Los_Angeles", now) === 23,
-        isMorningBackup: false,
+        isDailyPrimary,
+        isDailyRecovery,
       };
     }
 
@@ -124,110 +101,94 @@ export function evaluateScheduleGate(params: {
       scheduleCron === HOURLY_RECONCILE_CRON
     ) {
       const bjtHour = getZonedHour("Asia/Shanghai", now);
-      const ptHour = getZonedHour("America/Los_Angeles", now);
+      const slotMinute = scheduleCron === WINDOWED_RECONCILE_CRON ? "50" : "30";
 
-      if (bjtHour === 7) {
-        return {
-          shouldRun: true,
-          reason: "命中早盘主发刊窗口 (BJT 07:23)",
-          usPacificOffsetHours,
-          isUsNightSupplement: false,
-          isMorningBackup: false,
-        };
-      }
-
-      if (ptHour === 23) {
-        return {
-          shouldRun: true,
-          reason: `命中美西深夜收官增量补采窗口 (23:23 PT, UTC${usPacificOffsetHours})`,
-          usPacificOffsetHours,
-          isUsNightSupplement: true,
-          isMorningBackup: false,
-        };
-      }
-
-      if (
-        (MORNING_CATCHUP_BJT_HOURS as readonly number[]).includes(bjtHour)
-      ) {
+      if (ptHour === DAILY_PRIMARY_PT_HOUR) {
         if (params.alreadyLiveOnSite) {
           return {
             shouldRun: false,
-            reason: `线上今日归档已就绪 (BJT ${bjtHour}:23)，0 消耗直接跳过`,
+            reason: `线上今日归档已就绪 (23:${slotMinute} PT / BJT ${bjtHour}:${slotMinute})，0 消耗直接跳过`,
             usPacificOffsetHours,
-            isUsNightSupplement: false,
-            isMorningBackup: true,
+            isDailyPrimary: true,
+            isDailyRecovery: false,
           };
         }
         return {
           shouldRun: true,
-          reason: `命中早盘自愈兜底窗口 (BJT ${bjtHour}:23)，启动幂等补跑检查`,
+          reason: `命中美西收官全量主发刊窗口 (23:${slotMinute} PT, UTC${usPacificOffsetHours} / BJT ${bjtHour}:${slotMinute})`,
           usPacificOffsetHours,
-          isUsNightSupplement: false,
-          isMorningBackup: true,
+          isDailyPrimary: true,
+          isDailyRecovery: false,
+        };
+      }
+
+      if ((DAILY_CATCHUP_PT_HOURS as readonly number[]).includes(ptHour)) {
+        if (params.alreadyLiveOnSite) {
+          return {
+            shouldRun: false,
+            reason: `线上今日归档已就绪 (PT ${ptHour}:${slotMinute} / BJT ${bjtHour}:${slotMinute})，0 消耗直接跳过`,
+            usPacificOffsetHours,
+            isDailyPrimary: false,
+            isDailyRecovery: true,
+          };
+        }
+        return {
+          shouldRun: true,
+          reason: `命中美西收官自愈兜底窗口 (PT ${ptHour}:${slotMinute} / BJT ${bjtHour}:${slotMinute})，启动幂等补跑检查`,
+          usPacificOffsetHours,
+          isDailyPrimary: false,
+          isDailyRecovery: true,
         };
       }
 
       return {
         shouldRun: false,
-        reason: `非发刊静默小时 (BJT ${bjtHour}:23, PT ${ptHour}:23)，0 消耗跳过`,
+        reason: `非发刊静默小时 (PT ${ptHour}:${slotMinute}, BJT ${bjtHour}:${slotMinute})，0 消耗跳过`,
         usPacificOffsetHours,
-        isUsNightSupplement: false,
-        isMorningBackup: false,
+        isDailyPrimary: false,
+        isDailyRecovery: false,
       };
     }
 
-    if (scheduleCron === US_NIGHT_PDT_CRON) {
+    if (scheduleCron === DAILY_PRIMARY_PDT_CRON) {
       if (usPacificOffsetHours === -7) {
         return {
           shouldRun: true,
           reason:
-            "美西当前为夏令时 (PDT, UTC-7)，执行 23:33 PT 深夜全量增量补采",
+            "美西当前为夏令时 (PDT, UTC-7)，执行 23:30 PT 每日全量主采集",
           usPacificOffsetHours,
-          isUsNightSupplement: true,
-          isMorningBackup: false,
+          isDailyPrimary: true,
+          isDailyRecovery: false,
         };
       }
       return {
         shouldRun: false,
         reason:
-          "美西当前为冬令时 (PST, UTC-8)，跳过夏令时槽位 (33 6 * * *)，交由 33 7 * * * 执行",
+          "美西当前为冬令时 (PST, UTC-8)，跳过夏令时槽位 (30 6 * * *)，交由 30 7 * * * 执行",
         usPacificOffsetHours,
-        isUsNightSupplement: true,
-        isMorningBackup: false,
+        isDailyPrimary: false,
+        isDailyRecovery: false,
       };
     }
 
-    if (scheduleCron === US_NIGHT_PST_CRON) {
+    if (scheduleCron === DAILY_PRIMARY_PST_CRON) {
       if (usPacificOffsetHours === -8) {
         return {
           shouldRun: true,
           reason:
-            "美西当前为冬令时 (PST, UTC-8)，执行 23:33 PT 深夜全量增量补采",
+            "美西当前为冬令时 (PST, UTC-8)，执行 23:30 PT 每日全量主采集",
           usPacificOffsetHours,
-          isUsNightSupplement: true,
-          isMorningBackup: false,
+          isDailyPrimary: true,
+          isDailyRecovery: false,
         };
       }
       return {
         shouldRun: false,
         reason:
-          "美西当前为夏令时 (PDT, UTC-7)，已由 33 6 * * * 完成补采，跳过冬令时槽位 (33 7 * * *)",
+          "美西当前为夏令时 (PDT, UTC-7)，已由 30 6 * * * 完成采集，跳过冬令时槽位 (30 7 * * *)",
         usPacificOffsetHours,
-        isUsNightSupplement: true,
-        isMorningBackup: false,
-      };
-    }
-
-    if (
-      scheduleCron === MORNING_BACKUP_CRON ||
-      scheduleCron === MORNING_LATE_BACKUP_CRON
-    ) {
-      return {
-        shouldRun: true,
-        reason: `早盘兜底防丢包调度 (${scheduleCron})`,
-        usPacificOffsetHours,
-        isUsNightSupplement: false,
-        isMorningBackup: true,
+        isDailyPrimary: false,
+        isDailyRecovery: false,
       };
     }
   }
@@ -236,11 +197,11 @@ export function evaluateScheduleGate(params: {
     shouldRun: true,
     reason:
       eventName === "schedule"
-        ? `常规主调度 (${scheduleCron || HOURLY_RECONCILE_CRON})`
+        ? `常规主调度 (${scheduleCron || WINDOWED_RECONCILE_CRON})`
         : "手动或本地直接触发同步",
     usPacificOffsetHours,
-    isUsNightSupplement: false,
-    isMorningBackup: false,
+    isDailyPrimary: false,
+    isDailyRecovery: false,
   };
 }
 

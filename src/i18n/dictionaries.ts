@@ -467,10 +467,10 @@ const EN_DICT: Dictionary = {
     ],
     newsletterTitle: "5-Minute Daily Indie Digest",
     newsletterDesc:
-      "Get the top 5 verified Micro-SaaS launches & MRR breakdowns in your inbox at 8 AM.",
-    newsletterSuccess: "✓ Subscribed! You're on the daily 8 AM founder list.",
+      "Get the top 5 verified Micro-SaaS launches & MRR breakdowns right after each daily 23:30 PT sync.",
+    newsletterSuccess: "✓ Subscribed! You're on the daily founder digest list.",
     newsletterCheckInbox:
-      "📬 Almost there! Click the confirmation link sent to your inbox to activate your 8 AM digest.",
+      "📬 Almost there! Click the confirmation link sent to your inbox to activate your daily digest.",
     newsletterPendingMailer:
       "✓ You're on the early-access list! We'll send a verification email as soon as daily mail delivery opens — follow via RSS right now for zero delay.",
     newsletterRssCta: "Subscribe via RSS Feed ↗",
@@ -798,21 +798,22 @@ const ZH_DICT: Dictionary = {
       },
       {
         name: "Resend",
-        tagline: "用 React 组件发送高颜值注册验证与每日早报邮件",
+        tagline: "用 React 组件发送高颜值注册验证与每日日报邮件",
         category: "邮件服务",
         freeTierNote: "3,000封/月免费",
         url: "https://resend.com?utm_source=radar.aibuildon.com&utm_medium=sidebar&utm_campaign=indie_stack",
       },
     ],
-    newsletterTitle: "订阅每日 5 分钟出海搞钱早报",
-    newsletterDesc: "每天早 8 点推送当日 Top 5 验证过的海外新产品与 MRR 案例。",
-    newsletterSuccess: "✓ 订阅成功！你的邮箱已加入每日早 8 点精选推送名单。",
+    newsletterTitle: "订阅每日 5 分钟出海搞钱日报",
+    newsletterDesc:
+      "每天美西 23:30（北京时间 14:30/15:30）收官更新后，推送当日完整 Top 5 海外新产品与 MRR 案例。",
+    newsletterSuccess: "✓ 订阅成功！你的邮箱已加入每日精选推送名单。",
     newsletterCheckInbox:
-      "📬 请前往邮箱点击确认链接完成激活（未确认前不会向你发送早报）。",
+      "📬 请前往邮箱点击确认链接完成激活（未确认前不会向你发送日报）。",
     newsletterPendingMailer:
-      "✓ 已加入邮件早报优先候补名单！正式发信开通时将向你发送确认邮件，当前推荐直接订阅 RSS 零延迟获取更新。",
+      "✓ 已加入邮件日报优先候补名单！正式发信开通时将向你发送确认邮件，当前推荐直接订阅 RSS 零延迟获取更新。",
     newsletterRssCta: "立即通过 RSS 订阅 ↗",
-    newsletterAlready: "✓ 该邮箱已在每日早报订阅名单中。",
+    newsletterAlready: "✓ 该邮箱已在每日日报订阅名单中。",
     newsletterSubmitting: "提交中...",
     newsletterRateLimited: "当前网络提交过于频繁，请等待 10 分钟后再试。",
     newsletterError: "订阅失败，请检查邮箱格式或稍后重试。",
@@ -1131,21 +1132,22 @@ const ZH_TW_DICT: Dictionary = {
       },
       {
         name: "Resend",
-        tagline: "用 React 元件發送高質感註冊驗證與每日早報信件",
+        tagline: "用 React 元件發送高質感註冊驗證與每日電子報信件",
         category: "郵件服務",
         freeTierNote: "3,000 封/月免費",
         url: "https://resend.com?utm_source=radar.aibuildon.com&utm_medium=sidebar&utm_campaign=indie_stack",
       },
     ],
-    newsletterTitle: "訂閱每日 5 分鐘出海變現早報",
-    newsletterDesc: "每天早上 8 點推送當日 Top 5 驗證過的海外新產品與 MRR 案例。",
-    newsletterSuccess: "✓ 訂閱成功！你的信箱已加入每日早 8 點精選推送名單。",
+    newsletterTitle: "訂閱每日 5 分鐘出海變現日報",
+    newsletterDesc:
+      "每天美西 23:30（台北時間 14:30/15:30）收官更新後，推送當日完整 Top 5 海外新產品與 MRR 案例。",
+    newsletterSuccess: "✓ 訂閱成功！你的信箱已加入每日精選推送名單。",
     newsletterCheckInbox:
-      "📬 請前往信箱點擊確認連結完成啟用（未確認前不會向你發送早報）。",
+      "📬 請前往信箱點擊確認連結完成啟用（未確認前不會向你發送電子報）。",
     newsletterPendingMailer:
       "✓ 已加入電子報優先候補名單！正式發信開通時將寄送確認信，目前推薦直接訂閱 RSS 零延遲接收更新。",
     newsletterRssCta: "立即透過 RSS 訂閱 ↗",
-    newsletterAlready: "✓ 此信箱已在每日早報訂閱名單中。",
+    newsletterAlready: "✓ 此信箱已在每日電子報訂閱名單中。",
     newsletterSubmitting: "送出中...",
     newsletterRateLimited: "目前網路送出過於頻繁，請等待 10 分鐘後再試。",
     newsletterError: "訂閱失敗，請檢查信箱格式或稍後再試。",
@@ -1472,8 +1474,8 @@ const JA_DICT: Dictionary = {
     ],
     newsletterTitle: "毎日5分の海外個人開発メルマガ",
     newsletterDesc:
-      "毎朝8時に厳選された海外Micro-SaaS事例＆MRRデータを5件お届けします。",
-    newsletterSuccess: "✓ 購読登録が完了しました！毎朝8時の配信リストに追加されました。",
+      "毎日 23:30 PT（日本時間 15:30/16:30）の全量更新後に、厳選された海外Micro-SaaS事例＆MRRデータを5件お届けします。",
+    newsletterSuccess: "✓ 購読登録が完了しました！日刊ダイジェストの配信リストに追加されました。",
     newsletterCheckInbox:
       "📬 確認メールを送信しました。受信トレイ内の確認リンクをクリックして配信を有効化してください。",
     newsletterPendingMailer:

@@ -2,11 +2,12 @@ name: Daily AI Founder Radar Sync
 
 on:
   schedule:
-    # 精准收敛为每日 6 个错峰兜底发刊窗口（滞后 Cloudflare Cron `:23` 20 分钟，彻底避免并发撞车与空跑）：
-    # - UTC 23:43 -> 北京时间 07:43：早盘兜底巡检（Cloudflare 07:23 已上线则 0.5s 零克隆秒退，否则接管采集部署）；
-    # - UTC 00:43 / 01:43 / 02:43 -> 北京时间 08:43 / 09:43 / 10:43：Checkout 前 0.5s 校验静态首页 /en 的 data-active-date，漏发或未部署静态页时自动补发；
-    # - UTC 06:43 / 07:43 -> 美西时间 23:43 PT（自动覆盖夏令时 PDT 与冬令时 PST）：美西深夜收官增量补采兜底（D1 晚间幂等锁保护，0 新增自动跳过部署）。
-    - cron: '43 0,1,2,6,7,23 * * *'
+    # 精准收敛为每日 5 个美西收官错峰兜底窗口（滞后 Cloudflare Cron `:30` 20 分钟，彻底避免并发撞车与空跑）：
+    # - UTC 06:50 / 07:50 -> 命中美西时间 23:50 PT（自动适配夏令时 PDT 与冬令时 PST，对应北京时间 14:50 / 15:50）：
+    #   每日全量主发刊兜底（Cloudflare 23:30 PT 已上线则 0.5s 零克隆秒退，否则在 Product Hunt 00:01 PT 换榜前接管采集部署）；
+    # - 命中美西 00:50 / 01:50 / 02:50 PT 的窗口：
+    #   Checkout 前 0.5s 校验静态首页 /en 的 data-active-date，漏发或未部署静态页时自动补发；其余非匹配夏/冬令时静默小时 0 消耗跳过。
+    - cron: '50 6,7,8,9,10 * * *'
   workflow_dispatch:
     inputs:
       reconcile_only:
@@ -15,7 +16,7 @@ on:
         default: 'false'
         type: string
       sync_mode:
-        description: 'Dispatch mode: manual | morning_primary | morning_recovery | us_night_supplement'
+        description: 'Dispatch mode: manual | daily_primary | daily_recovery'
         required: false
         default: 'manual'
         type: string
@@ -57,74 +58,51 @@ jobs:
             fi
             echo "run_sync=false" >> "$GITHUB_OUTPUT"
             echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
-            echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           if [ "$EVENT_NAME" != "schedule" ]; then
-            if [ "$MODE" = "morning_primary" ] || [ "$MODE" = "morning_recovery" ]; then
-              echo "▶️ Cloudflare Cron 准点派发 (${MODE})，开启 D1 早盘幂等锁放行执行。"
+            if [ "$MODE" = "daily_primary" ] || [ "$MODE" = "daily_recovery" ] || [ "$MODE" = "morning_primary" ] || [ "$MODE" = "morning_recovery" ]; then
+              echo "▶️ Cloudflare Cron 准点派发 (${MODE})，开启 D1 当日幂等锁放行执行。"
               echo "run_sync=true" >> "$GITHUB_OUTPUT"
               echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
-              echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if [ "$MODE" = "us_night_supplement" ]; then
-              echo "🌙 Cloudflare Cron 准点派发美西深夜补采 (${MODE})，开启晚间幂等锁放行执行。"
-              echo "run_sync=true" >> "$GITHUB_OUTPUT"
-              echo "skip_if_synced=false" >> "$GITHUB_OUTPUT"
-              echo "skip_if_us_night_synced=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "▶️ 手动/API 触发 (${EVENT_NAME}, mode=${MODE})，放行执行同步。"
             echo "run_sync=true" >> "$GITHUB_OUTPUT"
             echo "skip_if_synced=false" >> "$GITHUB_OUTPUT"
-            echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$BJT_HOUR" -eq 7 ]; then
-            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/en" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "data-active-date=\"${BJT_DATE}\""; then
-              echo "✅ 线上静态首页 (${SITE_URL}/en) 已由 Cloudflare Cron 准点上线今日 (${BJT_DATE}) 发刊，0 克隆 / 0 Token 秒退。"
-              echo "run_sync=false" >> "$GITHUB_OUTPUT"
-              echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
-              echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "🌅 命中早盘主发刊兜底窗口 (BJT 07:43)，开启 D1 幂等锁放行执行同步。"
-            echo "run_sync=true" >> "$GITHUB_OUTPUT"
-            echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
-            echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           if [ "$PT_HOUR" -eq 23 ]; then
-            echo "🌙 命中美西深夜收官增量补采兜底窗口 (23:43 PT, ${PT_OFFSET})，开启晚间幂等锁放行增量同步。"
+            if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/en" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "data-active-date=\"${BJT_DATE}\""; then
+              echo "✅ 线上静态首页 (${SITE_URL}/en) 已由 Cloudflare Cron (23:30 PT) 准点上线今日 (${BJT_DATE}) 发刊，0 克隆 / 0 Token 秒退。"
+              echo "run_sync=false" >> "$GITHUB_OUTPUT"
+              echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "🌙 命中美西收官主发刊兜底窗口 (23:50 PT, ${PT_OFFSET} / BJT ${BJT_HOUR}:50)，开启 D1 幂等锁放行执行全量同步。"
             echo "run_sync=true" >> "$GITHUB_OUTPUT"
-            echo "skip_if_synced=false" >> "$GITHUB_OUTPUT"
-            echo "skip_if_us_night_synced=true" >> "$GITHUB_OUTPUT"
+            echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          if [ "$BJT_HOUR" -eq 8 ] || [ "$BJT_HOUR" -eq 9 ] || [ "$BJT_HOUR" -eq 10 ]; then
+          if [ "$PT_HOUR" -eq 0 ] || [ "$PT_HOUR" -eq 1 ] || [ "$PT_HOUR" -eq 2 ]; then
             if BODY=$(curl -fsS --retry 2 --max-time 10 "${SITE_URL}/en" 2>/dev/null) && printf '%s' "$BODY" | grep -qF "data-active-date=\"${BJT_DATE}\""; then
               echo "✅ 线上静态首页 (${SITE_URL}/en) 已上线今日 (${BJT_DATE}) 发刊，0 克隆 / 0 Token 秒退。"
               echo "run_sync=false" >> "$GITHUB_OUTPUT"
               echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
-              echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "🔄 巡检发现线上静态首页尚未上线今日 (${BJT_DATE}) 发刊，自动触发自愈兜底补跑（开启 D1 幂等锁保护）！"
+            echo "🔄 巡检发现线上静态首页尚未上线今日 (${BJT_DATE}) 发刊 (PT ${PT_HOUR}:50 / BJT ${BJT_HOUR}:50)，自动触发自愈兜底补跑（开启 D1 幂等锁保护）！"
             echo "run_sync=true" >> "$GITHUB_OUTPUT"
             echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
-            echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "⏭️ 当前处于非发刊静默窗口 (BJT ${BJT_HOUR}:00, PT ${PT_HOUR}:00)，0 消耗直接跳过。"
+          echo "⏭️ 当前处于非发刊静默窗口 (PT ${PT_HOUR}:50, ${PT_OFFSET} / BJT ${BJT_HOUR}:50)，0 消耗直接跳过。"
           echo "run_sync=false" >> "$GITHUB_OUTPUT"
           echo "skip_if_synced=true" >> "$GITHUB_OUTPUT"
-          echo "skip_if_us_night_synced=false" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository
         if: steps.schedule_gate.outputs.run_sync == 'true'
@@ -162,7 +140,6 @@ jobs:
           GITHUB_SCHEDULE_CRON: ${{ github.event.schedule }}
           GITHUB_GATE_APPROVED: ${{ steps.schedule_gate.outputs.run_sync }}
           SKIP_IF_TODAY_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_synced }}
-          SKIP_IF_US_NIGHT_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_us_night_synced }}
         run: |
           npm run radar:sync
           if [ -f ".cache/sync-outcome.json" ]; then
