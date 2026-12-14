@@ -199,12 +199,18 @@ const APPSTORE_PREFIX_MAP: Array<{
 
 const HAS_CJK_RE = /[\u4e00-\u9fff]/;
 
-export function localizeSourceSublabel(
-  rawSublabel: string | undefined | null,
+const CROSS_VERIFY_SEGMENT_RE =
+  /^(\+[A-Za-z0-9/ ]+?)\s*(?:交叉验证|交叉驗證|Cross-verified|クロス検証)$/i;
+
+const MILESTONE_SEGMENT_RE =
+  /^(?:增长里程碑|成長里程碑|Growth Milestone|成長マイルストーン)$/i;
+
+function localizeSublabelSegment(
+  segment: string,
   locale: Locale,
   fallbackTwConvert?: (text: string) => string
 ): string {
-  const trimmed = (rawSublabel ?? "").trim();
+  const trimmed = segment.trim();
   if (!trimmed) return "";
 
   const exact = EXACT_SUBLABEL_MAP[trimmed];
@@ -220,9 +226,56 @@ export function localizeSourceSublabel(
     }
   }
 
+  const crossMatch = trimmed.match(CROSS_VERIFY_SEGMENT_RE);
+  if (crossMatch?.[1]) {
+    const prefix = crossMatch[1].trim();
+    switch (locale) {
+      case "en":
+        return `${prefix} Cross-verified`;
+      case "zh":
+        return `${prefix} 交叉验证`;
+      case "zh-TW":
+        return `${prefix} 交叉驗證`;
+      case "ja":
+        return `${prefix} クロス検証`;
+    }
+  }
+
+  if (MILESTONE_SEGMENT_RE.test(trimmed)) {
+    switch (locale) {
+      case "en":
+        return "Growth Milestone";
+      case "zh":
+        return "增长里程碑";
+      case "zh-TW":
+        return "成長里程碑";
+      case "ja":
+        return "成長マイルストーン";
+    }
+  }
+
   if (locale === "zh-TW" && fallbackTwConvert && HAS_CJK_RE.test(trimmed)) {
     return fallbackTwConvert(trimmed);
   }
 
   return trimmed;
+}
+
+export function localizeSourceSublabel(
+  rawSublabel: string | undefined | null,
+  locale: Locale,
+  fallbackTwConvert?: (text: string) => string
+): string {
+  const trimmed = (rawSublabel ?? "").trim();
+  if (!trimmed) return "";
+
+  if (trimmed.includes(" · ")) {
+    const parts = trimmed
+      .split(" · ")
+      .map((part) => localizeSublabelSegment(part, locale, fallbackTwConvert))
+      .filter(Boolean);
+    return parts.join(" · ");
+  }
+
+  return localizeSublabelSegment(trimmed, locale, fallbackTwConvert);
 }

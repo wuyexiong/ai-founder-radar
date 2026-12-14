@@ -30,6 +30,12 @@ import {
   resetScannedCandidatesCount,
 } from "../src/lib/collectors/sources";
 import {
+  canonicalizeUrl,
+  MILESTONE_ELIGIBLE_PLATFORMS,
+  resolveCandidatesWithHistory,
+  type HistoricalSignalMatch,
+} from "../src/lib/collectors/url-canonical";
+import {
   buildHubStatsRefreshStatements,
   buildSignalUpsertStatements,
   executeGroupedStatementsInBatches,
@@ -756,7 +762,9 @@ async function main() {
   );
 
   const historicalUrls = new Set<string>();
+  const recentWindowHistory: HistoricalSignalMatch[] = [];
   const todayExistingByUrl = new Map<string, SignalItem>();
+  const todayExistingMatches: HistoricalSignalMatch[] = [];
   let existingTodayStat: D1DailyStatRow | undefined;
 
   if (d1) {
@@ -765,10 +773,23 @@ async function main() {
         new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
       );
       const [recentUrlRes, todayRowsRes, todayStatRow] = await Promise.all([
-        d1.query<{ source_url: string; date_key: string }>(
-          `SELECT source_url, date_key
+        d1.query<{
+          id: string;
+          date_key: string;
+          source_platform: string;
+          source_sublabel: string;
+          source_url: string;
+          metrics_badge: string;
+          score: number;
+          product_url: string | null;
+        }>(
+          `SELECT
+             id, date_key, source_platform, source_sublabel, source_url,
+             metrics_badge, score,
+             json_extract(translations_json, '$._meta.productUrl') AS product_url
            FROM signal_items
-           WHERE date_key >= ?1`,
+           WHERE date_key >= ?1
+           ORDER BY date_key DESC, score DESC`,
           [thirtyDaysAgoDateKey]
         ),
         d1.query<D1SignalRow>(
@@ -786,11 +807,34 @@ async function main() {
       for (const row of recentUrlRes.results) {
         if (row.date_key !== today) {
           historicalUrls.add(row.source_url);
+          const canon = canonicalizeUrl(row.source_url);
+          if (canon) historicalUrls.add(canon);
+          recentWindowHistory.push({
+            id: row.id,
+            dateKey: row.date_key,
+            sourcePlatform: row.source_platform as SourcePlatform,
+            sourceSublabel: row.source_sublabel,
+            sourceUrl: row.source_url,
+            productUrl: row.product_url,
+            metricsBadge: row.metrics_badge,
+            score: Number(row.score),
+          });
         }
       }
 
       for (const row of todayRowsRes.results) {
-        todayExistingByUrl.set(row.source_url, mapD1RowToSignalItem(row));
+        const mapped = mapD1RowToSignalItem(row);
+        todayExistingByUrl.set(row.source_url, mapped);
+        todayExistingMatches.push({
+          id: row.id,
+          dateKey: row.date_key,
+          sourcePlatform: row.source_platform as SourcePlatform,
+          sourceSublabel: row.source_sublabel,
+          sourceUrl: row.source_url,
+          productUrl: mapped.translations?._meta?.productUrl ?? null,
+          metricsBadge: row.metrics_badge,
+          score: Number(row.score),
+        });
       }
     } catch (err) {
       console.warn("⚠️ 读取 D1 已存在 URL 缓存时跳过:", formatSafeError(err));
@@ -902,31 +946,134 @@ async function main() {
   );
 
   const deduped = interleaveCandidateStreams(rawStreams, quotas.interleaveMax);
+  const olderHistoricalMatches: HistoricalSignalMatch[] = [];
+
   if (d1 && deduped.length > 0) {
-    const uncheckedUrls = Array.from(
-      new Set(
-        deduped
-          .map((d) => d.url)
-          .filter((u) => !todayExistingByUrl.has(u) && !historicalUrls.has(u))
-      )
-    );
+    type OlderMatchRow = {
+      id: string;
+      date_key: string;
+      source_platform: string;
+      source_sublabel: string;
+      source_url: string;
+      metrics_badge: string;
+      score: number;
+      product_url: string | null;
+    };
+
+    const candidateUrlSet = new Set<string>();
+    const milestonePrefixBases = new Set<string>();
+
+    for (const cand of deduped) {
+      const rawUrl = cand.url;
+      const canonUrl = canonicalizeUrl(rawUrl);
+      if (rawUrl && !todayExistingByUrl.has(rawUrl) && !historicalUrls.has(rawUrl)) {
+        candidateUrlSet.add(rawUrl);
+      }
+      if (
+        canonUrl &&
+        !todayExistingByUrl.has(canonUrl) &&
+        !historicalUrls.has(canonUrl)
+      ) {
+        candidateUrlSet.add(canonUrl);
+        candidateUrlSet.add(`${canonUrl}/`);
+      }
+      if (
+        MILESTONE_ELIGIBLE_PLATFORMS.has(cand.sourcePlatform) &&
+        canonUrl &&
+        !historicalUrls.has(canonUrl)
+      ) {
+        milestonePrefixBases.add(canonUrl);
+      }
+    }
+
+    const seenHistoricalIds = new Set<string>();
+    const pushOlderRow = (row: OlderMatchRow) => {
+      if (row.date_key === today || seenHistoricalIds.has(row.id)) return;
+      seenHistoricalIds.add(row.id);
+      olderHistoricalMatches.push({
+        id: row.id,
+        dateKey: row.date_key,
+        sourcePlatform: row.source_platform as SourcePlatform,
+        sourceSublabel: row.source_sublabel,
+        sourceUrl: row.source_url,
+        productUrl: row.product_url,
+        metricsBadge: row.metrics_badge,
+        score: Number(row.score),
+      });
+    };
+
+    const uncheckedUrls = Array.from(candidateUrlSet);
     // Chunk IN queries strictly <= 80 bound params to honor D1's <= 100 parameter limit
     const chunkSize = 80;
     for (let offset = 0; offset < uncheckedUrls.length; offset += chunkSize) {
       const slice = uncheckedUrls.slice(offset, offset + chunkSize);
       const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
       try {
-        const olderRes = await d1.query<{ source_url: string }>(
-          `SELECT source_url FROM signal_items WHERE source_url IN (${placeholders})`,
+        const olderRes = await d1.query<OlderMatchRow>(
+          `SELECT
+             id, date_key, source_platform, source_sublabel, source_url,
+             metrics_badge, score,
+             json_extract(translations_json, '$._meta.productUrl') AS product_url
+           FROM signal_items
+           WHERE source_url IN (${placeholders})`,
           slice
         );
         for (const row of olderRes.results) {
-          historicalUrls.add(row.source_url);
+          pushOlderRow(row);
         }
       } catch (err) {
         console.warn("⚠️ D1 历史 URL 精确查重跳过:", formatSafeError(err));
       }
     }
+
+    // Indexed range lookup (`signal_items_source_url_idx`) for prior `#milestone-*` entries
+    // on TrustMRR / Acquire / App Store candidates (<= 40 statements per d1.batch)
+    const prefixList = Array.from(milestonePrefixBases);
+    const batchChunk = 35;
+    for (let offset = 0; offset < prefixList.length; offset += batchChunk) {
+      const slice = prefixList.slice(offset, offset + batchChunk);
+      try {
+        const batchResults = await d1.batch<OlderMatchRow>(
+          slice.map((base) => ({
+            sql: `SELECT
+                    id, date_key, source_platform, source_sublabel, source_url,
+                    metrics_badge, score,
+                    json_extract(translations_json, '$._meta.productUrl') AS product_url
+                  FROM signal_items
+                  WHERE source_url >= ?1 AND source_url < ?2
+                  ORDER BY date_key DESC
+                  LIMIT 3`,
+            params: [`${base}#milestone-`, `${base}#milestone-\uffff`],
+          }))
+        );
+        for (const res of batchResults) {
+          for (const row of res.results) {
+            pushOlderRow(row);
+          }
+        }
+      } catch (err) {
+        console.warn("⚠️ D1 历史里程碑索引查重跳过:", formatSafeError(err));
+      }
+    }
+  }
+
+  const candidatePlan = resolveCandidatesWithHistory({
+    candidates: deduped,
+    todayDateKey: today,
+    todayExisting: todayExistingMatches,
+    recentWindowHistory,
+    olderHistoricalMatches,
+  });
+
+  if (
+    candidatePlan.stats.crossSourceMergedGroups > 0 ||
+    candidatePlan.stats.recentCrossSourceSkipped > 0 ||
+    candidatePlan.stats.milestoneReentries > 0
+  ) {
+    console.log(
+      `🔗 [跨源归并与里程碑引擎] 候选 ${candidatePlan.stats.inputCount} -> 批内合并 ${candidatePlan.stats.batchMergedCount}` +
+        `（跨源合并组=${candidatePlan.stats.crossSourceMergedGroups}, 近3日跨源防刷屏=${candidatePlan.stats.recentCrossSourceSkipped}, 30天增长里程碑重入榜=${candidatePlan.stats.milestoneReentries}）`
+    );
   }
 
   const newlyDistilled: SignalItem[] = [];
@@ -968,42 +1115,54 @@ async function main() {
     process.exit(1);
   }
 
-  for (let i = 0; i < deduped.length; i++) {
-    const raw = deduped[i]!;
-    const cachedToday = todayExistingByUrl.get(raw.url);
-    if (cachedToday) {
-      console.log(
-        `  ↺ [${i + 1}/${deduped.length}] 复用今日已入库记录 (${raw.sourcePlatform}): ${cachedToday.titleZh.slice(0, 38)}`
-      );
-      continue;
-    }
-    if (historicalUrls.has(raw.url)) {
-      console.log(
-        `  ↺ [${i + 1}/${deduped.length}] 命中 >90 天历史去重池，跳过 LLM (${raw.sourcePlatform}): ${raw.title.slice(0, 38)}`
-      );
-      continue;
-    }
+  for (const skip of candidatePlan.skipped) {
+    const label =
+      skip.reason === "today_existing"
+        ? "复用今日已入库记录"
+        : skip.reason === "recent_3d_cross_source"
+          ? "近3日跨源同产品已收录，跳过 LLM"
+          : skip.reason === "recent_30d_duplicate"
+            ? "近30日去重池已存在，跳过 LLM"
+            : "历史去重池已存在（未达里程碑跃升），跳过 LLM";
+    console.log(
+      `  ↺ ${label} (${skip.sourcePlatform}): ${skip.title.slice(0, 38)}`
+    );
+  }
+
+  for (let i = 0; i < candidatePlan.toDistill.length; i++) {
+    const entry = candidatePlan.toDistill[i]!;
+    const raw = entry.item;
 
     llmAttempted++;
     const { item, usedLlm } = await distillRawItem(raw, today, llmCallIndex++);
     if (!usedLlm) {
       llmFailed++;
       console.warn(
-        `  ⚠️ [${i + 1}/${deduped.length}] LLM 提炼失败，拒绝写入未提炼占位数据: ${raw.title.slice(0, 42)}`
+        `  ⚠️ [${i + 1}/${candidatePlan.toDistill.length}] LLM 提炼失败，拒绝写入未提炼占位数据: ${raw.title.slice(0, 42)}`
       );
       continue;
     }
 
     if (item.score < 6.3) {
       console.log(
-        `  ⊘ [${i + 1}/${deduped.length}] 低分玩具/水贴已过滤 (${item.score.toFixed(1)}): ${raw.title.slice(0, 42)}`
+        `  ⊘ [${i + 1}/${candidatePlan.toDistill.length}] 低分玩具/水贴已过滤 (${item.score.toFixed(1)}): ${raw.title.slice(0, 42)}`
       );
       continue;
     }
 
+    if (entry.scoreBoost > 0) {
+      item.score = Math.min(10, Number((item.score + entry.scoreBoost).toFixed(1)));
+      item.isTopPick = item.score >= 8.5;
+    }
+
     newlyDistilled.push(item);
+    const badgeTag = entry.isMilestoneReentry
+      ? " 📈里程碑"
+      : entry.crossVerifiedPlatforms.length > 1
+        ? ` 🔗${entry.crossVerifiedPlatforms.length}源交叉验证`
+        : "";
     console.log(
-      `  ✓ [${i + 1}/${deduped.length}] [${item.sourcePlatform} · ${item.score.toFixed(1)}] ${item.titleZh.slice(0, 36)}`
+      `  ✓ [${i + 1}/${candidatePlan.toDistill.length}] [${item.sourcePlatform} · ${item.score.toFixed(1)}${badgeTag}] ${item.titleZh.slice(0, 36)}`
     );
   }
 
@@ -1061,6 +1220,25 @@ async function main() {
       staticDeployedAt: null,
     });
     process.exit(0);
+  }
+
+  let todayCrossEnrichedCount = 0;
+  if (candidatePlan.todayEnrichments.length > 0) {
+    const enrichStmts: D1StatementSpec[] = candidatePlan.todayEnrichments.map(
+      (enr) => ({
+        sql: `UPDATE signal_items
+              SET source_sublabel = ?1,
+                  score = ?2,
+                  is_top_pick = CASE WHEN ?2 >= 8.5 THEN 1 ELSE is_top_pick END
+              WHERE id = ?3`,
+        params: [enr.nextSourceSublabel, enr.nextScore, enr.signalId],
+      })
+    );
+    await executeGroupedStatementsInBatches(
+      d1,
+      enrichStmts.map((stmt) => [stmt])
+    );
+    todayCrossEnrichedCount = candidatePlan.todayEnrichments.length;
   }
 
   if (newlyDistilled.length > 0) {
@@ -1168,7 +1346,10 @@ async function main() {
   );
 
   const contentChanged =
-    newlyDistilled.length > 0 || !existingTodayStat || backfilledCount > 0;
+    newlyDistilled.length > 0 ||
+    todayCrossEnrichedCount > 0 ||
+    !existingTodayStat ||
+    backfilledCount > 0;
   const nowIso = new Date().toISOString();
   const nextUpdatedAt = contentChanged
     ? nowIso
