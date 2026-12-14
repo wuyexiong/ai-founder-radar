@@ -66,6 +66,13 @@ const dict = getDictionary(locale);
       {dict.footer.submitLabel}
     </a>
     <span class="text-slate-300 dark:text-slate-700">·</span>
+    <a
+      href={`/${locale}/reports/weekly-revenue`}
+      class="font-medium text-emerald-700 transition-colors hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-300"
+    >
+      {dict.footer.weeklyReportLabel}
+    </a>
+    <span class="text-slate-300 dark:text-slate-700">·</span>
     <button
       type="button"
       data-open-feedback={feedbackPlacement}

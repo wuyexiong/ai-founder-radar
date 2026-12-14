@@ -102,16 +102,17 @@ export function buildLocalePath(
 }
 
 const ARCHIVE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const MIN_ARCHIVE_DATE = "2026-01-01";
+export const MIN_ARCHIVE_DATE = "2026-11-22";
 
 export function isPlausibleArchiveDate(
-  dateKey: string | undefined | null
+  dateKey: string | undefined | null,
+  nowMs = Date.now()
 ): dateKey is string {
   if (!dateKey || !ARCHIVE_DATE_RE.test(dateKey)) return false;
   if (dateKey < MIN_ARCHIVE_DATE) return false;
 
   // 允许至多提前 36 小时（覆盖全球最东时区与 Asia/Shanghai 当日切换窗口）
-  const maxDate = new Date(Date.now() + 36 * 3600 * 1000)
+  const maxDate = new Date(nowMs + 36 * 3600 * 1000)
     .toISOString()
     .slice(0, 10);
   if (dateKey > maxDate) return false;
@@ -121,6 +122,22 @@ export function isPlausibleArchiveDate(
     !Number.isNaN(parsed.getTime()) &&
     parsed.toISOString().slice(0, 10) === dateKey
   );
+}
+
+/**
+ * Returns true when a plausible archive date falls within the active ±48h publication window
+ * (yesterday through tomorrow UTC), so speculative crawler 404s before daily sync completes
+ * receive a short 180s edge TTL instead of a 1-hour 404 cache.
+ */
+export function isRecentOrNearFutureArchiveDate(
+  dateKey: string | undefined | null,
+  nowMs = Date.now()
+): boolean {
+  if (!isPlausibleArchiveDate(dateKey, nowMs)) return false;
+  const minRecentDate = new Date(nowMs - 24 * 3600 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  return dateKey >= minRecentDate;
 }
 
 export function getSiteUrl(env?: Record<string, unknown> | null): string {

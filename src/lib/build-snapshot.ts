@@ -7,6 +7,15 @@ import {
   getLocalRawRecords,
 } from "@/lib/local-fallback-dataset";
 import {
+  buildFallbackWeeklyEditorial,
+  buildWeeklyRevenueReportData,
+  getIsoWeekInfo,
+  hydrateWeeklyRevenueReport,
+  isRevenueSignalRecord,
+  type HydratedWeeklyRevenueReport,
+  type StoredWeeklyRevenueReport,
+} from "@/lib/revenue-report";
+import {
   getSourceCopy,
   getTopicCopy,
   isValidSourcePlatform,
@@ -58,6 +67,15 @@ export interface SyncOutcomeFile {
   selectedCount: number;
   updatedAt: string | null;
   staticDeployedAt: string | null;
+  newlyGeneratedWeeklyReports?: string[];
+}
+
+export interface InProgressWeekSummary {
+  weekKey: string;
+  startDate: string;
+  endDate: string;
+  trackedCount: number;
+  activeDays: number;
 }
 
 export interface BuildSnapshotOverviewRaw {
@@ -83,6 +101,8 @@ export interface BuildSnapshotData {
   indexableSignals?: IndexableSignalEntry[];
   topicItemIds: Partial<Record<TopicSlug, string[]>>;
   sourceItemIds: Partial<Record<SourcePlatform, string[]>>;
+  weeklyReports?: StoredWeeklyRevenueReport[];
+  inProgressWeek?: InProgressWeekSummary | null;
   signalsById: Record<string, RawSignalRecord>;
 }
 
@@ -199,6 +219,37 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
       score: rec.score,
     }));
 
+  const weeklyReports: StoredWeeklyRevenueReport[] = [];
+  const latestWeekInfo = getIsoWeekInfo(activeDate);
+  if (latestWeekInfo) {
+    const revRecords = localRecords.filter(isRevenueSignalRecord);
+    if (revRecords.length > 0) {
+      revRecords.forEach(remember);
+      const reportData = buildWeeklyRevenueReportData({
+        weekInfo: latestWeekInfo,
+        records: revRecords,
+      });
+      if (reportData.entries.length > 0 || reportData.appStoreTopIds.length > 0) {
+        const editorialTranslations = buildFallbackWeeklyEditorial({
+          data: reportData,
+          signalsById,
+        });
+        const nowIso = new Date().toISOString();
+        weeklyReports.push({
+          weekKey: reportData.weekKey,
+          startDate: reportData.startDate,
+          endDate: reportData.endDate,
+          activeDays: reportData.activeDays,
+          data: reportData,
+          editorialTranslations,
+          editorialSource: "fallback",
+          generatedAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    }
+  }
+
   return {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -223,6 +274,8 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
     indexableSignals,
     topicItemIds,
     sourceItemIds,
+    weeklyReports,
+    inProgressWeek: null,
     signalsById,
   };
 }
@@ -409,6 +462,7 @@ export function getSnapshotSitemapShards(): SitemapShardDescriptor[] {
     dates: snap.availableDates,
     hubIndex: snap.hubDirectory,
     indexableSignals: getSnapshotIndexableSignals(),
+    weeklyReports: getSnapshotWeeklyReportSummaries(),
   });
 }
 
@@ -423,6 +477,59 @@ export function getSnapshotSitemapShardEntries(
     dates: snap.availableDates,
     hubIndex: snap.hubDirectory,
     indexableSignals: getSnapshotIndexableSignals(),
+    weeklyReports: getSnapshotWeeklyReportSummaries(),
+  });
+}
+
+export function getSnapshotWeeklyReportSummaries(): Array<{
+  weekKey: string;
+  startDate: string;
+  endDate: string;
+  updatedAt: string;
+}> {
+  const snap = loadBuildSnapshot();
+  return (snap.weeklyReports ?? []).map((r) => ({
+    weekKey: r.weekKey,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    updatedAt: r.updatedAt || r.endDate,
+  }));
+}
+
+export function getSnapshotAvailableWeeks(): string[] {
+  const snap = loadBuildSnapshot();
+  return (snap.weeklyReports ?? []).map((r) => r.weekKey);
+}
+
+export function getSnapshotInProgressWeek(): InProgressWeekSummary | null {
+  const snap = loadBuildSnapshot();
+  return snap.inProgressWeek ?? null;
+}
+
+export function getSnapshotWeeklyReport(
+  locale: Locale,
+  weekKey: string
+): HydratedWeeklyRevenueReport | null {
+  const snap = loadBuildSnapshot();
+  const stored = (snap.weeklyReports ?? []).find((r) => r.weekKey === weekKey);
+  if (!stored) return null;
+  return hydrateWeeklyRevenueReport({
+    report: stored,
+    locale,
+    signalsById: snap.signalsById,
+  });
+}
+
+export function getSnapshotLatestWeeklyReport(
+  locale: Locale
+): HydratedWeeklyRevenueReport | null {
+  const snap = loadBuildSnapshot();
+  const latest = snap.weeklyReports?.[0];
+  if (!latest) return null;
+  return hydrateWeeklyRevenueReport({
+    report: latest,
+    locale,
+    signalsById: snap.signalsById,
   });
 }
 

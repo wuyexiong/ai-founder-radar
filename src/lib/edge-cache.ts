@@ -2,6 +2,7 @@ import { resolveEnvString } from "@/db/d1";
 import {
   DEFAULT_LOCALE,
   isPlausibleArchiveDate,
+  isRecentOrNearFutureArchiveDate,
   isValidLocale,
 } from "@/i18n/config";
 import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
@@ -15,6 +16,8 @@ export const EDGE_TTL_SEARCH =
   "public, max-age=60, s-maxage=60, stale-while-revalidate=300";
 export const EDGE_TTL_FAST_404 =
   "public, max-age=300, s-maxage=3600";
+export const EDGE_TTL_RECENT_ARCHIVE_404 =
+  "public, max-age=60, s-maxage=180";
 export const EDGE_TTL_EXPIRED_ASSET_404 =
   "public, max-age=60, s-maxage=60";
 export const EDGE_VARIANT_CLIENT_CACHE_CONTROL = "private, no-cache";
@@ -100,6 +103,7 @@ export function getDefaultEdgeCache(): EdgeCacheLike | null {
 export interface EdgeCachePolicy {
   cacheable: boolean;
   cacheControl: string;
+  notFoundCacheControl?: string;
   clientCacheControl?: string;
   cdnCacheControl?: string;
   vary?: string;
@@ -200,10 +204,17 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     ttl: string,
     rep: "html" | "md" = "html",
     isHeaderVariant = false,
-    options?: { vary?: string; cacheKeyPath?: string }
+    options?: {
+      vary?: string;
+      cacheKeyPath?: string;
+      notFoundCacheControl?: string;
+    }
   ): EdgeCachePolicy => ({
     cacheable: true,
     cacheControl: ttl,
+    ...(options?.notFoundCacheControl
+      ? { notFoundCacheControl: options.notFoundCacheControl }
+      : {}),
     clientCacheControl: isHeaderVariant
       ? EDGE_VARIANT_CLIENT_CACHE_CONTROL
       : ttl,
@@ -287,13 +298,18 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return makePublicPolicy(EDGE_TTL_FAST_404);
   }
 
-  // /[locale]/daily/[date] -> 30d (today & previous date invalidated on sync)
+  // /[locale]/daily/[date] -> 30d (today & previous date invalidated on sync).
+  // Near-future / active-window 404s before daily sync completes use a short 180s TTL.
   if (
     segments.length === 3 &&
     second === "daily" &&
     isPlausibleArchiveDate(third)
   ) {
-    return makePublicPolicy(EDGE_TTL_30_DAYS);
+    return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false, {
+      notFoundCacheControl: isRecentOrNearFutureArchiveDate(third)
+        ? EDGE_TTL_RECENT_ARCHIVE_404
+        : EDGE_TTL_FAST_404,
+    });
   }
 
   // /[locale]/signal/[id] -> 30d (covers canonical 200, short-link 308, and isolated Accept: text/markdown)

@@ -123,7 +123,8 @@ async function pingIndexNow(
   dateKey: string,
   items: readonly SignalItem[],
   fetchFn: typeof globalThis.fetch,
-  logger: (msg: string) => void
+  logger: (msg: string) => void,
+  weeklyReportKeys?: readonly string[]
 ): Promise<boolean> {
   try {
     const host = new URL(siteUrl).hostname;
@@ -140,6 +141,7 @@ async function pingIndexNow(
       siteUrl,
       dateKey,
       items,
+      weeklyReportKeys,
     });
     const res = await fetchFn("https://api.indexnow.org/indexnow", {
       method: "POST",
@@ -590,23 +592,30 @@ export async function runPostDeployPublish(
       `🔥 动态边缘路由预热完成: ${warmOut.succeeded}/${warmOut.attempted} URLs (${warmOut.elapsedMs}ms)`
     );
 
-    // 5. IndexNow push (includes 4 SSG homepages + today archive + touched hubs + top signals)
+    // 5. IndexNow push (includes 4 SSG homepages + today archive + touched hubs + newly published weekly reports + top signals)
+    const weeklyReportKeys = outcomeHint?.newlyGeneratedWeeklyReports;
     indexNowAttempted = await pingIndexNow(
       siteUrl,
       activeDate,
       todayAllItems,
       fetchFn,
-      logger
+      logger,
+      weeklyReportKeys
     );
   }
 
   // 6. Idempotent Resend daily digest (strictly gated by last_sent_date != activeDate in D1)
+  const latestWeeklyReportKey =
+    outcomeHint?.newlyGeneratedWeeklyReports?.[
+      outcomeHint.newlyGeneratedWeeklyReports.length - 1
+    ] ?? null;
   await sendDailyNewsletterDigests({
     d1,
     dateKey: activeDate,
     allItems: todayAllItems,
     summaryNote,
     summaryTranslations,
+    latestWeeklyReportKey,
     env,
   });
 

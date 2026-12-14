@@ -1,6 +1,14 @@
 ---
 import RadarBoardPage from "@/components/astro/RadarBoardPage.astro";
-import { isPlausibleArchiveDate, isValidLocale } from "@/i18n/config";
+import {
+  isPlausibleArchiveDate,
+  isRecentOrNearFutureArchiveDate,
+  isValidLocale,
+} from "@/i18n/config";
+import {
+  EDGE_TTL_FAST_404,
+  EDGE_TTL_RECENT_ARCHIVE_404,
+} from "@/lib/edge-cache";
 import { resolveAstroServerEnv } from "@/lib/runtime-env";
 import { buildRadarJsonLd, buildRadarMetadata } from "@/lib/seo";
 import { resolveDailyArchivePayload } from "@/lib/signals-repo";
@@ -13,7 +21,7 @@ if (!isValidLocale(locale) || !date || !isPlausibleArchiveDate(date)) {
   return new Response("Not Found", {
     status: 404,
     headers: {
-      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "Cache-Control": EDGE_TTL_FAST_404,
       "X-Robots-Tag": "noindex",
     },
   });
@@ -23,10 +31,14 @@ const env = await resolveAstroServerEnv();
 const resolved = await resolveDailyArchivePayload(locale, date, { env });
 
 if (resolved.status === "not_found") {
+  const notFoundTtl = isRecentOrNearFutureArchiveDate(date)
+    ? EDGE_TTL_RECENT_ARCHIVE_404
+    : EDGE_TTL_FAST_404;
   return new Response("Not Found", {
     status: 404,
     headers: {
-      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "Cache-Control": notFoundTtl,
+      "CDN-Cache-Control": notFoundTtl,
       "X-Robots-Tag": "noindex",
     },
   });

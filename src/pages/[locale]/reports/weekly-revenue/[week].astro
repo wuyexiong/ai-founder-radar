@@ -1,0 +1,81 @@
+---
+import prerenderSnapshot from "virtual:afr-build-snapshot";
+import WeeklyRevenueReportPage from "@/components/astro/WeeklyRevenueReportPage.astro";
+import { isValidLocale, LOCALES } from "@/i18n/config";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import {
+  getSnapshotAvailableWeeks,
+  getSnapshotWeeklyReport,
+  setInjectedBuildSnapshot,
+} from "@/lib/build-snapshot";
+import { isValidIsoWeekKey } from "@/lib/revenue-report";
+import {
+  resolveAstroServerEnv,
+  resolveTurnstileSiteKey,
+} from "@/lib/runtime-env";
+import {
+  buildWeeklyRevenueJsonLd,
+  buildWeeklyRevenueMetadata,
+} from "@/lib/seo";
+
+export const prerender = true;
+
+export function getStaticPaths() {
+  setInjectedBuildSnapshot(prerenderSnapshot);
+  const weeks = getSnapshotAvailableWeeks();
+  const paths: Array<{ params: { locale: string; week: string } }> = [];
+  for (const locale of LOCALES) {
+    for (const week of weeks) {
+      paths.push({ params: { locale, week } });
+    }
+  }
+  return paths;
+}
+
+const { locale, week } = Astro.params;
+if (!isValidLocale(locale) || !isValidIsoWeekKey(week)) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+setInjectedBuildSnapshot(prerenderSnapshot);
+const report = getSnapshotWeeklyReport(locale, week);
+if (!report) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+const availableWeeks = getSnapshotAvailableWeeks();
+const env = await resolveAstroServerEnv();
+const turnstileSiteKey = resolveTurnstileSiteKey(env);
+
+const seo = buildWeeklyRevenueMetadata({
+  locale,
+  report,
+  isLatestLanding: false,
+  env,
+});
+
+const jsonLd = buildWeeklyRevenueJsonLd({
+  locale,
+  report,
+  isLatestLanding: false,
+  env,
+});
+---
+
+<BaseLayout locale={locale} seo={seo} jsonLd={jsonLd} env={env}>
+  <WeeklyRevenueReportPage
+    locale={locale}
+    report={report}
+    availableWeeks={availableWeeks}
+    inProgressWeek={null}
+    isLatestLanding={false}
+    turnstileSiteKey={turnstileSiteKey}
+    env={env}
+  />
+</BaseLayout>

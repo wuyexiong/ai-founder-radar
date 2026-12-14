@@ -7,6 +7,8 @@ import {
 } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 import { getStaticOgImagePath } from "@/lib/og-renderer";
+import type { HydratedWeeklyRevenueReport } from "@/lib/revenue-report";
+import { getWeeklyReportCopy } from "@/i18n/weekly-report-copy";
 import {
   buildEnrichedSignalFaqEntries,
   extractSignalEntityName,
@@ -712,6 +714,237 @@ export function buildStaticDocMetadata({
       follow: true,
     },
     ...resolveGoogleVerification(env),
+  };
+}
+
+export interface BuildWeeklyRevenueSeoParams {
+  locale: Locale;
+  report: HydratedWeeklyRevenueReport;
+  isLatestLanding: boolean;
+  env?: Record<string, unknown> | null;
+}
+
+export function buildWeeklyRevenueMetadata({
+  locale,
+  report,
+  isLatestLanding,
+  env,
+}: BuildWeeklyRevenueSeoParams): PageSeoMetadata {
+  const siteUrl = getSiteUrl(env);
+  const copy = getWeeklyReportCopy(locale);
+  const canonicalPath = isLatestLanding
+    ? `/${locale}/reports/weekly-revenue`
+    : `/${locale}/reports/weekly-revenue/${report.weekKey}`;
+  const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
+
+  const title = isLatestLanding
+    ? copy.seoTitleLatest(report.weekKey, report.summary.disclosedUsdCount)
+    : copy.seoTitleArchive(report.weekKey, report.startDate, report.endDate);
+  const description = report.editorial.headlineSummary.slice(0, 260);
+
+  const languages: Record<string, string> = {};
+  for (const loc of LOCALES) {
+    languages[HREFLANG_MAP[loc]] = isLatestLanding
+      ? `${siteUrl}/${loc}/reports/weekly-revenue`
+      : `${siteUrl}/${loc}/reports/weekly-revenue/${report.weekKey}`;
+  }
+  languages["x-default"] = isLatestLanding
+    ? `${siteUrl}/en/reports/weekly-revenue`
+    : `${siteUrl}/en/reports/weekly-revenue/${report.weekKey}`;
+
+  return {
+    metadataBase: new URL(siteUrl),
+    title,
+    description,
+    alternates: {
+      canonical: `${siteUrl}${canonicalPath}`,
+      languages,
+      types: {
+        "application/rss+xml": `${siteUrl}/${locale}/feed.xml`,
+        "text/markdown": `${siteUrl}${canonicalPath}.md`,
+      },
+    },
+    openGraph: {
+      title,
+      description,
+      url: `${siteUrl}${canonicalPath}`,
+      siteName: "AI Founder Radar",
+      locale: HREFLANG_MAP[locale].replace("-", "_"),
+      type: "article",
+      images: [
+        {
+          url: ogImageUrl,
+          width: 1200,
+          height: 630,
+          alt: title,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImageUrl],
+      ...buildTwitterAttribution(env),
+    },
+    robots: {
+      index: true,
+      follow: true,
+    },
+    ...resolveGoogleVerification(env),
+  };
+}
+
+export function buildWeeklyRevenueJsonLd({
+  locale,
+  report,
+  isLatestLanding,
+  env,
+}: BuildWeeklyRevenueSeoParams) {
+  const dict = getDictionary(locale);
+  const copy = getWeeklyReportCopy(locale);
+  const siteUrl = getSiteUrl(env);
+  const homeUrl = `${siteUrl}/${locale}`;
+  const landingUrl = `${siteUrl}/${locale}/reports/weekly-revenue`;
+  const pageUrl = isLatestLanding
+    ? landingUrl
+    : `${landingUrl}/${report.weekKey}`;
+  const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
+  const publisher = buildPublisherOrganization(siteUrl, env);
+
+  const breadcrumbItems = isLatestLanding
+    ? [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: copy.breadcrumbHome,
+          item: homeUrl,
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: copy.breadcrumbReports,
+          item: landingUrl,
+        },
+      ]
+    : [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: copy.breadcrumbHome,
+          item: homeUrl,
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: copy.breadcrumbReports,
+          item: landingUrl,
+        },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: report.weekKey,
+          item: pageUrl,
+        },
+      ];
+
+  const topListItems = (
+    report.indieEntries.length > 0 ? report.indieEntries : report.allEntries
+  )
+    .slice(0, 15)
+    .map((entry, idx) => {
+      const slug =
+        entry.signal.slug ||
+        buildSignalSeoSlug({
+          id: entry.signal.id,
+          titleOrig: entry.signal.titleOrig,
+          title: entry.signal.title,
+          metricsBadge: entry.signal.metricsBadge,
+        });
+      return {
+        "@type": "ListItem",
+        position: idx + 1,
+        name: `${entry.signal.title} (${entry.signal.metricsBadge})`,
+        url: `${siteUrl}/${locale}/signal/${encodeURIComponent(slug)}`,
+      };
+    });
+
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": `${siteUrl}/#website`,
+        url: siteUrl,
+        name: "AI Founder Radar",
+        description: dict.meta.siteDescription,
+        inLanguage: HREFLANG_MAP[locale],
+        publisher,
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": `${pageUrl}#breadcrumb`,
+        itemListElement: breadcrumbItems,
+      },
+      {
+        "@type": "Report",
+        "@id": `${pageUrl}#report`,
+        name: copy.h1(report.weekKey),
+        headline: copy.h1(report.weekKey),
+        description: report.editorial.headlineSummary,
+        url: pageUrl,
+        inLanguage: HREFLANG_MAP[locale],
+        datePublished: `${report.endDate}T23:59:00Z`,
+        dateModified: report.updatedAt || `${report.endDate}T23:59:00Z`,
+        image: ogImageUrl,
+        author: publisher,
+        publisher,
+        isPartOf: { "@id": `${siteUrl}/#website` },
+      },
+      {
+        "@type": "Dataset",
+        "@id": `${pageUrl}#dataset`,
+        name: `${copy.h1(report.weekKey)} Dataset`,
+        description: report.editorial.headlineSummary,
+        url: pageUrl,
+        inLanguage: HREFLANG_MAP[locale],
+        temporalCoverage: `${report.startDate}/${report.endDate}`,
+        measurementTechnique:
+          "Stripe-verified 30-day revenue (TrustMRR), listing P&L/TTM/ARR normalized monthly (Acquire.com), and founder-disclosed revenue milestones (IndieHackers, Reddit).",
+        creator: publisher,
+        distribution: [
+          {
+            "@type": "DataDownload",
+            encodingFormat: "text/markdown",
+            contentUrl: `${pageUrl}.md`,
+          },
+        ],
+      },
+      {
+        "@type": "ItemList",
+        "@id": `${pageUrl}#leaderboard`,
+        name: copy.leaderboardHeading,
+        numberOfItems: topListItems.length,
+        itemListOrder: "https://schema.org/ItemListOrderDescending",
+        itemListElement: topListItems,
+      },
+      ...(report.editorial.faqs.length > 0
+        ? [
+            {
+              "@type": "FAQPage",
+              "@id": `${pageUrl}#faq`,
+              mainEntity: report.editorial.faqs.map((f) => ({
+                "@type": "Question",
+                name: f.question,
+                acceptedAnswer: {
+                  "@type": "Answer",
+                  text: f.answer,
+                },
+              })),
+            },
+          ]
+        : []),
+    ],
   };
 }
 

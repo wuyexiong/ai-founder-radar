@@ -33,6 +33,13 @@ export interface SitemapEntry {
   };
 }
 
+export interface SitemapWeeklyReportDescriptor {
+  weekKey: string;
+  startDate: string;
+  endDate: string;
+  updatedAt?: string;
+}
+
 export interface SitemapShardDescriptor {
   id: string;
   filename: string;
@@ -219,15 +226,79 @@ function buildSignalSliceEntries(
   return entries;
 }
 
+function buildWeeklyReportEntries(
+  siteUrl: string,
+  weeklyReports: readonly SitemapWeeklyReportDescriptor[],
+  fallbackNow: Date
+): SitemapEntry[] {
+  if (weeklyReports.length === 0) return [];
+  const entries: SitemapEntry[] = [];
+  const latestMod = parseSafeLastMod(
+    weeklyReports[0]?.endDate ?? weeklyReports[0]?.updatedAt?.slice(0, 10),
+    fallbackNow
+  );
+
+  // Evergreen landing page: /[locale]/reports/weekly-revenue
+  const landingAlternates: Record<string, string> = {};
+  for (const loc of LOCALES) {
+    landingAlternates[HREFLANG_MAP[loc]] =
+      `${siteUrl}/${loc}/reports/weekly-revenue`;
+  }
+  landingAlternates["x-default"] = `${siteUrl}/en/reports/weekly-revenue`;
+
+  for (const loc of LOCALES) {
+    entries.push({
+      url: `${siteUrl}/${loc}/reports/weekly-revenue`,
+      lastModified: latestMod,
+      changeFrequency: "weekly",
+      priority: 0.95,
+      alternates: {
+        languages: landingAlternates,
+      },
+    });
+  }
+
+  // Per-week ISO archives: /[locale]/reports/weekly-revenue/[weekKey]
+  for (const rep of weeklyReports) {
+    const weekAlternates: Record<string, string> = {};
+    for (const loc of LOCALES) {
+      weekAlternates[HREFLANG_MAP[loc]] =
+        `${siteUrl}/${loc}/reports/weekly-revenue/${rep.weekKey}`;
+    }
+    weekAlternates["x-default"] =
+      `${siteUrl}/en/reports/weekly-revenue/${rep.weekKey}`;
+    const lastMod = parseSafeLastMod(
+      rep.endDate ?? rep.updatedAt?.slice(0, 10),
+      fallbackNow
+    );
+
+    for (const loc of LOCALES) {
+      entries.push({
+        url: `${siteUrl}/${loc}/reports/weekly-revenue/${rep.weekKey}`,
+        lastModified: lastMod,
+        changeFrequency: "monthly",
+        priority: 0.9,
+        alternates: {
+          languages: weekAlternates,
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
 export function buildSitemapShardsFromData(params: {
   dates: readonly string[];
   hubIndex: HubDirectory;
   shardSummary?: { totalCount: number; shardDates: readonly string[] } | null;
   indexableSignals?: readonly IndexableSignalEntry[];
+  weeklyReports?: readonly SitemapWeeklyReportDescriptor[];
   now?: Date;
 }): SitemapShardDescriptor[] {
   const now = params.now ?? new Date();
-  const { dates, hubIndex, shardSummary, indexableSignals } = params;
+  const { dates, hubIndex, shardSummary, indexableSignals, weeklyReports } =
+    params;
   const latestDateMod = parseSafeLastMod(dates[0], now);
 
   const hubDates = [
@@ -239,6 +310,17 @@ export function buildSitemapShardsFromData(params: {
   const shards: SitemapShardDescriptor[] = [
     { id: "core", filename: "core.xml", lastModified: latestDateMod },
   ];
+
+  if (weeklyReports && weeklyReports.length > 0) {
+    shards.push({
+      id: "reports",
+      filename: "reports.xml",
+      lastModified: parseSafeLastMod(
+        weeklyReports[0]?.endDate ?? weeklyReports[0]?.updatedAt?.slice(0, 10),
+        latestDateMod
+      ),
+    });
+  }
 
   if (hubIndex.topics.length > 0 || hubIndex.sources.length > 0) {
     shards.push({ id: "hubs", filename: "hubs.xml", lastModified: latestHubMod });
@@ -290,6 +372,7 @@ export function buildSitemapShardEntriesFromData(params: {
   dates: readonly string[];
   hubIndex: HubDirectory;
   indexableSignals: readonly IndexableSignalEntry[];
+  weeklyReports?: readonly SitemapWeeklyReportDescriptor[];
   now?: Date;
 }): SitemapEntry[] | null {
   const shardId = params.rawShard.trim().replace(/\.xml$/i, "");
@@ -297,6 +380,11 @@ export function buildSitemapShardEntriesFromData(params: {
 
   if (shardId === "core") {
     return buildCoreEntries(params.siteUrl, parseSafeLastMod(params.dates[0], now));
+  }
+
+  if (shardId === "reports") {
+    if (!params.weeklyReports || params.weeklyReports.length === 0) return null;
+    return buildWeeklyReportEntries(params.siteUrl, params.weeklyReports, now);
   }
 
   if (shardId === "hubs") {

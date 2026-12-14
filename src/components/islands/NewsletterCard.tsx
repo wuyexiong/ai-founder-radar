@@ -7,7 +7,11 @@ import { trackRadarEvent } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 import { TurnstileField } from "./TurnstileField";
 
-export type NewsletterPlacement = "sidebar" | "inline" | "detail";
+export type NewsletterPlacement =
+  | "sidebar"
+  | "inline"
+  | "detail"
+  | "weekly_revenue_report";
 
 type SubscribeUiStatus =
   | "idle"

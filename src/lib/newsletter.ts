@@ -544,12 +544,29 @@ export function buildDigestContent(params: {
   summaryZh: string;
   summaryTranslations?: SummaryTranslations;
   unsubscribeToken: string;
+  latestWeeklyReportKey?: string | null;
   env?: Record<string, unknown> | null;
 }) {
   const { locale, dateKey, totalCount, topItems } = params;
   const labels = DIGEST_LABELS[locale] ?? DIGEST_LABELS.en;
   const siteUrl = getSiteUrl(params.env);
   const archiveUrl = `${siteUrl}/${locale}/daily/${dateKey}?utm_source=daily_digest&utm_medium=email`;
+  const weeklyReportUrl = params.latestWeeklyReportKey
+    ? `${siteUrl}/${locale}/reports/weekly-revenue/${encodeURIComponent(params.latestWeeklyReportKey)}?utm_source=daily_digest&utm_medium=email`
+    : null;
+  const weeklyReportBannerLabel = params.latestWeeklyReportKey
+    ? locale === "zh"
+      ? `📊 本周真实收入榜（${params.latestWeeklyReportKey}）已出炉 · 查看独立开发 MRR 排行 →`
+      : locale === "zh-TW"
+        ? `📊 本週真實收入榜（${params.latestWeeklyReportKey}）已出爐 · 查看獨立開發 MRR 排行 →`
+        : locale === "ja"
+          ? `📊 週間実収益ランキング（${params.latestWeeklyReportKey}）公開 · 個人開発 MRR 一覧を見る →`
+          : `📊 New Weekly Verified Revenue Report (${params.latestWeeklyReportKey}) is live · Explore the Indie MRR Leaderboard →`
+    : null;
+  const weeklyReportBannerHtml =
+    weeklyReportUrl && weeklyReportBannerLabel
+      ? `<div style="margin:0 0 16px;padding:12px 14px;border-radius:10px;border:1px solid #A7F3D0;background:#ECFDF5;font-size:13px;font-weight:600;"><a href="${escapeHtml(weeklyReportUrl)}" style="color:#065F46;text-decoration:none;">${escapeHtml(weeklyReportBannerLabel)}</a></div>`
+      : "";
   const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken, params.env);
   const localizedCards = topItems.map((item) => ({
     raw: item,
@@ -595,6 +612,7 @@ export function buildDigestContent(params: {
       <h1 style="margin:4px 0 8px;font-size:20px;color:#0F172A;">${escapeHtml(labels.heading(dateKey))}</h1>
       <p style="margin:0;font-size:13px;line-height:1.6;color:#475569;">${escapeHtml(summary)}</p>
     </div>
+    ${weeklyReportBannerHtml}
     ${cardsHtml}
     <div style="text-align:center;margin:22px 0;">
       <a href="${escapeHtml(archiveUrl)}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:11px 20px;border-radius:8px;">${escapeHtml(labels.viewAllCta(totalCount))}</a>
@@ -611,6 +629,9 @@ export function buildDigestContent(params: {
   const textLines = [
     labels.heading(dateKey),
     summary,
+    ...(weeklyReportUrl && weeklyReportBannerLabel
+      ? ["", `${weeklyReportBannerLabel}: ${weeklyReportUrl}`]
+      : []),
     "",
     ...localizedCards.map(
       ({ raw, loc }, idx) =>
@@ -646,6 +667,7 @@ export async function sendDailyNewsletterDigests(params: {
   allItems: SignalItem[];
   summaryNote: string;
   summaryTranslations?: SummaryTranslations;
+  latestWeeklyReportKey?: string | null;
   rateLimitDelayMs?: number;
   batchSize?: number;
   dailyCap?: number;
@@ -732,6 +754,7 @@ export async function sendDailyNewsletterDigests(params: {
         summaryZh: summaryNote,
         summaryTranslations,
         unsubscribeToken: sub.unsubscribe_token,
+        latestWeeklyReportKey: params.latestWeeklyReportKey,
         env: params.env,
       });
 

@@ -205,10 +205,16 @@ export function buildLlmsTxt(params: {
   siteUrl: string;
   hubDirectory: HubDirectory;
   availableDates: string[];
+  weeklyReports?: readonly {
+    weekKey: string;
+    startDate: string;
+    endDate: string;
+  }[];
   locale?: Locale;
 }): string {
   const base = params.siteUrl.trim().replace(/\/$/, "");
   const recentDates = params.availableDates.slice(0, 7);
+  const recentWeeks = (params.weeklyReports ?? []).slice(0, 12);
   const targetLocale = params.locale;
 
   // Dedicated localized /[locale]/llms.txt (strictly monolingual; zero CJK when locale === "en")
@@ -256,6 +262,35 @@ export function buildLlmsTxt(params: {
         `- [English RSS 2.0 Feed](${base}/en/feed.xml)`,
         `- [Editorial Methodology & Scoring](${base}/en/about)`
       );
+    }
+
+    if (recentWeeks.length > 0) {
+      const heading =
+        targetLocale === "zh"
+          ? "## 每周真实收入榜与变现复盘（独家数据集）"
+          : targetLocale === "zh-TW"
+            ? "## 每週真實收入榜與變現復盤（獨家資料集）"
+            : targetLocale === "ja"
+              ? "## 週間・検証済み実収益ランキング（独自データセット）"
+              : "## Weekly Verified Revenue Reports (Original Benchmark Dataset)";
+      const latestLabel =
+        targetLocale === "zh"
+          ? "最新周度真实收入榜"
+          : targetLocale === "zh-TW"
+            ? "最新週度真實收入榜"
+            : targetLocale === "ja"
+              ? "最新の週間実収益ランキング"
+              : "Latest Weekly Verified AI & Micro-SaaS Revenue Leaderboard";
+      lines.push(
+        "",
+        heading,
+        `- [${latestLabel}](${base}/${targetLocale}/reports/weekly-revenue) · [Markdown (.md)](${base}/${targetLocale}/reports/weekly-revenue.md)`
+      );
+      for (const w of recentWeeks.slice(0, 8)) {
+        lines.push(
+          `- [${w.weekKey} (${w.startDate}..${w.endDate})](${base}/${targetLocale}/reports/weekly-revenue/${w.weekKey}) · [Markdown](${base}/${targetLocale}/reports/weekly-revenue/${w.weekKey}.md)`
+        );
+      }
     }
 
     if (params.hubDirectory.topics.length > 0) {
@@ -339,6 +374,19 @@ export function buildLlmsTxt(params: {
     `- [繁體中文 RSS 2.0 訂閱源](${base}/zh-TW/feed.xml)`,
     `- [日本語 RSS 2.0 フィード](${base}/ja/feed.xml)`,
   ];
+
+  if (recentWeeks.length > 0) {
+    lines.push(
+      "",
+      "## Weekly Verified AI & Micro-SaaS Revenue Reports (Original Benchmarks)",
+      `- [Latest Weekly Verified Revenue Leaderboard (EN)](${base}/en/reports/weekly-revenue) · [Markdown (.md)](${base}/en/reports/weekly-revenue.md) · [中文版](${base}/zh/reports/weekly-revenue) · [日本語](${base}/ja/reports/weekly-revenue)`
+    );
+    for (const w of recentWeeks.slice(0, 8)) {
+      lines.push(
+        `- [${w.weekKey} (${w.startDate}..${w.endDate}) Verified Revenue Report](${base}/en/reports/weekly-revenue/${w.weekKey}) · [EN Markdown](${base}/en/reports/weekly-revenue/${w.weekKey}.md) · [ZH Markdown](${base}/zh/reports/weekly-revenue/${w.weekKey}.md)`
+      );
+    }
+  }
 
   if (params.hubDirectory.topics.length > 0) {
     lines.push("", "## Evergreen Profitable Niche Hubs");

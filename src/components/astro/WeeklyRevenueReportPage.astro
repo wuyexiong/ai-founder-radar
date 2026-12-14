@@ -1,0 +1,670 @@
+---
+import Footer from "@/components/astro/Footer.astro";
+import Header from "@/components/astro/Header.astro";
+import { LazyFeedbackModal } from "@/components/islands/LazyFeedbackModal";
+import { NewsletterCard } from "@/components/islands/NewsletterCard";
+import {
+  WeeklyRevenueTableIsland,
+  type ClientTopicOption,
+  type ClientWeeklyRevenueRow,
+} from "@/components/islands/WeeklyRevenueTableIsland";
+import { getSiteUrl, LOCALES, type Locale } from "@/i18n/config";
+import {
+  buildFeedbackIslandCopy,
+  buildNewsletterIslandCopy,
+} from "@/i18n/island-copy";
+import { getWeeklyReportCopy } from "@/i18n/weekly-report-copy";
+import type { InProgressWeekSummary } from "@/lib/build-snapshot";
+import {
+  formatCompactUsd,
+  getRevenuePlatformDisplayName,
+  type HydratedWeeklyRevenueReport,
+} from "@/lib/revenue-report";
+import { getTopicCopy } from "@/lib/seo-taxonomy";
+import { buildSignalSeoSlug } from "@/lib/utils";
+import type { SourcePlatform } from "@/types/signal";
+
+interface Props {
+  locale: Locale;
+  report: HydratedWeeklyRevenueReport;
+  availableWeeks: string[];
+  inProgressWeek?: InProgressWeekSummary | null;
+  isLatestLanding: boolean;
+  turnstileSiteKey?: string;
+  env?: Record<string, unknown> | null;
+}
+
+const {
+  locale,
+  report,
+  availableWeeks,
+  inProgressWeek,
+  isLatestLanding,
+  turnstileSiteKey,
+  env,
+} = Astro.props;
+
+const copy = getWeeklyReportCopy(locale);
+const feedbackCopy = buildFeedbackIslandCopy(locale);
+const newsletterCopy = buildNewsletterIslandCopy(locale);
+const siteUrl = getSiteUrl(env);
+const s = report.summary;
+
+const basePath = isLatestLanding
+  ? `/reports/weekly-revenue`
+  : `/reports/weekly-revenue/${report.weekKey}`;
+
+const switcherHrefs = Object.fromEntries(
+  LOCALES.map((loc) => [loc, `/${loc}${basePath}`])
+) as Record<Locale, string>;
+
+const markdownTwinHref = `/${locale}${basePath}.md`;
+const canonicalPublicUrl = `${siteUrl}/${locale}${basePath}`;
+
+const verifiedSharePct =
+  s.disclosedUsdCount > 0
+    ? Math.round(
+        ((s.stripeVerifiedCount + s.marketplaceVerifiedCount) /
+          s.disclosedUsdCount) *
+          100
+      )
+    : 0;
+
+const topTopicCopy = s.topTopicSlug
+  ? getTopicCopy(s.topTopicSlug, locale)
+  : null;
+const topTopicCount = report.topicBreakdown[0]?.count ?? 0;
+
+// Build trimmed single-locale rows + deduplicated platform lookup map for Preact Island (Golden Rule #4)
+const platformLabels: Partial<Record<SourcePlatform, string>> = {};
+const clientRows: ClientWeeklyRevenueRow[] = report.allEntries.map((entry) => {
+  const sig = entry.signal;
+  const slug =
+    sig.slug ||
+    buildSignalSeoSlug({
+      id: sig.id,
+      titleOrig: sig.titleOrig,
+      title: sig.title,
+      metricsBadge: sig.metricsBadge,
+    });
+  if (!platformLabels[entry.sourcePlatform]) {
+    platformLabels[entry.sourcePlatform] = getRevenuePlatformDisplayName(
+      entry.sourcePlatform,
+      locale
+    );
+  }
+  const compactBiz =
+    sig.businessSignal.length > 130
+      ? `${sig.businessSignal.slice(0, 129).trimEnd()}…`
+      : sig.businessSignal;
+  return {
+    id: sig.id,
+    slug,
+    title: sig.title,
+    biz: compactBiz,
+    badge: sig.metricsBadge,
+    date: entry.dateKey.slice(5),
+    src: entry.sourcePlatform,
+    proof: entry.verificationTier,
+    tier: entry.revenueTier,
+    mrr: entry.normalizedMonthlyUsd,
+    ...(entry.profitUsd !== null ? { profit: entry.profitUsd } : {}),
+    score: sig.score,
+    topics: entry.topics,
+  };
+});
+
+const compactDateRange = `${report.startDate.slice(5)} → ${report.endDate.slice(5)}`;
+
+const topicOptions: ClientTopicOption[] = report.topicBreakdown.map((t) => ({
+  slug: t.slug,
+  label: getTopicCopy(t.slug, locale).label,
+  count: t.count,
+}));
+
+// Pre-build 1-click Top 5 Indie X Thread text
+const threadTop5 = (
+  report.indieEntries.length > 0 ? report.indieEntries : report.allEntries
+)
+  .slice(0, 5)
+  .map(
+    (entry, idx) =>
+      `${idx + 1}. ${entry.signal.title} — ${formatCompactUsd(entry.normalizedMonthlyUsd)}${copy.table.perMonthSuffix} (${copy.table.proofLabels[entry.verificationTier]})`
+  )
+  .join("\n");
+
+const threadText = [
+  copy.threadHeader(
+    report.weekKey,
+    report.startDate,
+    report.endDate,
+    formatCompactUsd(s.indieMedianMrrUsd)
+  ),
+  "",
+  threadTop5,
+  copy.threadFooter(canonicalPublicUrl),
+].join("\n");
+---
+
+<div
+  class="min-h-screen bg-[#F8FAFC] text-slate-900 transition-colors dark:bg-[#090D16] dark:text-slate-100"
+>
+  <Header
+    locale={locale}
+    variant="doc"
+    maxWidthClass="max-w-[1120px]"
+    switcherHrefs={switcherHrefs}
+    centerBackHref={`/${locale}`}
+    centerBackLabel={copy.backToRadar}
+    feedbackPlacement="weekly_report_header"
+  />
+
+  {/* Sticky Pinned Week Context & Quick-Switch Bar (pure CSS, 0 JS, sits right below h-14 Header) */}
+  <div
+    class="sticky top-14 z-30 border-b border-slate-200/90 bg-white/90 shadow-2xs backdrop-blur-md dark:border-slate-800/90 dark:bg-[#090D16]/90"
+  >
+    <div
+      class="mx-auto flex max-w-[1120px] items-center justify-between gap-2.5 px-4 py-2 text-xs sm:px-6"
+    >
+      <div class="flex min-w-0 items-center gap-2">
+        <nav
+          aria-label="Breadcrumb"
+          class="hidden items-center gap-1.5 text-slate-500 md:flex dark:text-slate-400"
+        >
+          <a
+            href={`/${locale}`}
+            class="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+          >
+            {copy.breadcrumbHome}
+          </a>
+          <span>/</span>
+          {
+            isLatestLanding ? (
+              <span class="font-medium text-slate-600 dark:text-slate-300">
+                {copy.breadcrumbReports}
+              </span>
+            ) : (
+              <a
+                href={`/${locale}/reports/weekly-revenue`}
+                class="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+              >
+                {copy.breadcrumbReports}
+              </a>
+            )
+          }
+          <span class="text-slate-300 dark:text-slate-700">·</span>
+        </nav>
+
+        {/* Pinned Active Week Pill */}
+        <div class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-200/90 bg-emerald-50/90 px-2.5 py-1 dark:border-emerald-500/35 dark:bg-emerald-500/15">
+          <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+          <span class="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-200">
+            {report.weekKey}
+          </span>
+          <span class="hidden font-mono text-[11px] text-emerald-700/80 sm:inline dark:text-emerald-300/80">
+            {compactDateRange}
+          </span>
+        </div>
+      </div>
+
+      {/* Scrollable Quick Week Switcher + Compact .md Link */}
+      <div class="flex min-w-0 items-center gap-1.5">
+        {
+          availableWeeks.length > 1 && (
+            <div
+              aria-label={copy.archivesHeading}
+              class="thin-scrollbar flex items-center gap-1 overflow-x-auto py-0.5"
+            >
+              {availableWeeks.slice(0, 10).map((w, idx) => {
+                const isCurrent = w === report.weekKey;
+                const href =
+                  idx === 0
+                    ? `/${locale}/reports/weekly-revenue`
+                    : `/${locale}/reports/weekly-revenue/${w}`;
+                return (
+                  <a
+                    href={href}
+                    aria-current={isCurrent ? "page" : undefined}
+                    class={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors ${
+                      isCurrent
+                        ? "border-slate-900 bg-slate-900 text-white dark:border-blue-500 dark:bg-blue-600"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-blue-400"
+                    }`}
+                  >
+                    {w}
+                  </a>
+                );
+              })}
+            </div>
+          )
+        }
+
+        <a
+          href={markdownTwinHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={copy.markdownTwinLabel}
+          class="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-blue-400"
+        >
+          <span class="sm:hidden">.md</span>
+          <span class="hidden sm:inline">{copy.markdownTwinLabel}</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <main class="mx-auto max-w-[1120px] space-y-6 px-4 py-6 sm:px-6">
+    {/* In-progress current week notice */}
+    {
+      isLatestLanding && inProgressWeek && (
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200/80 bg-blue-50/70 px-4 py-2.5 text-xs text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
+          <span>
+            {copy.inProgressNotice(
+              inProgressWeek.weekKey,
+              inProgressWeek.trackedCount,
+              inProgressWeek.endDate
+            )}
+          </span>
+        </div>
+      )
+    }
+
+    {/* 1. Hero & KPI Strip */}
+    <section
+      class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs sm:p-8 dark:border-slate-800 dark:bg-[#111827]"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span
+          class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+        >
+          {copy.eyebrow}
+        </span>
+        <span
+          class="rounded-full border border-slate-200 px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300"
+        >
+          {report.startDate} → {report.endDate}
+        </span>
+        <span
+          class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+        >
+          {isLatestLanding ? copy.latestBadge : copy.archiveBadge}
+        </span>
+      </div>
+
+      <h1
+        class="mt-3 text-2xl font-bold leading-snug tracking-tight text-slate-900 sm:text-3xl dark:text-white"
+      >
+        {copy.h1(report.weekKey)}
+      </h1>
+
+      <p
+        class="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-slate-300"
+      >
+        {report.editorial.headlineSummary}
+      </p>
+
+      {/* 4 KPI Cards */}
+      <div class="mt-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div
+          class="rounded-xl border border-slate-200/80 bg-slate-50/85 p-4 dark:border-slate-800 dark:bg-slate-900/60"
+        >
+          <div class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span>{copy.kpiDisclosedLabel}</span>
+            {
+              s.wowDisclosedDeltaPct !== null && (
+                <span
+                  class={`rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                    s.wowDisclosedDeltaPct >= 0
+                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      : "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                  }`}
+                >
+                  {copy.wowPrefix} {s.wowDisclosedDeltaPct >= 0 ? "+" : ""}
+                  {s.wowDisclosedDeltaPct}%
+                </span>
+              )
+            }
+          </div>
+          <div
+            class="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-white"
+          >
+            {s.disclosedUsdCount}
+          </div>
+          <div class="mt-1 text-[11.5px] text-slate-500 dark:text-slate-400">
+            {copy.kpiDisclosedSub(s.indieCount, s.scaleCount)}
+          </div>
+        </div>
+
+        <div
+          class="rounded-xl border border-slate-200/80 bg-slate-50/85 p-4 dark:border-slate-800 dark:bg-slate-900/60"
+        >
+          <div class="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {copy.kpiMedianLabel}
+          </div>
+          <div
+            class="mt-1.5 font-mono text-2xl font-bold text-emerald-600 tabular-nums dark:text-emerald-400"
+          >
+            {formatCompactUsd(s.indieMedianMrrUsd)}
+          </div>
+          <div class="mt-1 text-[11.5px] text-slate-500 dark:text-slate-400">
+            {copy.kpiMedianSub(formatCompactUsd(s.topIndieMrrUsd))}
+          </div>
+        </div>
+
+        <div
+          class="rounded-xl border border-slate-200/80 bg-slate-50/85 p-4 dark:border-slate-800 dark:bg-slate-900/60"
+        >
+          <div class="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {copy.kpiVerifiedLabel}
+          </div>
+          <div
+            class="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-white"
+          >
+            {verifiedSharePct}%
+          </div>
+          <div class="mt-1 text-[11.5px] text-slate-500 dark:text-slate-400">
+            {copy.kpiVerifiedSub(
+              s.stripeVerifiedCount,
+              s.marketplaceVerifiedCount
+            )}
+          </div>
+        </div>
+
+        <div
+          class="rounded-xl border border-slate-200/80 bg-slate-50/85 p-4 dark:border-slate-800 dark:bg-slate-900/60"
+        >
+          <div class="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {copy.kpiTopNicheLabel}
+          </div>
+          <div class="mt-1.5 truncate text-xl font-bold text-slate-900 dark:text-white">
+            {
+              s.topTopicSlug && topTopicCopy ? (
+                <a
+                  href={`/${locale}/topic/${s.topTopicSlug}`}
+                  class="hover:text-blue-600 dark:hover:text-blue-400"
+                >
+                  {topTopicCopy.label}
+                </a>
+              ) : (
+                "—"
+              )
+            }
+          </div>
+          <div class="mt-1 text-[11.5px] text-slate-500 dark:text-slate-400">
+            {copy.kpiTopNicheSub(topTopicCount)}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    {/* 2. Weekly Editorial Takeaways */}
+    <section
+      class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]"
+    >
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+          {copy.takeawaysHeading}
+        </h2>
+        <span
+          class="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
+        >
+          {
+            report.editorialSource === "llm"
+              ? copy.takeawaysLlmBadge
+              : copy.takeawaysRuleBadge
+          }
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+        {
+          report.editorial.takeaways.map((takeaway, idx) => (
+            <div class="rounded-xl border border-slate-200/80 bg-slate-50/75 p-4 dark:border-slate-800 dark:bg-slate-900/55">
+              <div class="mb-1.5 font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                0{idx + 1}
+              </div>
+              <p class="text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+                {takeaway}
+              </p>
+            </div>
+          ))
+        }
+      </div>
+    </section>
+
+    {/* 3. Interactive Filterable Revenue Leaderboard */}
+    <section
+      class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]"
+    >
+      <div class="mb-4">
+        <h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+          {copy.leaderboardHeading}
+        </h2>
+        <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          {copy.leaderboardSub}
+        </p>
+      </div>
+
+      <WeeklyRevenueTableIsland
+        client:idle
+        locale={locale}
+        weekKey={report.weekKey}
+        rows={clientRows}
+        platformLabels={platformLabels}
+        topicOptions={topicOptions}
+        copy={copy.table}
+        threadText={threadText}
+      />
+    </section>
+
+    {/* 4. Niche Breakdown Pure SSR Table */}
+    {
+      report.topicBreakdown.length > 0 && (
+        <section class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]">
+          <h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            {copy.nichesHeading}
+          </h2>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {copy.nichesSub}
+          </p>
+
+          <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+            <table class="min-w-full divide-y divide-slate-200/80 text-left text-xs sm:text-sm dark:divide-slate-800">
+              <thead class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:bg-slate-900/70 dark:text-slate-400">
+                <tr>
+                  <th class="px-3.5 py-2.5">{copy.nicheColName}</th>
+                  <th class="px-3.5 py-2.5 text-right">{copy.nicheColCount}</th>
+                  <th class="px-3.5 py-2.5 text-right">{copy.nicheColIndie}</th>
+                  <th class="px-3.5 py-2.5 text-right">
+                    {copy.nicheColMedian}
+                  </th>
+                  <th class="hidden px-3.5 py-2.5 text-right sm:table-cell">
+                    {copy.nicheColScore}
+                  </th>
+                  <th class="hidden px-3.5 py-2.5 md:table-cell">
+                    {copy.nicheColLeader}
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {report.topicBreakdown.map((t) => {
+                  const tCopy = getTopicCopy(t.slug, locale);
+                  const leaderSlug = t.topSignal
+                    ? t.topSignal.slug ||
+                      buildSignalSeoSlug({
+                        id: t.topSignal.id,
+                        titleOrig: t.topSignal.titleOrig,
+                        title: t.topSignal.title,
+                        metricsBadge: t.topSignal.metricsBadge,
+                      })
+                    : null;
+                  return (
+                    <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
+                      <td class="px-3.5 py-2.5 font-semibold">
+                        <a
+                          href={`/${locale}/topic/${t.slug}`}
+                          class="text-slate-900 hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400"
+                        >
+                          {tCopy.label}
+                        </a>
+                      </td>
+                      <td class="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {t.count}
+                      </td>
+                      <td class="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {t.indieCount}
+                      </td>
+                      <td class="px-3.5 py-2.5 text-right font-mono font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                        {formatCompactUsd(t.medianIndieMrrUsd)}
+                      </td>
+                      <td class="hidden px-3.5 py-2.5 text-right font-mono tabular-nums sm:table-cell">
+                        {t.avgScore.toFixed(1)}
+                      </td>
+                      <td class="hidden max-w-xs truncate px-3.5 py-2.5 md:table-cell">
+                        {t.topSignal && leaderSlug ? (
+                          <a
+                            href={`/${locale}/signal/${encodeURIComponent(leaderSlug)}`}
+                            class="text-slate-600 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+                          >
+                            {t.topSignal.title}
+                          </a>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )
+    }
+
+    {/* 5. App Store Top Grossing Movers (Separate Non-USD Section) */}
+    {
+      report.appStoreEntries.length > 0 && (
+        <section class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]">
+          <h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            {copy.appStoreHeading}
+          </h2>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {copy.appStoreSub}
+          </p>
+
+          <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {report.appStoreEntries.map((app) => {
+              const slug =
+                app.slug ||
+                buildSignalSeoSlug({
+                  id: app.id,
+                  titleOrig: app.titleOrig,
+                  title: app.title,
+                  metricsBadge: app.metricsBadge,
+                });
+              return (
+                <a
+                  href={`/${locale}/signal/${encodeURIComponent(slug)}`}
+                  class="group rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 transition-colors hover:border-blue-300 hover:bg-white dark:border-slate-800 dark:bg-slate-900/55 dark:hover:border-blue-500/40"
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="line-clamp-1 text-sm font-semibold text-slate-900 group-hover:text-blue-600 dark:text-slate-100 dark:group-hover:text-blue-400">
+                      {app.title}
+                    </div>
+                    <span class="shrink-0 rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {app.metricsBadge}
+                    </span>
+                  </div>
+                  <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    {app.businessSignal}
+                  </p>
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )
+    }
+
+    {/* 6. Structured FAQ + Newsletter Conversion */}
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <section
+        class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs lg:col-span-8 dark:border-slate-800 dark:bg-[#111827]"
+      >
+        <h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+          {copy.faqHeading}
+        </h2>
+        <div class="mt-4 space-y-3.5">
+          {
+            report.editorial.faqs.map((faq) => (
+              <div class="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
+                <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {faq.question}
+                </h3>
+                <p class="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-slate-300">
+                  {faq.answer}
+                </p>
+              </div>
+            ))
+          }
+        </div>
+        <p class="mt-4 text-[11.5px] leading-relaxed text-slate-400 dark:text-slate-500">
+          {copy.methodologyNote}
+        </p>
+      </section>
+
+      <aside class="space-y-4 lg:col-span-4">
+        <NewsletterCard
+          client:idle
+          copy={newsletterCopy}
+          locale={locale}
+          placement="weekly_revenue_report"
+          turnstileSiteKey={turnstileSiteKey}
+        />
+
+        {
+          availableWeeks.length > 0 && (
+            <div class="rounded-xl border border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]">
+              <h2 class="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {copy.archivesHeading}
+              </h2>
+              <div class="flex flex-wrap gap-1.5">
+                {availableWeeks.map((w, idx) => (
+                  <a
+                    href={
+                      idx === 0
+                        ? `/${locale}/reports/weekly-revenue`
+                        : `/${locale}/reports/weekly-revenue/${w}`
+                    }
+                    class={`rounded-md border px-2 py-1 font-mono text-xs font-medium transition-colors ${
+                      w === report.weekKey
+                        ? "border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-400/50 dark:bg-blue-500/20 dark:text-blue-300"
+                        : "border-slate-200 text-slate-600 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:text-slate-300 dark:hover:text-blue-400"
+                    }`}
+                  >
+                    {w}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )
+        }
+      </aside>
+    </div>
+
+    <Footer
+      locale={locale}
+      markdownTwinHref={markdownTwinHref}
+      feedbackPlacement="weekly_report_footer"
+      marginTopClass="mt-10"
+    />
+  </main>
+
+  <LazyFeedbackModal
+    client:idle
+    locale={locale}
+    copy={feedbackCopy}
+    turnstileSiteKey={turnstileSiteKey}
+  />
+</div>

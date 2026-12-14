@@ -61,6 +61,7 @@ import {
   MIN_HEALTHY_DAILY_SIGNALS,
 } from "../src/lib/sync-schedule";
 import { buildSignalSeoSlug } from "../src/lib/utils";
+import { syncCompletedWeeklyRevenueReports } from "../src/lib/weekly-report-sync";
 import type {
   MetricType,
   RadarDataset,
@@ -610,6 +611,8 @@ async function main() {
   const backfillOnly = process.argv.includes("--backfill-only");
   const backfillMetadataOnly = process.argv.includes("--backfill-metadata");
   const refreshMetaOnly = process.argv.includes("--refresh-meta");
+  const weeklyReportsOnly = process.argv.includes("--weekly-reports-only");
+  const forceWeeklyReports = process.argv.includes("--force-weekly-reports");
   const enrichLocal = process.argv.includes("--enrich-local");
   const useLocal = process.argv.includes("--local");
   const dryRunNoDb = process.argv.includes("--dry-run-no-db");
@@ -626,6 +629,7 @@ async function main() {
     !backfillOnly &&
     !backfillMetadataOnly &&
     !refreshMetaOnly &&
+    !weeklyReportsOnly &&
     !enrichLocal &&
     !scheduleGate.shouldRun
   ) {
@@ -666,6 +670,24 @@ async function main() {
     const snap = await refreshCorpusRuntimeSnapshot(d1, { nowIso });
     console.log(
       `✅ 已刷新 D1 hub_stats 与 corpus_meta 快照（corpusSize=${snap.corpusSize}, buckets=${Object.keys(snap.scoreBuckets).length}, dates=${snap.availableDates.length}, sitemapTotal=${snap.sitemapShardSummary.totalCount}）`
+    );
+    process.exit(0);
+  }
+
+  if (weeklyReportsOnly) {
+    if (!d1) {
+      console.log("ℹ️ 未检测到 Cloudflare D1 执行器，跳过周度真实收入榜同步。");
+      process.exit(0);
+    }
+    console.log(
+      `📊 [AI Founder Radar] 开始生成/补全已完结 ISO 周真实收入榜 (force=${forceWeeklyReports})...`
+    );
+    const weeklyRes = await syncCompletedWeeklyRevenueReports(d1, {
+      forceAll: forceWeeklyReports,
+      useLlm: true,
+    });
+    console.log(
+      `✅ 周度真实收入榜同步完成（已完结周=${weeklyRes.completedWeeksFound}, 新增=${weeklyRes.generatedWeeks.join(",") || "无"}, 升级=${weeklyRes.upgradedWeeks.join(",") || "无"}, 最新周=${weeklyRes.latestWeekKey ?? "无"}, skippedMissingTable=${weeklyRes.skippedDueToMissingTable}）`
     );
     process.exit(0);
   }
@@ -1403,6 +1425,29 @@ async function main() {
     await refreshCorpusRuntimeSnapshot(d1, { nowIso });
   }
 
+  // Auto-generate any newly completed ISO week's Verified Revenue Report (1 offline LLM call / week)
+  let newlyGeneratedWeeklyReports: string[] = [];
+  try {
+    const weeklyRes = await syncCompletedWeeklyRevenueReports(d1, {
+      forceAll: forceWeeklyReports,
+      useLlm: true,
+    });
+    newlyGeneratedWeeklyReports = [
+      ...weeklyRes.generatedWeeks,
+      ...weeklyRes.upgradedWeeks,
+    ];
+    if (newlyGeneratedWeeklyReports.length > 0) {
+      console.log(
+        `📊 [Weekly Revenue Report] 已自动产出/升级周度真实收入榜: ${newlyGeneratedWeeklyReports.join(", ")}`
+      );
+    }
+  } catch (err) {
+    console.warn(
+      "⚠️ 周度真实收入榜自动同步跳过（不影响主日报发刊）:",
+      formatSafeError(err)
+    );
+  }
+
   const recentDatesRes = await d1.query<{ date_key: string }>(
     `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 2`
   );
@@ -1413,17 +1458,23 @@ async function main() {
   const staticCaughtUp = Boolean(
     existingStaticDeployedAt && existingStaticDeployedAt >= nextUpdatedAt
   );
-  const needsDeploy = contentChanged || !staticCaughtUp;
+  const needsDeploy =
+    contentChanged ||
+    !staticCaughtUp ||
+    newlyGeneratedWeeklyReports.length > 0;
 
   writeSyncOutcome({
     dateKey: today,
     previousDateKey,
-    contentChanged,
+    contentChanged: contentChanged || newlyGeneratedWeeklyReports.length > 0,
     needsDeploy,
     newlyDistilledCount: newlyDistilled.length,
     selectedCount: todayAllItems.length,
     updatedAt: nextUpdatedAt,
     staticDeployedAt: existingStaticDeployedAt,
+    ...(newlyGeneratedWeeklyReports.length > 0
+      ? { newlyGeneratedWeeklyReports }
+      : {}),
   });
 
   // Record per-source sync telemetry & alert on >= 2 consecutive active zero-output days

@@ -1,0 +1,77 @@
+---
+import prerenderSnapshot from "virtual:afr-build-snapshot";
+import WeeklyRevenueReportPage from "@/components/astro/WeeklyRevenueReportPage.astro";
+import { isValidLocale, LOCALES } from "@/i18n/config";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import {
+  getSnapshotAvailableWeeks,
+  getSnapshotInProgressWeek,
+  getSnapshotLatestWeeklyReport,
+  setInjectedBuildSnapshot,
+} from "@/lib/build-snapshot";
+import {
+  resolveAstroServerEnv,
+  resolveTurnstileSiteKey,
+} from "@/lib/runtime-env";
+import {
+  buildWeeklyRevenueJsonLd,
+  buildWeeklyRevenueMetadata,
+} from "@/lib/seo";
+
+export const prerender = true;
+
+export function getStaticPaths() {
+  setInjectedBuildSnapshot(prerenderSnapshot);
+  const weeks = getSnapshotAvailableWeeks();
+  if (weeks.length === 0) return [];
+  return LOCALES.map((locale) => ({ params: { locale } }));
+}
+
+const { locale } = Astro.params;
+if (!isValidLocale(locale)) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+setInjectedBuildSnapshot(prerenderSnapshot);
+const report = getSnapshotLatestWeeklyReport(locale);
+if (!report) {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Robots-Tag": "noindex" },
+  });
+}
+
+const availableWeeks = getSnapshotAvailableWeeks();
+const inProgressWeek = getSnapshotInProgressWeek();
+const env = await resolveAstroServerEnv();
+const turnstileSiteKey = resolveTurnstileSiteKey(env);
+
+const seo = buildWeeklyRevenueMetadata({
+  locale,
+  report,
+  isLatestLanding: true,
+  env,
+});
+
+const jsonLd = buildWeeklyRevenueJsonLd({
+  locale,
+  report,
+  isLatestLanding: true,
+  env,
+});
+---
+
+<BaseLayout locale={locale} seo={seo} jsonLd={jsonLd} env={env}>
+  <WeeklyRevenueReportPage
+    locale={locale}
+    report={report}
+    availableWeeks={availableWeeks}
+    inProgressWeek={inProgressWeek}
+    isLatestLanding={true}
+    turnstileSiteKey={turnstileSiteKey}
+    env={env}
+  />
+</BaseLayout>

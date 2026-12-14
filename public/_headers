@@ -65,3 +65,35 @@
 
 /ja/feed.xml
   Content-Type: application/rss+xml; charset=utf-8
+
+/en/reports/weekly-revenue.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/zh/reports/weekly-revenue.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/zh-TW/reports/weekly-revenue.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/ja/reports/weekly-revenue.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/en/reports/weekly-revenue/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/zh/reports/weekly-revenue/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/zh-TW/reports/weekly-revenue/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/ja/reports/weekly-revenue/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex

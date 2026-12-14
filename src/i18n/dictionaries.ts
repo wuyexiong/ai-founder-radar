@@ -144,6 +144,7 @@ export interface Dictionary {
     top3Locate: string;
     weeklyRevenueTitle: string;
     weeklyRevenueBadge: string;
+    weeklyRevenueCta: string;
     toolboxTitle: string;
     toolboxBadge: string;
     tools: IndieToolItem[];
@@ -165,6 +166,7 @@ export interface Dictionary {
     aboutLabel: string;
     privacyLabel: string;
     submitLabel: string;
+    weeklyReportLabel: string;
     sitemapLabel: string;
     rssLabel: string;
     llmsLabel: string;
@@ -427,6 +429,7 @@ const EN_DICT: Dictionary = {
     top3Locate: "Jump to card",
     weeklyRevenueTitle: "💵 Verified Revenue Leaders",
     weeklyRevenueBadge: "Archive",
+    weeklyRevenueCta: "Explore Full Weekly Revenue Report →",
     toolboxTitle: "Zero-Cost Indie Stack",
     toolboxBadge: "Generous Free Tier",
     tools: [
@@ -490,6 +493,7 @@ const EN_DICT: Dictionary = {
     aboutLabel: "About & Methodology",
     privacyLabel: "Privacy Policy",
     submitLabel: "Submit Product",
+    weeklyReportLabel: "Weekly Revenue Report",
     sitemapLabel: "Sitemap",
     rssLabel: "RSS Feed",
     llmsLabel: "llms.txt (AI Index)",
@@ -767,6 +771,7 @@ const ZH_DICT: Dictionary = {
     top3Locate: "点击定位",
     weeklyRevenueTitle: "💵 近期验证营收风向标",
     weeklyRevenueBadge: "跨期精选",
+    weeklyRevenueCta: "查看本周完整真实收入榜 →",
     toolboxTitle: "出海建站零成本工具箱",
     toolboxBadge: "精选免费层",
     tools: [
@@ -829,6 +834,7 @@ const ZH_DICT: Dictionary = {
     aboutLabel: "关于与算法标准",
     privacyLabel: "隐私政策",
     submitLabel: "提交产品",
+    weeklyReportLabel: "周度真实收入榜",
     sitemapLabel: "网站地图",
     rssLabel: "RSS 订阅源",
     llmsLabel: "llms.txt (AI 索引)",
@@ -1102,6 +1108,7 @@ const ZH_TW_DICT: Dictionary = {
     top3Locate: "點擊定位",
     weeklyRevenueTitle: "💵 近期驗證營收風向標",
     weeklyRevenueBadge: "跨期精選",
+    weeklyRevenueCta: "查看本週完整真實收入榜 →",
     toolboxTitle: "獨立開發零成本工具箱",
     toolboxBadge: "精選免費方案",
     tools: [
@@ -1164,6 +1171,7 @@ const ZH_TW_DICT: Dictionary = {
     aboutLabel: "關於與演算法標準",
     privacyLabel: "隱私權政策",
     submitLabel: "提交產品",
+    weeklyReportLabel: "週度真實收入榜",
     sitemapLabel: "網站地圖",
     rssLabel: "RSS 訂閱源",
     llmsLabel: "llms.txt (AI 索引)",
@@ -1437,6 +1445,7 @@ const JA_DICT: Dictionary = {
     top3Locate: "クリックで移動",
     weeklyRevenueTitle: "💵 検証済み収益リーダー事例",
     weeklyRevenueBadge: "横断注目",
+    weeklyRevenueCta: "週間実収益ランキング全件を見る →",
     toolboxTitle: "個人開発ゼロコストツール箱",
     toolboxBadge: "無料枠あり",
     tools: [
@@ -1500,6 +1509,7 @@ const JA_DICT: Dictionary = {
     aboutLabel: "運営・採点基準",
     privacyLabel: "プライバシーポリシー",
     submitLabel: "製品を掲載申請",
+    weeklyReportLabel: "週間実収益ランキング",
     sitemapLabel: "サイトマップ",
     rssLabel: "RSS フィード",
     llmsLabel: "llms.txt (AI 索引)",

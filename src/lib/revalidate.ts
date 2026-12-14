@@ -1,4 +1,5 @@
 import { isPlausibleArchiveDate, LOCALES } from "@/i18n/config";
+import { isValidIsoWeekKey } from "@/lib/revenue-report";
 import {
   isValidSourcePlatform,
   matchCanonicalTopics,
@@ -163,6 +164,7 @@ export function collectWebDeployStaticPurgePaths(): string[] {
 export function buildIndexNowUrlList(params: {
   siteUrl: string;
   dateKey: string;
+  weeklyReportKeys?: readonly string[];
   items?: ReadonlyArray<
     TopicMatchCandidate & {
       id?: string;
@@ -204,10 +206,20 @@ export function buildIndexNowUrlList(params: {
     }
   }
 
+  const validWeeks = (params.weeklyReportKeys ?? []).filter((w) =>
+    isValidIsoWeekKey(w)
+  );
+
   for (const loc of LOCALES) {
     urls.add(`${base}/${loc}`);
     if (isPlausibleArchiveDate(params.dateKey)) {
       urls.add(`${base}/${loc}/daily/${params.dateKey}`);
+    }
+    if (validWeeks.length > 0) {
+      urls.add(`${base}/${loc}/reports/weekly-revenue`);
+      for (const weekKey of validWeeks) {
+        urls.add(`${base}/${loc}/reports/weekly-revenue/${weekKey}`);
+      }
     }
     for (const slug of matchedTopics) {
       urls.add(`${base}/${loc}/topic/${slug}`);

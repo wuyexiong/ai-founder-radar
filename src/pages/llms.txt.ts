@@ -3,6 +3,7 @@ import prerenderSnapshot from "virtual:afr-build-snapshot";
 import { getSiteUrl } from "@/i18n/config";
 import {
   getSnapshotRecentFeedData,
+  getSnapshotWeeklyReportSummaries,
   setInjectedBuildSnapshot,
 } from "@/lib/build-snapshot";
 import { buildLlmsTxt } from "@/lib/feeds";
@@ -19,6 +20,7 @@ export const GET: APIRoute = async () => {
     siteUrl,
     hubDirectory: data.hubDirectory,
     availableDates: data.availableDates,
+    weeklyReports: getSnapshotWeeklyReportSummaries(),
   });
 
   return new Response(body, {

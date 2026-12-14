@@ -13,7 +13,9 @@ export type RadarEventName =
   | "saved_import"
   | "feedback_open"
   | "feedback_submit"
-  | "product_submission";
+  | "product_submission"
+  | "weekly_report_filter"
+  | "weekly_report_copy_thread";
 
 export type RadarEventProps = Record<
   string,

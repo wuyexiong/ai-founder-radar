@@ -21,6 +21,7 @@ import {
   DEV_SECURITY_HEADERS,
   PROD_SECURITY_HEADERS,
 } from "@/lib/security-headers";
+import { isValidIsoWeekKey } from "@/lib/revenue-report";
 import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
 import { resolveSignalSlugWithStatus } from "@/lib/signals-repo";
 import { extractCanonicalSignalId } from "@/lib/utils";
@@ -89,6 +90,7 @@ const ALLOWED_OUTER_FIRST_SEGMENTS = new Set([
   "about",
   "privacy",
   "submit",
+  "reports",
 ]);
 
 function isLocalhostOrigin(rawUrl: string): boolean {
@@ -302,7 +304,8 @@ function resolveOuterFastRejectOrRedirect(
       firstSegment === "signal" ||
       firstSegment === "about" ||
       firstSegment === "privacy" ||
-      firstSegment === "submit")
+      firstSegment === "submit" ||
+      firstSegment === "reports")
   ) {
     const preferred = detectPreferredLocale(
       request.headers.get("accept-language"),
@@ -348,7 +351,7 @@ function resolveOuterFastRejectOrRedirect(
     if (
       segments.length !== 2 ||
       !shard ||
-      !/^(?:core|hubs|daily|signals-[0-4])\.xml$/.test(shard)
+      !/^(?:core|hubs|daily|reports|signals-[0-4])\.xml$/.test(shard)
     ) {
       return fastNotFoundResponse(isHead);
     }
@@ -474,6 +477,32 @@ function resolveOuterFastRejectOrRedirect(
     return null;
   }
 
+  if (secondSegment === "reports") {
+    if (segments.length === 3) {
+      const third = segments[2]!;
+      if (third !== "weekly-revenue" && third !== "weekly-revenue.md") {
+        return fastNotFoundResponse(isHead);
+      }
+      if (!isDev && hasStaticAssets) {
+        return fastNotFoundResponse(isHead);
+      }
+      return null;
+    }
+    if (segments.length === 4 && segments[2] === "weekly-revenue") {
+      const cleanWeek = segments[3]!.replace(/\.md$/i, "");
+      if (!isValidIsoWeekKey(cleanWeek)) {
+        return fastNotFoundResponse(isHead);
+      }
+      // Published weekly reports (HTML & .md) are served directly from Workers Static Assets.
+      // Any fallthrough into Worker in production means that ISO week is unpublished -> fast 404.
+      if (!isDev && hasStaticAssets) {
+        return fastNotFoundResponse(isHead);
+      }
+      return null;
+    }
+    return fastNotFoundResponse(isHead);
+  }
+
   if (secondSegment === "daily") {
     if (segments.length !== 3 || !isPlausibleArchiveDate(segments[2])) {
       return fastNotFoundResponse(isHead);
@@ -531,7 +560,9 @@ function buildInternalCacheResponse(
   const headers = new Headers(response.headers);
   headers.delete(RADAR_DEGRADED_HEADER);
   const internalTtl =
-    response.status === 404 ? EDGE_TTL_FAST_404 : policy.cacheControl;
+    response.status === 404
+      ? (policy.notFoundCacheControl ?? EDGE_TTL_FAST_404)
+      : policy.cacheControl;
   headers.set("Cache-Control", internalTtl);
   headers.delete("CDN-Cache-Control");
   // Internal `caches.default` keys already isolate representations (`?__afr_rep=md` vs HTML).
@@ -554,16 +585,17 @@ function applyOutgoingEdgeCacheHeaders(
   headers.delete(RADAR_DEGRADED_HEADER);
   const isNotFound = response.status === 404;
 
+  const notFoundTtl = policy.notFoundCacheControl ?? EDGE_TTL_FAST_404;
   const clientCacheControl = policy.isHeaderNegotiatedVariant
     ? (policy.clientCacheControl ?? EDGE_VARIANT_CLIENT_CACHE_CONTROL)
     : isNotFound
-      ? EDGE_TTL_FAST_404
+      ? notFoundTtl
       : (policy.clientCacheControl ?? policy.cacheControl);
 
   const cdnCacheControl = policy.isHeaderNegotiatedVariant
     ? (policy.cdnCacheControl ?? EDGE_VARIANT_CDN_CACHE_CONTROL)
     : isNotFound
-      ? EDGE_TTL_FAST_404
+      ? notFoundTtl
       : (policy.cdnCacheControl ?? policy.cacheControl);
 
   headers.set("Cache-Control", clientCacheControl);

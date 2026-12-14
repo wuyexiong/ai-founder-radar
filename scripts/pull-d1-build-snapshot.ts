@@ -8,7 +8,14 @@ import {
   BUILD_SNAPSHOT_PATH,
   buildFallbackSnapshotFromLocalDataset,
   type BuildSnapshotData,
+  type InProgressWeekSummary,
 } from "../src/lib/build-snapshot";
+import {
+  getIsoWeekInfo,
+  type StoredWeeklyRevenueReport,
+  type WeeklyRevenueEditorialTranslations,
+  type WeeklyRevenueReportData,
+} from "../src/lib/revenue-report";
 import {
   isValidTopicSlug,
   matchCanonicalTopics,
@@ -302,7 +309,102 @@ export async function pullSnapshotFromD1(
       score: Number(r.score),
     }));
 
-  // Deduplicate all referenced signal IDs and fetch full 4-locale rows in <= 90-ID chunks (<= 100 bound params)
+  // Fetch persisted weekly revenue reports (gracefully tolerates unmigrated local/test DBs)
+  const weeklyReports: StoredWeeklyRevenueReport[] = [];
+  const weeklyReportSignalIds: string[] = [];
+  try {
+    const weeklyRes = await d1.query<{
+      week_key: string;
+      start_date: string;
+      end_date: string;
+      active_days: number;
+      report_json: string;
+      editorial_translations_json: string;
+      editorial_source: string;
+      generated_at: string;
+      updated_at: string;
+    }>(
+      `SELECT week_key, start_date, end_date, active_days, report_json,
+              editorial_translations_json, editorial_source, generated_at, updated_at
+       FROM weekly_revenue_reports
+       ORDER BY week_key DESC
+       LIMIT 56`
+    );
+    for (const row of weeklyRes.results) {
+      const parsedData = parseJsonSafe<WeeklyRevenueReportData | null>(
+        row.report_json,
+        null
+      );
+      if (!parsedData || !parsedData.weekKey) continue;
+      const editorialTranslations =
+        parseJsonSafe<WeeklyRevenueEditorialTranslations>(
+          row.editorial_translations_json,
+          {}
+        );
+      weeklyReports.push({
+        weekKey: String(row.week_key),
+        startDate: String(row.start_date),
+        endDate: String(row.end_date),
+        activeDays: Number(row.active_days ?? parsedData.activeDays ?? 0),
+        data: parsedData,
+        editorialTranslations,
+        editorialSource:
+          row.editorial_source === "llm" ? "llm" : "fallback",
+        generatedAt: String(row.generated_at ?? ""),
+        updatedAt: String(row.updated_at ?? ""),
+      });
+      for (const entry of parsedData.entries ?? []) {
+        weeklyReportSignalIds.push(entry.signalId);
+      }
+      for (const appId of parsedData.appStoreTopIds ?? []) {
+        weeklyReportSignalIds.push(appId);
+      }
+      for (const topic of parsedData.topicBreakdown ?? []) {
+        if (topic.topSignalId) weeklyReportSignalIds.push(topic.topSignalId);
+      }
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table/i.test(msg)) {
+      console.warn(`⚠️ weekly_revenue_reports 读取跳过: ${msg}`);
+    }
+  }
+
+  // Compute current in-progress ISO week preview count (if activeDate is in an unfinalized week)
+  let inProgressWeek: InProgressWeekSummary | null = null;
+  const activeWeekInfo = getIsoWeekInfo(activeDate);
+  if (
+    activeWeekInfo &&
+    !weeklyReports.some((r) => r.weekKey === activeWeekInfo.weekKey)
+  ) {
+    try {
+      const inProgRow = await d1.first<{
+        cnt: number;
+        active_days: number;
+      }>(
+        `SELECT COUNT(*) AS cnt, COUNT(DISTINCT date_key) AS active_days
+         FROM signal_items
+         WHERE (category = 'revenue' OR metric_type = 'revenue')
+           AND date_key >= ?1
+           AND date_key <= ?2`,
+        [activeWeekInfo.startDate, activeWeekInfo.endDate]
+      );
+      const trackedCount = Number(inProgRow?.cnt ?? 0);
+      if (trackedCount > 0) {
+        inProgressWeek = {
+          weekKey: activeWeekInfo.weekKey,
+          startDate: activeWeekInfo.startDate,
+          endDate: activeWeekInfo.endDate,
+          trackedCount,
+          activeDays: Number(inProgRow?.active_days ?? 0),
+        };
+      }
+    } catch {
+      // ignore non-critical preview count errors
+    }
+  }
+
+  // Deduplicate all referenced signal IDs and fetch full 4-locale rows in <= 85-ID chunks (<= 100 bound params)
   const uniqueIds = Array.from(
     new Set([
       ...homeItemIds,
@@ -310,6 +412,7 @@ export async function pullSnapshotFromD1(
       ...recentSignalIds,
       ...Object.values(topicItemIds).flat(),
       ...Object.values(sourceItemIds).flat(),
+      ...weeklyReportSignalIds,
     ])
   );
 
@@ -332,11 +435,15 @@ export async function pullSnapshotFromD1(
   }
 
   if (fetchStmts.length > 0) {
-    const rowBatches = await d1.batch<D1FullSignalRow>(fetchStmts);
-    for (const batchRes of rowBatches) {
-      for (const row of batchRes.results) {
-        const mapped = mapFullRowToRawRecord(row);
-        signalsById[mapped.id] = mapped;
+    const MAX_BATCH_STATEMENTS = 35;
+    for (let i = 0; i < fetchStmts.length; i += MAX_BATCH_STATEMENTS) {
+      const batchSlice = fetchStmts.slice(i, i + MAX_BATCH_STATEMENTS);
+      const rowBatches = await d1.batch<D1FullSignalRow>(batchSlice);
+      for (const batchRes of rowBatches) {
+        for (const row of batchRes.results) {
+          const mapped = mapFullRowToRawRecord(row);
+          signalsById[mapped.id] = mapped;
+        }
       }
     }
   }
@@ -383,6 +490,8 @@ export async function pullSnapshotFromD1(
     indexableSignals,
     topicItemIds,
     sourceItemIds,
+    weeklyReports,
+    inProgressWeek,
     signalsById,
   };
 }

@@ -20,6 +20,7 @@
     "radar:sync": "node --import tsx --use-env-proxy scripts/sync-radar.ts",
     "radar:backfill": "node --import tsx --use-env-proxy scripts/sync-radar.ts --backfill-only",
     "radar:backfill-meta": "node --import tsx --use-env-proxy scripts/sync-radar.ts --backfill-metadata",
+    "radar:weekly-reports": "node --import tsx --use-env-proxy scripts/sync-radar.ts --weekly-reports-only",
     "radar:post-publish": "node --import tsx scripts/post-deploy-publish.ts",
     "radar:post-publish:web": "node --import tsx scripts/post-deploy-publish.ts --web-only"
   },
