@@ -18,9 +18,14 @@ import {
   PROD_SECURITY_HEADERS,
 } from "../src/lib/security-headers";
 import { searchSignalsCorpus } from "../src/lib/signals-repo";
+import { verifyOptionalTurnstileToken } from "../src/lib/turnstile";
 import { createRadarWorkerGateway } from "../src/worker/gateway";
 import { pullSnapshotFromD1 } from "../scripts/pull-d1-build-snapshot";
-import { syncRemoteD1ToLocalSqlite } from "../scripts/sync-local-d1-from-remote";
+import {
+  subtractUtcDaysFromDateKey,
+  syncRemoteD1ToLocalSqlite,
+} from "../scripts/sync-local-d1-from-remote";
+import { jsonResponse } from "./helpers/env-guard";
 
 function makeSampleRecord(idx: number): D1SignalWriteRecord {
   const id = `sig-sync0000000${idx}`;
@@ -339,5 +344,233 @@ describe("Local dev stability (Plan A) & remote-to-local D1 mirror sync (Plan B)
       emptyRemote.db.close();
       local.db.close();
     }
+  });
+
+  it("5. incremental mode pulls only MAX(date_key) - 3d window, preserves older local rowids & FTS5, and falls back to full when empty", async () => {
+    assert.equal(subtractUtcDaysFromDateKey("2026-12-14", 3), "2026-12-11");
+
+    const remote = createInMemoryD1Executor();
+    const local = createInMemoryD1Executor();
+
+    try {
+      // Seed 4 dates on remote: 2026-12-01 (old), 2026-12-11 (window edge), 2026-12-14 (local max), 2026-12-15 (new)
+      const oldRec: D1SignalWriteRecord = {
+        ...makeSampleRecord(1),
+        id: "sig-old00000001",
+        dateKey: "2026-12-01",
+        sourceUrl: "https://example.com/old-1",
+      };
+      const edgeRec: D1SignalWriteRecord = {
+        ...makeSampleRecord(2),
+        id: "sig-edge0000002",
+        dateKey: "2026-12-11",
+        sourceUrl: "https://example.com/edge-2",
+        titleZh: "边界日期更新后标题",
+      };
+      const day14Rec: D1SignalWriteRecord = {
+        ...makeSampleRecord(3),
+        id: "sig-day14000003",
+        dateKey: "2026-12-14",
+        sourceUrl: "https://example.com/day14-3",
+        score: 9.1,
+      };
+      const newDay15Rec: D1SignalWriteRecord = {
+        ...makeSampleRecord(4),
+        id: "sig-new15000004",
+        dateKey: "2026-12-15",
+        sourceUrl: "https://example.com/new15-4",
+        titleZh: "全新增量抓取信号",
+      };
+
+      await executeGroupedStatementsInBatches(remote.executor, [
+        buildSignalUpsertStatements(oldRec, "id"),
+        buildSignalUpsertStatements(edgeRec, "id"),
+        buildSignalUpsertStatements(day14Rec, "id"),
+        buildSignalUpsertStatements(newDay15Rec, "id"),
+      ]);
+      await remote.executor.batch([
+        ...["2026-12-15", "2026-12-14", "2026-12-11", "2026-12-01"].map(
+          (dateKey) => ({
+            sql: `INSERT INTO daily_stats (
+                    date_key, scanned_count, selected_count, estimated_read_minutes,
+                    summary_note, summary_translations_json, updated_at
+                  ) VALUES (?1, 100, 1, 5, 'summary', '{}', '2026-12-15T00:00:00.000Z')`,
+            params: [dateKey],
+          })
+        ),
+        ...buildHubStatsRefreshStatements("2026-12-15T00:00:00.000Z"),
+      ]);
+      await refreshCorpusRuntimeSnapshot(remote.executor, {
+        nowIso: "2026-12-15T00:00:00.000Z",
+      });
+
+      // Empty local SQLite with incremental=true automatically falls back to full sync
+      const emptyFallback = await syncRemoteD1ToLocalSqlite({
+        remoteD1: remote.executor,
+        localDb: local.db,
+        incremental: true,
+      });
+      assert.equal(emptyFallback.syncMode, "full");
+      assert.equal(emptyFallback.signalItemsCount, 4);
+
+      // Now simulate local state at 2026-12-14 (delete day15, add stale row inside window, record old rowid)
+      local.db
+        .prepare(
+          "DELETE FROM signal_fts WHERE rowid = (SELECT rowid FROM signal_items WHERE id = 'sig-new15000004')"
+        )
+        .run();
+      local.db
+        .prepare("DELETE FROM signal_topics WHERE signal_id = 'sig-new15000004'")
+        .run();
+      local.db
+        .prepare("DELETE FROM signal_items WHERE id = 'sig-new15000004'")
+        .run();
+
+      const staleWindowRec: D1SignalWriteRecord = {
+        ...makeSampleRecord(5),
+        id: "sig-stalewin005",
+        dateKey: "2026-12-13",
+        sourceUrl: "https://example.com/stale-in-window",
+      };
+      await executeGroupedStatementsInBatches(local.executor, [
+        buildSignalUpsertStatements(staleWindowRec, "id"),
+      ]);
+      local.db
+        .prepare(
+          "UPDATE signal_items SET title_zh = '旧版本边界标题' WHERE id = 'sig-edge0000002'"
+        )
+        .run();
+
+      const oldRowidBefore = (
+        local.db
+          .prepare("SELECT rowid FROM signal_items WHERE id = 'sig-old00000001'")
+          .get() as { rowid: number }
+      ).rowid;
+
+      // Track queried signal_items SQL on remote to confirm 2026-12-01 is NEVER fetched!
+      const queriedDates: string[] = [];
+      const trackedRemote = {
+        ...remote.executor,
+        async batch<T = Record<string, unknown>>(
+          stmts: Parameters<typeof remote.executor.batch>[0]
+        ) {
+          for (const s of stmts) {
+            if (s.sql.includes("FROM signal_items") && s.params?.[0]) {
+              queriedDates.push(String(s.params[0]));
+            }
+          }
+          return remote.executor.batch<T>(stmts);
+        },
+      };
+
+      const incSummary = await syncRemoteD1ToLocalSqlite({
+        remoteD1: trackedRemote,
+        localDb: local.db,
+        incremental: true,
+        lookbackDays: 3,
+      });
+
+      assert.equal(incSummary.syncMode, "incremental");
+      assert.equal(incSummary.incrementalCutoffDate, "2026-12-11");
+      assert.equal(
+        queriedDates.includes("2026-12-01"),
+        false,
+        "incremental sync must NOT pull dates older than MAX(date_key) - 3d"
+      );
+      assert.equal(incSummary.fetchedRemoteSignalsCount, 3);
+      assert.equal(incSummary.signalItemsCount, 4);
+      assert.equal(incSummary.signalFtsCount, 4);
+      assert.equal(incSummary.removedStaleSignals, 1);
+
+      // Older record outside 3d window kept exact same rowid
+      const oldRowidAfter = (
+        local.db
+          .prepare("SELECT rowid FROM signal_items WHERE id = 'sig-old00000001'")
+          .get() as { rowid: number }
+      ).rowid;
+      assert.equal(oldRowidAfter, oldRowidBefore);
+
+      // Updated & newly inserted records inside window are searchable via FTS5
+      const localExec = createSqliteD1Executor(local.db);
+      const incSearch = await searchSignalsCorpus(
+        { query: "增量抓取", locale: "zh", limit: 10 },
+        { d1: localExec }
+      );
+      assert.equal(incSearch.items.length, 1);
+      assert.equal(incSearch.items[0]!.id, "sig-new15000004");
+    } finally {
+      remote.db.close();
+      local.db.close();
+    }
+  });
+
+  it("6. dev Turnstile adaptation unblocks localhost dev testing without ever weakening production validation", async () => {
+    const prodEnv = {
+      TURNSTILE_SECRET_KEY: "ts_prod_secret",
+      TURNSTILE_EXPECTED_HOSTNAMES: "radar.aibuildon.com",
+    };
+
+    // 6a. Local DEV + localhost bypasses prod hostname lock when no token is issued
+    const devBypass = await verifyOptionalTurnstileToken({
+      payload: {},
+      headers: new Headers(),
+      expectedAction: "newsletter_subscribe",
+      env: prodEnv,
+      requestUrl: "http://localhost:4321/api/newsletter/subscribe",
+      isDev: true,
+    });
+    assert.deepEqual(devBypass, { ok: true, skipped: true });
+
+    // 6b. Local DEV + localhost accepts Cloudflare test/localhost hostname returned by siteverify
+    const devVerified = await verifyOptionalTurnstileToken({
+      payload: { turnstileToken: "dev-dummy-token" },
+      headers: new Headers(),
+      expectedAction: "product_submit",
+      env: prodEnv,
+      requestUrl: "http://127.0.0.1:4321/api/submissions",
+      isDev: true,
+      fetchImpl: async () =>
+        jsonResponse({
+          success: true,
+          action: "product_submit",
+          hostname: "localhost",
+        }),
+    });
+    assert.deepEqual(devVerified, { ok: true, skipped: false });
+
+    // 6c. Production (`isDev: false`) NEVER weakens validation even if requestUrl is localhost!
+    const prodLocalhostMissing = await verifyOptionalTurnstileToken({
+      payload: {},
+      headers: new Headers(),
+      expectedAction: "newsletter_subscribe",
+      env: prodEnv,
+      requestUrl: "http://localhost:4321/api/newsletter/subscribe",
+      isDev: false,
+    });
+    assert.deepEqual(prodLocalhostMissing, {
+      ok: false,
+      code: "TURNSTILE_REQUIRED",
+      status: 403,
+    });
+
+    const prodLocalhostSpoofedHost = await verifyOptionalTurnstileToken({
+      payload: { turnstileToken: "some-token" },
+      headers: new Headers(),
+      expectedAction: "product_submit",
+      env: prodEnv,
+      requestUrl: "http://localhost:4321/api/submissions",
+      isDev: false,
+      fetchImpl: async () =>
+        jsonResponse({
+          success: true,
+          action: "product_submit",
+          hostname: "localhost",
+        }),
+    });
+    assert.deepEqual(prodLocalhostSpoofedHost, {
+      ok: false,
+      code: "TURNSTILE_FAILED",
+      status: 403,
+    });
   });
 });

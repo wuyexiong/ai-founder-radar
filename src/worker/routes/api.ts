@@ -467,6 +467,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       clientIp: ip,
       expectedAction: "newsletter_subscribe",
       env: c.env,
+      requestUrl: c.req.url,
     });
     if (!turnstileCheck.ok) {
       return c.json(
@@ -977,6 +978,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       clientIp: ip,
       expectedAction: "feedback_submit",
       env: c.env,
+      requestUrl: c.req.url,
     });
     if (!turnstileCheck.ok) {
       return c.json(
@@ -1153,6 +1155,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       clientIp: ip,
       expectedAction: "product_submit",
       env: c.env,
+      requestUrl: c.req.url,
     });
     if (!turnstileCheck.ok) {
       return c.json(

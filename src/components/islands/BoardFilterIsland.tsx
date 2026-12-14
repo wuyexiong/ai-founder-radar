@@ -1,4 +1,4 @@
-import type { ComponentChildren, JSX } from "preact";
+import type { ComponentChildren, TargetedEvent } from "preact";
 import {
   useEffect,
   useLayoutEffect,
@@ -984,7 +984,7 @@ export function BoardFilterIsland({
   };
 
   const handleImportBackupChange = async (
-    e: JSX.TargetedEvent<HTMLInputElement>
+    e: TargetedEvent<HTMLInputElement>
   ) => {
     const file = e.currentTarget.files?.[0];
     if (!file) return;

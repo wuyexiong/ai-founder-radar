@@ -1,8 +1,9 @@
-import type { JSX } from "preact";
+import type { TargetedMouseEvent } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Locale } from "@/i18n/config";
 import { type CardIslandCopy, formatTpl } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { dispatchOpenXShare } from "@/lib/island-events";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
 import type { TopicSlug } from "@/lib/seo-taxonomy";
@@ -158,7 +159,7 @@ export function SignalCard({
   ]);
 
   const handleDetailLinkClick = (
-    e: JSX.TargetedMouseEvent<HTMLAnchorElement>,
+    e: TargetedMouseEvent<HTMLAnchorElement>,
     placement: "title" | "score_badge"
   ) => {
     if (
@@ -219,31 +220,7 @@ export function SignalCard({
       permalink,
     });
 
-    let success = false;
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(briefText);
-        success = true;
-      }
-    } catch {
-      success = false;
-    }
-
-    if (!success && typeof document !== "undefined") {
-      try {
-        const ta = document.createElement("textarea");
-        ta.value = briefText;
-        ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        success = document.execCommand("copy");
-        document.body.removeChild(ta);
-      } catch {
-        success = false;
-      }
-    }
+    const success = await copyTextToClipboard(briefText);
 
     if (success) {
       trackRadarEvent("signal_copy_brief", {

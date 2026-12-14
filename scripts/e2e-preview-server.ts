@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -212,16 +213,29 @@ async function main() {
 
   const builtActiveDate = readBuiltActiveDate(cwd);
   const localProjectState = resolve(cwd, ".wrangler/state");
-  const useLocalProjectState =
+  const useLocalProjectD1 =
     Boolean(builtActiveDate) &&
     hasPopulatedDateInState(localProjectState, builtActiveDate!);
 
-  const persistDir = useLocalProjectState
-    ? localProjectState
-    : await seedOfflineTempState(cwd);
+  let persistDir: string;
+  if (useLocalProjectD1) {
+    // Copy ONLY `v3/d1` into an isolated temp state dir so:
+    // 1) Stale `v3/cache` HTML from previous builds never causes /_astro/* chunk hash mismatches;
+    // 2) Developer `.wrangler/state` is never mutated by E2E runs.
+    rmSync(E2E_TEMP_STATE_DIR, { recursive: true, force: true });
+    mkdirSync(resolve(E2E_TEMP_STATE_DIR, "v3"), { recursive: true });
+    cpSync(
+      resolve(localProjectState, "v3/d1"),
+      resolve(E2E_TEMP_STATE_DIR, "v3/d1"),
+      { recursive: true }
+    );
+    persistDir = E2E_TEMP_STATE_DIR;
+  } else {
+    persistDir = await seedOfflineTempState(cwd);
+  }
 
   console.log(
-    `🚀 Starting offline E2E workerd preview on http://${HOST}:${PORT} (activeDate=${builtActiveDate ?? "unknown"}, state=${useLocalProjectState ? ".wrangler/state" : E2E_TEMP_STATE_DIR})`
+    `🚀 Starting offline E2E workerd preview on http://${HOST}:${PORT} (activeDate=${builtActiveDate ?? "unknown"}, state=${useLocalProjectD1 ? "isolated-copy-of-.wrangler/state/v3/d1" : "seeded-local-signals"})`
   );
 
   const wranglerBin = resolve(cwd, "node_modules/.bin/wrangler");

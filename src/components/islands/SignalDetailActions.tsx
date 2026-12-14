@@ -6,6 +6,7 @@ import type {
   DetailRelatedSectionCopy,
 } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import {
   dispatchOpenXShare,
   loadSavedSnapshotsFromStorage,
@@ -195,31 +196,7 @@ export function SignalDetailActions(props: SignalDetailActionsProps) {
       permalink: detailUrl,
     });
 
-    let success = false;
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(briefText);
-        success = true;
-      }
-    } catch {
-      success = false;
-    }
-
-    if (!success && typeof document !== "undefined") {
-      try {
-        const ta = document.createElement("textarea");
-        ta.value = briefText;
-        ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        success = document.execCommand("copy");
-        document.body.removeChild(ta);
-      } catch {
-        success = false;
-      }
-    }
+    const success = await copyTextToClipboard(briefText);
 
     if (success) {
       trackRadarEvent("signal_copy_brief", {

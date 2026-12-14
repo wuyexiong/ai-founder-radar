@@ -472,7 +472,12 @@ describe("SEO Metadata, Sitemap/Robots, Hono Worker Routing & D1 Config Guardrai
         false,
         "CI workflow must not inject any repository Secrets"
       );
-      assert.ok(ciYml.includes('DATABASE_URL: ""'));
+      assert.equal(
+        ciYml.includes("DATABASE_URL"),
+        false,
+        "CI workflow must not carry retired PostgreSQL DATABASE_URL references"
+      );
+      assert.ok(ciYml.includes("npm run test:e2e"));
       assert.ok(ciYml.includes("paths-ignore:"));
       assert.ok(ciYml.includes("npm run typecheck"));
       assert.ok(ciYml.includes("npm run test:coverage"));

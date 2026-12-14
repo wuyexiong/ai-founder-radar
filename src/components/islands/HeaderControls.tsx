@@ -1,4 +1,4 @@
-import type { JSX } from "preact";
+import type { TargetedMouseEvent } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   Bookmark,
@@ -151,8 +151,7 @@ export function HeaderControls({
       mql.addEventListener("change", syncTheme);
       return () => mql.removeEventListener("change", syncTheme);
     }
-    mql.addListener(syncTheme);
-    return () => mql.removeListener(syncTheme);
+    return undefined;
   }, [themeMode, themeHydrated]);
 
   // Sync desktop search + saved badge with BoardFilterIsland
@@ -375,7 +374,7 @@ export function HeaderControls({
     canRestoreDetailToIssue && returnCtx ? returnCtx.returnHref : centerBackHref;
 
   const handleCenterBackClick = (
-    e: JSX.TargetedMouseEvent<HTMLAnchorElement>
+    e: TargetedMouseEvent<HTMLAnchorElement>
   ) => {
     if (
       !canRestoreDetailToIssue ||

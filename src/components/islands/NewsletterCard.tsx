@@ -1,4 +1,4 @@
-import type { JSX } from "preact";
+import type { TargetedSubmitEvent } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Mail } from "lucide-preact";
 import type { Locale } from "@/i18n/config";
@@ -58,7 +58,7 @@ export function NewsletterCard({
     }
   };
 
-  const handleSubmit = async (e: JSX.TargetedEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: TargetedSubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = emailInput.trim();
     if (!trimmed || status === "submitting") return;

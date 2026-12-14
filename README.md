@@ -46,7 +46,7 @@ Most AI newsletters drown builders in big-tech press releases, funding announcem
 
 ## 8 Primary Signal Sources
 
-Once daily at `23:30 PT` (`America/Los_Angeles`, auto-DST: `14:30 PDT` / `15:30 PST` UTC+8, 31 minutes before Product Hunt's `00:01 PT` daily reset), the collector pipeline scans 8 complementary overseas ecosystems in parallel, deduplicates against historical URLs, records per-source health audits (`sync_runs`), and scores commercial viability (`1.0–10.0`):
+Once daily at `23:30 PT` (`America/Los_Angeles`, auto-DST: `14:30 PDT` / `15:30 PST` UTC+8, 31 minutes before Product Hunt's `00:01 PT` daily reset), the collector pipeline scans 8 complementary overseas ecosystems in parallel, canonicalizes URLs & merges cross-source duplicates (same batch & 3-day window), re-surfaces 30+ day revenue/rank growth milestones, records per-source health audits (`sync_runs`), and scores commercial viability (`1.0–10.0`):
 
 | Source | Signal Category | Collection Method | Commercial Focus |
 | :--- | :--- | :--- | :--- |
@@ -80,7 +80,7 @@ flowchart LR
 - **Database & Full-Text Search**: [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite + `WITHOUT ROWID` `signal_topics` + `rowid`-aligned `signal_fts` FTS5 with CJK bigrams + covering sitemap indexes) — automatic offline fallback to [`local-signals.json`](./src/data/local-signals.json) when unconfigured.
 - **AI Distillation Engine (Offline Only)**: Multi-provider fallback supporting [Google Gemini API](https://ai.google.dev/) (Flash-Lite / Flash rotation), OpenAI-compatible endpoints (DeepSeek / SiliconFlow), or local Apple Silicon **Rapid-MLX / Ollama** + `opencc-js` (`cn -> twp`).
 - **Security & Analytics**: Cloudflare Turnstile anti-bot verification, salted Web Crypto SHA-256 IP sliding-window rate limits, strict CSP/HSTS headers, Cloudflare Web Analytics, and optional PostHog / GA4 / Microsoft Clarity hooks.
-- **Automation & Growth**: [GitHub Actions](https://github.com/features/actions) atomic publish pipeline + Cloudflare Cron Watchdog + [Resend](https://resend.com/) (Double Opt-In & RFC 8058 one-click unsubscribe) + [IndexNow](https://www.indexnow.org/) + webhook ops alerts (Feishu / Slack / Discord / Telegram / Bark).
+- **Automation & Growth**: [GitHub Actions](https://github.com/features/actions) atomic daily publish (`radar-cron.yml`) + zero-LLM code-push auto-deploy (`deploy-web.yml` with `--web-only` cache purge) + Cloudflare Cron Watchdog + Founder self-submission & Featured spotlight (`/[locale]/submit`) + [Resend](https://resend.com/) (Double Opt-In & RFC 8058 one-click unsubscribe) + [IndexNow](https://www.indexnow.org/) + webhook ops alerts (Feishu / Slack / Discord / Telegram / Bark).
 
 ---
 
@@ -105,12 +105,13 @@ To preview the exact latest production dataset locally without homepage/detail-p
 
 ```bash
 # Authenticate once via `npx wrangler login` (or set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in .env.local)
-npm run sync:local-from-prod
+npm run sync:local-from-prod       # Full mirror (first-time local setup)
+npm run sync:local-from-prod:inc   # Fast incremental sync (looks back 3 days from local MAX(date_key))
 ```
 
 What `npm run sync:local-from-prod` does:
 - Applies local D1 schema migrations (`wrangler d1 migrations apply ai-founder-radar-db --local`) automatically if needed.
-- Reads **public editorial tables only** (`daily_stats`, `hub_stats`, `corpus_meta`, `signal_items`) from remote Cloudflare D1 via keyset pagination (`0` remote writes, `0` Worker requests; private PII tables `newsletter_subscribers` and `user_feedback` are **never** pulled).
+- Reads **public editorial tables only** (`daily_stats`, `hub_stats`, `corpus_meta`, `signal_items`) from remote Cloudflare D1 via keyset pagination (or indexed 3-day lookback in `--incremental` mode — `0` remote writes, `0` Worker requests; private PII tables `newsletter_subscribers`, `user_feedback`, and `product_submissions` are **never** pulled).
 - Rebuilds `signal_topics` and `rowid`-aligned `signal_fts` (FTS5 CJK bigrams) locally in one atomic SQLite transaction.
 - Regenerates `.cache/build-snapshot.json` directly from the synced local SQLite (`0` extra remote D1 reads).
 
@@ -134,8 +135,9 @@ npm run deploy                     # Deploy to Cloudflare Workers & Static Asset
 
 ```bash
 npm run cf-typegen          # Generate Worker runtime types
-npm run typecheck           # Astro + TypeScript strict check
+npm run typecheck           # Astro + TypeScript strict check (0 errors, 0 warnings, 0 hints)
 npm test                    # Pure offline unit tests (node:sqlite real D1 simulation)
+npm run test:e2e            # Offline Playwright real-browser smoke suite (UTC + Asia/Shanghai)
 ```
 
 ### Environment Variables & Secrets
@@ -154,6 +156,7 @@ npm test                    # Pure offline unit tests (node:sqlite real D1 simul
 | `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Worker Secret + Actions | No | Activates Double Opt-In confirmation emails & daily post-sync digest |
 | `OPS_ALERT_WEBHOOK_URL` | Worker Secret + Actions | No | Sends failure & consecutive-zero source alerts to Feishu/Slack/Discord/Telegram |
 | `NEXT_PUBLIC_SITE_URL` | `wrangler.jsonc` / Actions | Recommended | Canonical production origin (e.g., `https://radar.aibuildon.com`) |
+| `NEXT_PUBLIC_SPONSOR_CHECKOUT_URL` | GitHub Actions / Env | No | Optional external checkout link (Creem / Lemon Squeezy) for `/[locale]/submit` Featured placement |
 
 ---
 

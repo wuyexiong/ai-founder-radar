@@ -46,7 +46,7 @@
 
 ## 8 大海外一手商业信源矩阵
 
-每天两次（北京时间早盘 `07:23` + 美西深夜 `23:23 PT` 结榜前夕补采），采集管线并行扫描以下 8 大海外一手渠道，完成跨日及同日增量 URL 防重、单源健康度审计（`sync_runs` 连续零产出自动告警）与商业参考价值打分（`1.0 ~ 10.0`，低于 `6.3` 自动淘汰）：
+每日一次美西收官全量同步（`23:30 PT` / `America/Los_Angeles` 自动适配夏冬令时，对应北京时间 `14:30` / `15:30`，在 Product Hunt `00:01 PT` 换榜前 31 分钟完成），采集管线并行扫描以下 8 大海外一手渠道，执行 URL 规范化、批内及近 3 日跨源同产品交叉验证合并、满 30 天营收/排名跃升增长里程碑重入榜、单源健康度审计（`sync_runs` 连续零产出自动告警）与商业参考价值打分（`1.0 ~ 10.0`，低于 `6.3` 自动淘汰）：
 
 | 信源平台 | 信号类型 | 采集方式 | 核心商业看点 |
 | :--- | :--- | :--- | :--- |
@@ -65,7 +65,7 @@
 
 ```mermaid
 flowchart LR
-  Cron["⏰ Cloudflare Cron 巡检 + GitHub Actions (早 07:23 + 美西 23:23 PT)"] --> Collectors["📡 8 大海外信源并行采集 + sync_runs 健康审计"]
+  Cron["⏰ Cloudflare Cron 巡检 + GitHub Actions (每日 23:30 PT / 北京 14:30–15:30)"] --> Collectors["📡 8 大海外信源并行采集 + 跨源归并 + sync_runs 审计"]
   Collectors --> Distiller["🧠 离线 AI 商业透镜四语种提炼 (简/繁/英/日)"]
   Distiller --> D1[("🗄️ Cloudflare D1 (SQLite + FTS5 中日韩分词)")]
   D1 --> Build["🏗️ 拉取快照 → Astro 6 静态热页构建 + Wrangler 发布"]
@@ -80,7 +80,7 @@ flowchart LR
 - **数据库与全文检索**：[Cloudflare D1](https://developers.cloudflare.com/d1/)（原生边缘 SQLite + `WITHOUT ROWID` `signal_topics` + `rowid` 对齐 `signal_fts` FTS5 中日韩 Bigrams 分词 + 覆盖索引零回表）— 未配置 D1 时自动降级读取内置样本库 [`local-signals.json`](./src/data/local-signals.json)。
 - **离线 AI 提炼引擎**：支持 [Google Gemini API](https://ai.google.dev/)（Flash-Lite / Flash 自动轮换）、OpenAI 兼容接口（DeepSeek / 硅基流动），或本机 Apple Silicon **Rapid-MLX / Ollama** 本地大模型 + `opencc-js` 台湾正体字词转换（仅离线运行，绝不进入 Worker 包体）。
 - **安全与观测**：Cloudflare Turnstile 人机校验、Web Crypto 加盐 SHA-256 滑窗限流、严格 CSP/HSTS 响应头、Cloudflare Web Analytics，以及可选 PostHog / GA4 / Microsoft Clarity 埋点。
-- **自动化与告警**：[GitHub Actions](https://github.com/features/actions) 原子发刊流水线 + Cloudflare Cron Watchdog 自愈巡检 + [Resend](https://resend.com/)（Double Opt-In 双重确认与 RFC 8058 一键退订）+ 飞书/Slack/Discord/Telegram/Bark 运维告警 Webhook。
+- **自动化与商业化基建**：[GitHub Actions](https://github.com/features/actions) 每日原子发刊流水线（`radar-cron.yml`）+ 零 LLM 消耗代码推送自动部署（`deploy-web.yml` + `--web-only` 缓存清理）+ Cloudflare Cron Watchdog 自愈巡检 + 创始人自助投稿与 Featured 置顶通道（`/[locale]/submit`）+ [Resend](https://resend.com/)（Double Opt-In 双重确认与 RFC 8058 一键退订）+ 飞书/Slack/Discord/Telegram/Bark 运维告警 Webhook。
 
 ---
 
@@ -105,12 +105,13 @@ npm run dev
 
 ```bash
 # 提前通过 `npx wrangler login` 登录一次（或在 .env.local 配置 CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN）
-npm run sync:local-from-prod
+npm run sync:local-from-prod       # 首次全量镜像同步
+npm run sync:local-from-prod:inc   # 日常增量同步（按本地 MAX(date_key) 回溯 3 天，大幅降低 D1 读取）
 ```
 
 `npm run sync:local-from-prod` 会按序完成：
 - 自动补齐本地 Wrangler D1 Schema 迁移（`wrangler d1 migrations apply ai-founder-radar-db --local`）。
-- 仅以**只读**主键游标分页从远端 D1 拉取公开业务表（`daily_stats`、`hub_stats`、`corpus_meta`、`signal_items`），**0 远端写入、0 Worker 请求**，且**绝不拉取** `newsletter_subscribers` / `user_feedback` 等隐私表。
+- 仅以**只读**主键游标分页（或 `--incremental` 3 天回溯窗口索引）从远端 D1 拉取公开业务表（`daily_stats`、`hub_stats`、`corpus_meta`、`signal_items`），**0 远端写入、0 Worker 请求**，且**绝不拉取** `newsletter_subscribers` / `user_feedback` / `product_submissions` 等隐私表。
 - 在本地单个 SQLite 事务内原子写入并离线重建 `signal_topics` 与 `rowid` 1:1 对齐的 `signal_fts`（FTS5 中日韩分词表）。
 - 直接基于同步后的本地 SQLite 重新生成 `.cache/build-snapshot.json`（**0 额外远端 D1 读取**）。
 
@@ -134,8 +135,9 @@ npm run deploy                     # 发布至 Cloudflare Workers & Static Asset
 
 ```bash
 npm run cf-typegen          # 生成 Worker 运行时类型声明
-npm run typecheck           # Astro + TypeScript 零报错检查
+npm run typecheck           # Astro + TypeScript 零报错零提示检查
 npm test                    # 纯离线全量单测（内置 node:sqlite 真实 D1 仿真）
+npm run test:e2e            # 离线 Playwright 真实浏览器冒烟门禁（UTC + Asia/Shanghai）
 ```
 
 ### 核心环境变量与 Secrets 速查表
@@ -151,9 +153,10 @@ npm test                    # 纯离线全量单测（内置 node:sqlite 真实 
 | `REVALIDATE_SECRET` | Worker Secret + Actions | 推荐 | 保护 `/api/revalidate` 与 `/api/cron/watchdog` 鉴权接口 |
 | `GITHUB_DISPATCH_TOKEN` | Worker Secret | 推荐 | 供 Cloudflare Cron Watchdog 准点派发 `radar-cron.yml` |
 | `TURNSTILE_SECRET_KEY` | Worker Secret | 推荐 | 订阅与反馈表单的服务端 Cloudflare Turnstile 校验密钥 |
-| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Worker Secret + Actions | 否 | 填入后自动开启 Double Opt-In 确认信与每日早 8 点精选早报 |
-| `OPS_ALERT_WEBHOOK_URL` | Worker Secret + Actions | 否 | 同步异常、部署失败及单信源连续零产出时发送飞书/Slack/Telegram 告警 |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Worker Secret + Actions | 否 | 填入后自动开启 Double Opt-In 确认信与每日 23:30 PT 发刊后精选日报 |
+| `OPS_ALERT_WEBHOOK_URL` | Worker Secret + Actions | 否 | 同步异常、部署失败、新投稿通知及单信源连续零产出时发送飞书/Slack/Telegram 告警 |
 | `NEXT_PUBLIC_SITE_URL` | `wrangler.jsonc` / Actions | 推荐 | 正式站点根域名（如 `https://radar.aibuildon.com`），用于 Sitemap 与 Canonical |
+| `NEXT_PUBLIC_SPONSOR_CHECKOUT_URL` | GitHub Actions / Env | 否 | 可选外部支付链接（Creem / Lemon Squeezy），用于 `/[locale]/submit` Featured 置顶位 |
 
 ---
 

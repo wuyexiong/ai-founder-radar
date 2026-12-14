@@ -80,15 +80,31 @@ interface RemoteSignalItemRow {
 }
 
 export interface LocalMirrorSummary {
+  syncMode: "full" | "incremental";
+  incrementalCutoffDate: string | null;
   remoteMode: D1Executor["mode"];
   dailyStatsCount: number;
   hubStatsCount: number;
   corpusMetaCount: number;
+  fetchedRemoteSignalsCount: number;
   signalItemsCount: number;
   signalTopicsCount: number;
   signalFtsCount: number;
   removedStaleSignals: number;
   latestDateKey: string | null;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function subtractUtcDaysFromDateKey(
+  dateKey: string,
+  days: number
+): string | null {
+  if (!ISO_DATE_RE.test(dateKey)) return null;
+  const ts = Date.parse(`${dateKey}T00:00:00Z`);
+  if (!Number.isFinite(ts)) return null;
+  const target = new Date(ts - Math.max(0, Math.floor(days)) * 86_400_000);
+  return target.toISOString().slice(0, 10);
 }
 
 function normalizeJsonColumn(raw: unknown, fallback: "[]" | "{}"): string {
@@ -162,21 +178,104 @@ async function fetchAllRemoteSignalItems(
   return allRows;
 }
 
+async function fetchRemoteSignalItemsSinceDate(
+  remoteD1: D1Executor,
+  cutoffDateKey: string,
+  targetDates: readonly string[],
+  pageSize: number,
+  logger?: (msg: string) => void
+): Promise<RemoteSignalItemRow[]> {
+  const windowDates = targetDates
+    .filter((d) => ISO_DATE_RE.test(d) && d >= cutoffDateKey)
+    .sort((a, b) => b.localeCompare(a));
+
+  if (windowDates.length === 0) {
+    return [];
+  }
+
+  const allRows: RemoteSignalItemRow[] = [];
+  const batchChunkSize = 25;
+  let truncatedByCap = false;
+
+  for (let offset = 0; offset < windowDates.length; offset += batchChunkSize) {
+    const slice = windowDates.slice(offset, offset + batchChunkSize);
+    const results = await remoteD1.batch<RemoteSignalItemRow>(
+      slice.map((dateKey) => ({
+        sql: `SELECT
+                id, date_key, title_zh, title_orig, category, what_it_is,
+                business_signal, indie_takeaway, metrics_badge, metric_type,
+                tags_json, topics_json, seo_slug, translations_json, score,
+                is_top_pick, source_platform, source_sublabel, source_url,
+                published_at, created_at
+              FROM signal_items
+              WHERE date_key = ?1
+              ORDER BY score DESC
+              LIMIT 500`,
+        params: [dateKey],
+      }))
+    );
+
+    for (const res of results) {
+      const batch = res.results ?? [];
+      if (batch.length >= 500) {
+        truncatedByCap = true;
+      }
+      allRows.push(...batch);
+    }
+  }
+
+  if (truncatedByCap) {
+    logger?.(
+      "   ⚠️ 单日信号超过 500 条，回退增量游标分页以确保完整拉取…"
+    );
+    const fullWindow: RemoteSignalItemRow[] = [];
+    let cursorId = "";
+    while (true) {
+      const res = await remoteD1.query<RemoteSignalItemRow>(
+        `SELECT
+           id, date_key, title_zh, title_orig, category, what_it_is,
+           business_signal, indie_takeaway, metrics_badge, metric_type,
+           tags_json, topics_json, seo_slug, translations_json, score,
+           is_top_pick, source_platform, source_sublabel, source_url,
+           published_at, created_at
+         FROM signal_items
+         WHERE date_key >= ?1 AND id > ?2
+         ORDER BY id ASC
+         LIMIT ?3`,
+        [cutoffDateKey, cursorId, pageSize]
+      );
+      const batch = res.results ?? [];
+      if (batch.length === 0) break;
+      fullWindow.push(...batch);
+      const nextCursor = String(batch[batch.length - 1]!.id ?? "");
+      if (!nextCursor || nextCursor === cursorId || batch.length < pageSize) {
+        break;
+      }
+      cursorId = nextCursor;
+    }
+    return fullWindow;
+  }
+
+  return allRows;
+}
+
 /**
  * Mirrors public editorial/corpus tables from remote Cloudflare D1 into local Wrangler SQLite
  * and rebuilds `signal_topics` & `rowid`-aligned `signal_fts` (CJK bigrams) strictly offline.
  *
  * Privacy & Zero-Cost Guarantees:
  * - Strictly READ-ONLY against remote D1 (0 remote rows_written, 0 Worker requests).
- * - NEVER reads or mirrors PII tables (`newsletter_subscribers`, `user_feedback`) or `sync_runs`.
- * - Preserves any existing local dev rows in `newsletter_subscribers`, `user_feedback`, `sync_runs`.
- * - Uses PK keyset pagination (`WHERE id > ?1 ORDER BY id ASC LIMIT ?2`) to avoid OFFSET scan amplification.
+ * - NEVER reads or mirrors PII tables (`newsletter_subscribers`, `user_feedback`, `product_submissions`) or `sync_runs`.
+ * - Preserves any existing local dev rows in `newsletter_subscribers`, `user_feedback`, `product_submissions`, `sync_runs`.
+ * - Supports full PK keyset pagination (`WHERE id > ?1`) AND `--incremental` mode (lookback 3 days from local `MAX(date_key)`).
  * - Uses `ON CONFLICT(id) DO UPDATE` (never `INSERT OR REPLACE`) and aligns `signal_fts.rowid = signal_items.rowid`.
  */
 export async function syncRemoteD1ToLocalSqlite(options: {
   remoteD1: D1Executor;
   localDb: DatabaseSync;
   pageSize?: number;
+  incremental?: boolean;
+  lookbackDays?: number;
   logger?: (msg: string) => void;
 }): Promise<LocalMirrorSummary> {
   const { remoteD1, localDb, logger } = options;
@@ -187,8 +286,40 @@ export async function syncRemoteD1ToLocalSqlite(options: {
       options.pageSize ?? (remoteD1.mode === "wrangler-cli" ? 100 : 150)
     )
   );
+  const lookbackDays = Math.max(0, Math.floor(options.lookbackDays ?? 3));
 
-  logger?.(`📡 从远端 Cloudflare D1 (${remoteD1.mode}) 拉取公开元数据与信号表…`);
+  let effectiveMode: "full" | "incremental" = options.incremental
+    ? "incremental"
+    : "full";
+  let incrementalCutoffDate: string | null = null;
+
+  if (effectiveMode === "incremental") {
+    const maxDateRow = localDb
+      .prepare("SELECT MAX(date_key) AS max_date FROM signal_items")
+      .get() as { max_date?: string | null } | undefined;
+    const localMaxDate =
+      typeof maxDateRow?.max_date === "string"
+        ? maxDateRow.max_date.trim()
+        : "";
+    const computedCutoff = subtractUtcDaysFromDateKey(
+      localMaxDate,
+      lookbackDays
+    );
+    if (!computedCutoff) {
+      logger?.(
+        "ℹ️ 本地 SQLite 暂无历史信号，自动回退为全量同步以确保基线完整…"
+      );
+      effectiveMode = "full";
+    } else {
+      incrementalCutoffDate = computedCutoff;
+    }
+  }
+
+  logger?.(
+    effectiveMode === "incremental"
+      ? `📡 [增量同步] 从远端 Cloudflare D1 (${remoteD1.mode}) 拉取 date_key >= ${incrementalCutoffDate} 的变更信号与元数据…`
+      : `📡 [全量同步] 从远端 Cloudflare D1 (${remoteD1.mode}) 拉取公开元数据与信号表…`
+  );
 
   // Batch 1: small metadata tables (`daily_stats`, `hub_stats`, `corpus_meta`) in 1 RTT
   const [dailyRes, hubsRes, corpusRes] = await remoteD1.batch<
@@ -218,8 +349,16 @@ export async function syncRemoteD1ToLocalSqlite(options: {
   const hubRows = (hubsRes?.results ?? []) as unknown as RemoteHubStatsRow[];
   const corpusRows = (corpusRes?.results ?? []) as unknown as RemoteCorpusMetaRow[];
 
-  // Paginated PK scan of `signal_items`
-  const signalRows = await fetchAllRemoteSignalItems(remoteD1, pageSize, logger);
+  const signalRows =
+    effectiveMode === "incremental" && incrementalCutoffDate
+      ? await fetchRemoteSignalItemsSinceDate(
+          remoteD1,
+          incrementalCutoffDate,
+          dailyRows.map((r) => String(r.date_key ?? "")),
+          pageSize,
+          logger
+        )
+      : await fetchAllRemoteSignalItems(remoteD1, pageSize, logger);
 
   if (dailyRows.length === 0 && signalRows.length === 0) {
     throw new Error(
@@ -228,7 +367,7 @@ export async function syncRemoteD1ToLocalSqlite(options: {
   }
 
   logger?.(
-    `📦 拉取完成：daily_stats=${dailyRows.length} 期, signal_items=${signalRows.length} 条, hub_stats=${hubRows.length} 条, corpus_meta=${corpusRows.length} 条。正在写入本地 SQLite 并重建 FTS5…`
+    `📦 拉取完成 (${effectiveMode})：daily_stats=${dailyRows.length} 期, 本次拉取 signal_items=${signalRows.length} 条, hub_stats=${hubRows.length} 条, corpus_meta=${corpusRows.length} 条。正在写入本地 SQLite 并更新 FTS5…`
   );
 
   const nowIso = new Date().toISOString();
@@ -239,32 +378,87 @@ export async function syncRemoteD1ToLocalSqlite(options: {
   }
 
   let removedStaleSignals = 0;
-  let signalTopicsCount = 0;
 
   localDb.exec("BEGIN IMMEDIATE");
   try {
-    // 1. Clear derived index tables before updating base rows
-    localDb.exec("DELETE FROM signal_fts");
-    localDb.exec("DELETE FROM signal_topics");
-
-    // 2. Remove stale local signals or local rows whose `source_url` moved to another remote `id`
-    const existingLocals = localDb
-      .prepare("SELECT id, source_url FROM signal_items")
-      .all() as Array<{ id: string; source_url: string }>;
+    const deleteFtsByIdStmt = localDb.prepare(
+      "DELETE FROM signal_fts WHERE rowid = (SELECT rowid FROM signal_items WHERE id = ?)"
+    );
+    const deleteTopicsByIdStmt = localDb.prepare(
+      "DELETE FROM signal_topics WHERE signal_id = ?"
+    );
     const deleteSignalStmt = localDb.prepare(
       "DELETE FROM signal_items WHERE id = ?"
     );
-    for (const localRow of existingLocals) {
-      const localId = String(localRow.id);
-      const remoteOwnerOfUrl = remoteSourceUrlToId.get(
-        String(localRow.source_url)
+
+    if (effectiveMode === "full") {
+      // 1. Full mode: clear derived index tables before updating base rows
+      localDb.exec("DELETE FROM signal_fts");
+      localDb.exec("DELETE FROM signal_topics");
+
+      // 2. Remove stale local signals or local rows whose `source_url` moved to another remote `id`
+      const existingLocals = localDb
+        .prepare("SELECT id, source_url FROM signal_items")
+        .all() as Array<{ id: string; source_url: string }>;
+      for (const localRow of existingLocals) {
+        const localId = String(localRow.id);
+        const remoteOwnerOfUrl = remoteSourceUrlToId.get(
+          String(localRow.source_url)
+        );
+        if (
+          !remoteIdSet.has(localId) ||
+          (remoteOwnerOfUrl !== undefined && remoteOwnerOfUrl !== localId)
+        ) {
+          deleteSignalStmt.run(localId);
+          removedStaleSignals += 1;
+        }
+      }
+    } else if (incrementalCutoffDate) {
+      // 1 & 2 (Incremental): only prune stale rows within the lookback window OR conflicting `source_url` owners
+      const windowLocals = localDb
+        .prepare(
+          "SELECT id, source_url FROM signal_items WHERE date_key >= ?"
+        )
+        .all(incrementalCutoffDate) as Array<{ id: string; source_url: string }>;
+
+      const deletedIds = new Set<string>();
+      for (const localRow of windowLocals) {
+        const localId = String(localRow.id);
+        const remoteOwnerOfUrl = remoteSourceUrlToId.get(
+          String(localRow.source_url)
+        );
+        if (
+          !remoteIdSet.has(localId) ||
+          (remoteOwnerOfUrl !== undefined && remoteOwnerOfUrl !== localId)
+        ) {
+          deleteFtsByIdStmt.run(localId);
+          deleteTopicsByIdStmt.run(localId);
+          deleteSignalStmt.run(localId);
+          deletedIds.add(localId);
+          removedStaleSignals += 1;
+        }
+      }
+
+      // Guard against an older local row (< cutoff) owning the same `source_url` under a different `id`
+      const findByUrlStmt = localDb.prepare(
+        "SELECT id FROM signal_items WHERE source_url = ? LIMIT 1"
       );
-      if (
-        !remoteIdSet.has(localId) ||
-        (remoteOwnerOfUrl !== undefined && remoteOwnerOfUrl !== localId)
-      ) {
-        deleteSignalStmt.run(localId);
-        removedStaleSignals += 1;
+      for (const [sourceUrl, remoteId] of remoteSourceUrlToId.entries()) {
+        const conflict = findByUrlStmt.get(sourceUrl) as
+          | { id?: string }
+          | undefined;
+        if (
+          conflict?.id &&
+          String(conflict.id) !== remoteId &&
+          !deletedIds.has(String(conflict.id))
+        ) {
+          const cid = String(conflict.id);
+          deleteFtsByIdStmt.run(cid);
+          deleteTopicsByIdStmt.run(cid);
+          deleteSignalStmt.run(cid);
+          deletedIds.add(cid);
+          removedStaleSignals += 1;
+        }
       }
     }
 
@@ -349,6 +543,12 @@ export async function syncRemoteD1ToLocalSqlite(options: {
       const publishedAt = String(row.published_at ?? nowIso);
       const createdAt = String(row.created_at ?? publishedAt);
 
+      if (effectiveMode === "incremental") {
+        // Point-delete ONLY this signal's derived index entries before in-place upsert
+        deleteFtsByIdStmt.run(id);
+        deleteTopicsByIdStmt.run(id);
+      }
+
       upsertSignalStmt.run(
         id,
         dateKey,
@@ -382,8 +582,7 @@ export async function syncRemoteD1ToLocalSqlite(options: {
         }
       }
       for (const slug of uniqueTopics) {
-        const topicRes = insertTopicStmt.run(slug, dateKey, score, id);
-        signalTopicsCount += Number(topicRes.changes ?? 0);
+        insertTopicStmt.run(slug, dateKey, score, id);
       }
 
       // Rebuild `signal_fts` strictly aligned 1:1 with `signal_items.rowid`
@@ -511,7 +710,17 @@ export async function syncRemoteD1ToLocalSqlite(options: {
     effectiveCorpusMetaCount = Number(metaCnt?.cnt ?? 0);
   }
 
-  // Integrity verification: verify 1:1 `signal_fts.rowid === signal_items.rowid` alignment
+  // Integrity verification: verify 1:1 `signal_fts.rowid === signal_items.rowid` alignment across ALL local rows
+  const totalLocalSignalsRow = localDb
+    .prepare("SELECT COUNT(*) AS cnt FROM signal_items")
+    .get() as { cnt?: number };
+  const totalLocalSignals = Number(totalLocalSignalsRow?.cnt ?? 0);
+
+  const totalLocalTopicsRow = localDb
+    .prepare("SELECT COUNT(*) AS cnt FROM signal_topics")
+    .get() as { cnt?: number };
+  const totalLocalTopics = Number(totalLocalTopicsRow?.cnt ?? 0);
+
   const alignedRow = localDb
     .prepare(
       `SELECT COUNT(*) AS cnt
@@ -521,19 +730,22 @@ export async function syncRemoteD1ToLocalSqlite(options: {
     .get() as { cnt?: number };
   const signalFtsCount = Number(alignedRow?.cnt ?? 0);
 
-  if (signalFtsCount !== signalRows.length) {
+  if (signalFtsCount !== totalLocalSignals) {
     throw new Error(
-      `Local FTS5 rowid alignment mismatch after sync: aligned=${signalFtsCount}, signal_items=${signalRows.length}`
+      `Local FTS5 rowid alignment mismatch after sync: aligned=${signalFtsCount}, signal_items=${totalLocalSignals}`
     );
   }
 
   return {
+    syncMode: effectiveMode,
+    incrementalCutoffDate,
     remoteMode: remoteD1.mode,
     dailyStatsCount: dailyRows.length,
     hubStatsCount: effectiveHubStatsCount,
     corpusMetaCount: effectiveCorpusMetaCount,
-    signalItemsCount: signalRows.length,
-    signalTopicsCount,
+    fetchedRemoteSignalsCount: signalRows.length,
+    signalItemsCount: totalLocalSignals,
+    signalTopicsCount: totalLocalTopics,
     signalFtsCount,
     removedStaleSignals,
     latestDateKey: dailyRows[0]?.date_key ? String(dailyRows[0].date_key) : null,
@@ -560,6 +772,7 @@ function applyLocalWranglerMigrations(cwd = process.cwd()): void {
 async function main() {
   const skipMigrations = process.argv.includes("--skip-migrations");
   const skipSnapshot = process.argv.includes("--no-snapshot");
+  const incremental = process.argv.includes("--incremental");
   const cwd = process.cwd();
 
   if (!skipMigrations) {
@@ -586,11 +799,12 @@ async function main() {
     const summary = await syncRemoteD1ToLocalSqlite({
       remoteD1,
       localDb,
+      incremental,
       logger: (msg) => console.log(msg),
     });
 
     console.log(
-      `✅ 本地 Wrangler D1 已镜像产线最新公开数据 (mode=${summary.remoteMode}, 最新期数=${summary.latestDateKey ?? "N/A"}, 期数=${summary.dailyStatsCount}, 信号=${summary.signalItemsCount}, Topics=${summary.signalTopicsCount}, FTS5=${summary.signalFtsCount}, 清理旧条目=${summary.removedStaleSignals})。`
+      `✅ 本地 Wrangler D1 已镜像产线最新公开数据 (syncMode=${summary.syncMode}${summary.incrementalCutoffDate ? `, cutoff=${summary.incrementalCutoffDate}` : ""}, remote=${summary.remoteMode}, 最新期数=${summary.latestDateKey ?? "N/A"}, 期数=${summary.dailyStatsCount}, 本次拉取=${summary.fetchedRemoteSignalsCount} 条, 本地总信号=${summary.signalItemsCount}, Topics=${summary.signalTopicsCount}, FTS5=${summary.signalFtsCount}, 清理旧条目=${summary.removedStaleSignals})。`
     );
 
     if (!skipSnapshot) {

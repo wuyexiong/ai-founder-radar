@@ -14,6 +14,7 @@ import {
 import type { Locale } from "@/i18n/config";
 import type { XShareIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import {
   AFR_OPEN_X_SHARE_EVENT,
   type OpenXShareDetail,
@@ -50,32 +51,7 @@ const PLATFORM_DISPLAY_LABELS: Record<SourcePlatform, string> = {
 };
 
 async function copyTextSafe(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through
-  }
-
-  if (typeof document !== "undefined") {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return copyTextToClipboard(text);
 }
 
 function resolveClientOrigin(explicitSiteUrl?: string): string {

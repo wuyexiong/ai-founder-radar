@@ -74,6 +74,16 @@ export async function resolveAstroServerEnv(): Promise<WorkerEnv> {
 export function resolveTurnstileSiteKey(
   env?: Record<string, unknown> | null
 ): string | undefined {
+  const isDev = Boolean(
+    (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+  );
+  if (isDev && resolveEnvString(env, "TURNSTILE_ENFORCE_IN_DEV") !== "true") {
+    const devKey = resolveEnvString(env, "DEV_TURNSTILE_SITE_KEY");
+    return devKey && SAFE_TURNSTILE_SITEKEY_RE.test(devKey)
+      ? devKey
+      : undefined;
+  }
+
   const raw =
     resolveEnvString(env, "NEXT_PUBLIC_TURNSTILE_SITE_KEY") ||
     resolveEnvString(env, "PUBLIC_TURNSTILE_SITE_KEY");

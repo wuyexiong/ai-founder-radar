@@ -29,7 +29,6 @@ jobs:
     timeout-minutes: 15
     env:
       CI: "true"
-      DATABASE_URL: ""
       CLOUDFLARE_ACCOUNT_ID: ""
       CLOUDFLARE_API_TOKEN: ""
       ASTRO_TELEMETRY_DISABLED: "1"

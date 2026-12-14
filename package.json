@@ -8,6 +8,7 @@
     "dev": "astro dev",
     "sync:d1-snapshot": "node --import tsx scripts/pull-d1-build-snapshot.ts",
     "sync:local-from-prod": "node --import tsx --use-env-proxy scripts/sync-local-d1-from-remote.ts",
+    "sync:local-from-prod:inc": "node --import tsx --use-env-proxy scripts/sync-local-d1-from-remote.ts --incremental",
     "build": "astro build && test ! -d dist/client/server",
     "preview": "wrangler dev --config dist/server/wrangler.json --persist-to .wrangler/state",
     "deploy": "npm run build && wrangler deploy --config dist/server/wrangler.json",

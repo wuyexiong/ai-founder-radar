@@ -1,4 +1,8 @@
-import type { ComponentChildren, JSX } from "preact";
+import type {
+  ComponentChildren,
+  TargetedKeyboardEvent,
+  TargetedSubmitEvent,
+} from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import {
   Bug,
@@ -222,13 +226,13 @@ export function FeedbackModal({
     }
   };
 
-  const handleFormSubmit = (e: JSX.TargetedEvent<HTMLFormElement>) => {
+  const handleFormSubmit = (e: TargetedSubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     void submitFeedback();
   };
 
   const handleTextareaKeyDown = (
-    e: JSX.TargetedKeyboardEvent<HTMLTextAreaElement>
+    e: TargetedKeyboardEvent<HTMLTextAreaElement>
   ) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
