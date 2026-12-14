@@ -39,23 +39,39 @@ function findSqliteInStateDir(stateDir: string): string | null {
   return files[0]?.fullPath ?? null;
 }
 
-function readBuiltActiveDate(cwd: string): string | null {
+function readBuiltSignature(cwd: string): {
+  activeDate: string | null;
+  firstSignalId: string | null;
+} {
   const enHtmlPath = resolve(cwd, "dist/client/en.html");
-  if (!existsSync(enHtmlPath)) return null;
+  if (!existsSync(enHtmlPath)) {
+    return { activeDate: null, firstSignalId: null };
+  }
   const html = readFileSync(enHtmlPath, "utf8");
-  return html.match(/data-active-date="(\d{4}-\d{2}-\d{2})"/)?.[1] ?? null;
+  return {
+    activeDate: html.match(/data-active-date="(\d{4}-\d{2}-\d{2})"/)?.[1] ?? null,
+    firstSignalId: html.match(/<article[^>]*\bid="(sig-[^"]+)"/)?.[1] ?? null,
+  };
 }
 
-function hasPopulatedDateInState(stateDir: string, dateKey: string): boolean {
+function hasMatchingBuildInState(
+  stateDir: string,
+  signature: { activeDate: string | null; firstSignalId: string | null }
+): boolean {
+  if (!signature.activeDate || !signature.firstSignalId) return false;
   const sqlitePath = findSqliteInStateDir(stateDir);
   if (!sqlitePath) return false;
   try {
     const db = new DatabaseSync(sqlitePath, { open: true, readOnly: true });
     try {
       const row = db
-        .prepare("SELECT COUNT(*) AS cnt FROM signal_items WHERE date_key = ?")
-        .get(dateKey) as { cnt?: number } | undefined;
-      return Number(row?.cnt ?? 0) > 0;
+        .prepare(
+          "SELECT 1 AS found FROM signal_items WHERE id = ?1 AND date_key = ?2 LIMIT 1"
+        )
+        .get(signature.firstSignalId, signature.activeDate) as
+        | { found?: number }
+        | undefined;
+      return Number(row?.found ?? 0) === 1;
     } finally {
       db.close();
     }
@@ -107,6 +123,7 @@ async function seedOfflineTempState(cwd: string): Promise<string> {
     const executor = createSqliteD1Executor(db);
     const nowIso = new Date().toISOString();
 
+    const seenSourceUrls = new Set<string>();
     const signalGroups = dataset.items.map((item) => {
       const topics = matchCanonicalTopics({
         titleZh: item.titleZh,
@@ -129,6 +146,12 @@ async function seedOfflineTempState(cwd: string): Promise<string> {
             item.translations?.en?.metricsBadge ?? item.metricsBadge,
         });
 
+      let seededSourceUrl = item.sourceUrl;
+      if (seenSourceUrls.has(seededSourceUrl)) {
+        seededSourceUrl = `${seededSourceUrl}#${item.id}`;
+      }
+      seenSourceUrls.add(seededSourceUrl);
+
       return buildSignalUpsertStatements(
         {
           id: item.id,
@@ -149,7 +172,7 @@ async function seedOfflineTempState(cwd: string): Promise<string> {
           isTopPick: item.isTopPick,
           sourcePlatform: item.sourcePlatform,
           sourceSublabel: item.sourceSublabel,
-          sourceUrl: item.sourceUrl,
+          sourceUrl: seededSourceUrl,
           publishedAt: item.publishedAt,
           createdAt: item.publishedAt,
         },
@@ -211,11 +234,12 @@ async function main() {
     });
   }
 
-  const builtActiveDate = readBuiltActiveDate(cwd);
+  const builtSignature = readBuiltSignature(cwd);
+  const builtActiveDate = builtSignature.activeDate;
   const localProjectState = resolve(cwd, ".wrangler/state");
   const useLocalProjectD1 =
-    Boolean(builtActiveDate) &&
-    hasPopulatedDateInState(localProjectState, builtActiveDate!);
+    process.env.E2E_FORCE_OFFLINE_SEED !== "1" &&
+    hasMatchingBuildInState(localProjectState, builtSignature);
 
   let persistDir: string;
   if (useLocalProjectD1) {
