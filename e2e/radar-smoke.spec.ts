@@ -535,4 +535,113 @@ test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => 
       expect(emptyTopicRes.headers()["x-robots-tag"]).toContain("noindex");
     }
   });
+
+  test("7. renders 4-locale /submit pages (0 EN CJK leak), /submit 307 redirect, form hydration & /api/submissions guardrails", async ({
+    browser,
+    baseURL,
+    request,
+  }) => {
+    // 7a. Root /submit 307 locale redirect
+    const defaultRedirect = await request.get("/submit", { maxRedirects: 0 });
+    expect(defaultRedirect.status()).toBe(307);
+    expect(defaultRedirect.headers()["location"]).toMatch(/\/en\/submit$/);
+
+    const zhRedirect = await request.get("/submit", {
+      maxRedirects: 0,
+      headers: { "Accept-Language": "zh-CN,zh;q=0.9" },
+    });
+    expect(zhRedirect.status()).toBe(307);
+    expect(zhRedirect.headers()["location"]).toMatch(/\/zh\/submit$/);
+
+    // 7b. Real-browser verification across all 4 locales + client form validation
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    const audit = await attachOfflineAndConsoleAudit(context, page);
+
+    try {
+      for (const loc of LOCALES) {
+        const res = await page.goto(`/${loc}/submit`, {
+          waitUntil: "networkidle",
+        });
+        expect(res?.status(), `/${loc}/submit status`).toBe(200);
+        await waitForIslandsHydrated(page);
+        await expect(page.locator("#submit-product-name")).toBeVisible();
+
+        if (loc === "en") {
+          const fullEnText = await page.evaluate(() => {
+            return [
+              document.title,
+              document
+                .querySelector('meta[name="description"]')
+                ?.getAttribute("content") ?? "",
+              document.body.innerText,
+            ].join(" ");
+          });
+          expect(
+            CJK_RE.test(fullEnText),
+            `/en/submit leaked CJK text: ${fullEnText.slice(0, 240)}`
+          ).toBe(false);
+        }
+      }
+
+      // Client-side validation rejects non-http(s) URL after Preact hydration
+      await page.goto("/en/submit", { waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+      await page.locator("#submit-product-name").fill("Acme Copilot");
+      await page.locator("#submit-product-url").fill("javascript:alert(1)");
+      await page
+        .locator("#submit-tagline")
+        .fill("Automates invoice chasing for solo founders");
+      await page.locator("#submit-contact-email").fill("founder@example.com");
+      await page.locator('form button[type="submit"]').click();
+
+      const alertBanner = page.locator('form [role="alert"]');
+      await expect(alertBanner).toBeVisible();
+
+      audit.assertClean();
+    } finally {
+      await context.close();
+    }
+
+    // 7c. Worker /api/submissions guardrails (invalid URL -> 400, honeypot -> 200 silent accept)
+    const badUrlRes = await request.post("/api/submissions", {
+      data: {
+        productName: "Acme Copilot",
+        productUrl: "javascript:alert(1)",
+        tagline: "Automates invoice chasing for solo founders",
+        contactEmail: "founder@example.com",
+        locale: "en",
+      },
+    });
+    expect(badUrlRes.status()).toBe(400);
+    expect(badUrlRes.headers()["cache-control"]).toContain("no-store");
+    const badUrlJson = (await badUrlRes.json()) as {
+      ok: boolean;
+      code?: string;
+    };
+    expect(badUrlJson.ok).toBe(false);
+    expect(badUrlJson.code).toBe("INVALID_PRODUCT_URL");
+
+    const honeypotRes = await request.post("/api/submissions", {
+      data: {
+        productName: "Bot App",
+        productUrl: "https://example.com",
+        tagline: "Spam tagline that hits hidden honeypot",
+        contactEmail: "bot@example.com",
+        locale: "en",
+        website: "https://bot-trap.invalid",
+      },
+    });
+    expect(honeypotRes.status()).toBe(200);
+    expect(honeypotRes.headers()["cache-control"]).toContain("no-store");
+    const honeypotJson = (await honeypotRes.json()) as {
+      ok: boolean;
+      status?: string;
+    };
+    expect(honeypotJson.ok).toBe(true);
+    expect(honeypotJson.status).toBe("submitted");
+  });
 });

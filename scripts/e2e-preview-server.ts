@@ -229,6 +229,31 @@ async function main() {
       resolve(E2E_TEMP_STATE_DIR, "v3/d1"),
       { recursive: true }
     );
+    // Ensure any newly added SQL migrations are applied to the isolated temp D1 copy
+    const wranglerBinForMigrate = resolve(cwd, "node_modules/.bin/wrangler");
+    execFileSync(
+      wranglerBinForMigrate,
+      [
+        "d1",
+        "migrations",
+        "apply",
+        DEFAULT_D1_DATABASE_NAME,
+        "--local",
+        "--persist-to",
+        E2E_TEMP_STATE_DIR,
+      ],
+      {
+        cwd,
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          CI: "true",
+          CLOUDFLARE_ACCOUNT_ID: "",
+          CLOUDFLARE_API_TOKEN: "",
+          WRANGLER_LOG_PATH: "/tmp/wrangler-e2e.log",
+        },
+      }
+    );
     persistDir = E2E_TEMP_STATE_DIR;
   } else {
     persistDir = await seedOfflineTempState(cwd);
