@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { config } from "dotenv";
+import type { D1Executor } from "../src/db/d1";
 import { resolveCliD1Executor } from "../src/db/d1-cli";
 import {
   SYNC_OUTCOME_PATH,
@@ -11,6 +13,7 @@ import {
   parseCorpusRuntimeSnapshot,
 } from "../src/lib/corpus-meta";
 import {
+  type CloudflareZonePurgeResult,
   expandEdgePurgeUrls,
   purgeCloudflareZoneUrls,
 } from "../src/lib/edge-cache";
@@ -21,6 +24,7 @@ import {
   buildIndexNowUrlList,
   collectDynamicRevalidatePaths,
   collectStaticCutoverPurgePaths,
+  collectWebDeployStaticPurgePaths,
   warmEdgeCacheUrls,
 } from "../src/lib/revalidate";
 import { SIGNAL_SITEMAP_SHARD_SIZE } from "../src/lib/sitemaps";
@@ -40,6 +44,32 @@ config({ path: ".env.local" });
 const INDEXNOW_KEY = "8f4c2e91b7d34a60c5e81239fa047b6d";
 const DEFAULT_CF_ZONE_ID = "9362832a87915c51051ce6d7ac8bc992";
 
+export interface PostDeployPublishOptions {
+  siteUrl?: string;
+  zoneId?: string;
+  useLocal?: boolean;
+  cutoverPurgeStatic?: boolean;
+  cutoverOnly?: boolean;
+  webOnly?: boolean;
+  d1?: D1Executor | null;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof globalThis.fetch;
+  sleep?: (ms: number) => Promise<void>;
+  logger?: (msg: string) => void;
+}
+
+export interface PostDeployPublishSummary {
+  mode: "cutover-only" | "web-only" | "full";
+  activeDate: string;
+  previousDateKey?: string;
+  zonePurge: CloudflareZonePurgeResult;
+  revalidateAttempted: boolean;
+  revalidateOk: boolean;
+  indexNowAttempted: boolean;
+  digestAttempted: boolean;
+  pendingCleanupAttempted: boolean;
+}
+
 function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
@@ -51,18 +81,19 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
 
 async function verifyLiveStaticAndDynamicEdge(
   siteUrl: string,
-  dateKey: string
+  dateKey: string,
+  fetchFn: typeof globalThis.fetch
 ): Promise<{ staticHomeOk: boolean; dynamicArchiveOk: boolean }> {
   let staticHomeOk = false;
   let dynamicArchiveOk = false;
 
   try {
     const [homeRes, archiveRes] = await Promise.all([
-      fetch(`${siteUrl}/en`, {
+      fetchFn(`${siteUrl}/en`, {
         method: "GET",
         signal: AbortSignal.timeout(10_000),
       }),
-      fetch(`${siteUrl}/en/daily/${dateKey}`, {
+      fetchFn(`${siteUrl}/en/daily/${dateKey}`, {
         method: "GET",
         signal: AbortSignal.timeout(10_000),
       }),
@@ -90,8 +121,10 @@ async function verifyLiveStaticAndDynamicEdge(
 async function pingIndexNow(
   siteUrl: string,
   dateKey: string,
-  items: readonly SignalItem[]
-): Promise<void> {
+  items: readonly SignalItem[],
+  fetchFn: typeof globalThis.fetch,
+  logger: (msg: string) => void
+): Promise<boolean> {
   try {
     const host = new URL(siteUrl).hostname;
     if (
@@ -100,7 +133,7 @@ async function pingIndexNow(
       host.endsWith(".workers.dev") ||
       host.endsWith(".vercel.app")
     ) {
-      return;
+      return false;
     }
 
     const urlList = buildIndexNowUrlList({
@@ -108,7 +141,7 @@ async function pingIndexNow(
       dateKey,
       items,
     });
-    const res = await fetch("https://api.indexnow.org/indexnow", {
+    const res = await fetchFn("https://api.indexnow.org/indexnow", {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({
@@ -119,48 +152,73 @@ async function pingIndexNow(
       }),
       signal: AbortSignal.timeout(10_000),
     });
+    await res.body?.cancel().catch(() => {});
     if (res.ok || res.status === 202) {
-      console.log(
+      logger(
         `🔍 已通过 IndexNow 自动向 Bing 等搜索引擎推送 ${urlList.length} 条最新多语种 URL！`
       );
     }
+    return true;
   } catch {
     // IndexNow failure never blocks post-publish
+    return true;
   }
 }
 
-async function main() {
-  const siteUrl = (
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://radar.aibuildon.com"
-  ).replace(/\/$/, "");
-  const useLocal = process.argv.includes("--local");
-  const cutoverPurgeStatic = process.argv.includes("--cutover-purge-static");
+export async function runPostDeployPublish(
+  options: PostDeployPublishOptions = {}
+): Promise<PostDeployPublishSummary> {
+  const env = options.env ?? process.env;
+  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const sleepFn =
+    options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const logger = options.logger ?? ((msg: string) => console.log(msg));
 
-  const zoneId = process.env.CF_ZONE_ID?.trim() || DEFAULT_CF_ZONE_ID;
+  const siteUrl = (
+    options.siteUrl?.trim() ||
+    env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    "https://radar.aibuildon.com"
+  ).replace(/\/$/, "");
+  const useLocal = options.useLocal ?? process.argv.includes("--local");
+  const webOnly = options.webOnly ?? process.argv.includes("--web-only");
+  const cutoverPurgeStatic =
+    options.cutoverPurgeStatic ?? process.argv.includes("--cutover-purge-static");
+  const cutoverOnly =
+    options.cutoverOnly ?? process.argv.includes("--cutover-only");
+
+  const zoneId =
+    options.zoneId?.trim() || env.CF_ZONE_ID?.trim() || DEFAULT_CF_ZONE_ID;
 
   // Optional one-time cutover Zone Purge for 4 SSG homepages + 80 Hub bare URLs
   if (cutoverPurgeStatic) {
     const cutoverPaths = collectStaticCutoverPurgePaths();
     const cutoverUrls = expandEdgePurgeUrls(siteUrl, cutoverPaths);
-    const out = await purgeCloudflareZoneUrls({ zoneId, urls: cutoverUrls });
-    console.log(
+    const out = await purgeCloudflareZoneUrls({
+      zoneId,
+      urls: cutoverUrls,
+      env,
+      fetchImpl: fetchFn,
+    });
+    logger(
       `🧹 切流一次性静态热页/Hub 缓存清理结果: attempted=${out.attempted}, ok=${out.ok}, purged=${out.purgedCount}, batches=${out.batches}`
     );
-    if (process.argv.includes("--cutover-only")) {
-      return;
+    if (cutoverOnly) {
+      return {
+        mode: "cutover-only",
+        activeDate: getShanghaiDateKey(),
+        zonePurge: out,
+        revalidateAttempted: false,
+        revalidateOk: false,
+        indexNowAttempted: false,
+        digestAttempted: false,
+        pendingCleanupAttempted: false,
+      };
     }
-  }
-
-  const d1 = resolveCliD1Executor({
-    remote: useLocal ? false : Boolean(process.env.CLOUDFLARE_API_TOKEN) || true,
-  });
-  if (!d1) {
-    throw new Error("无法解析 Cloudflare D1 执行器");
   }
 
   let outcomeHint: SyncOutcomeFile | null = null;
   const outcomePath = resolve(process.cwd(), SYNC_OUTCOME_PATH);
-  if (existsSync(outcomePath)) {
+  if (!webOnly && existsSync(outcomePath)) {
     try {
       outcomeHint = JSON.parse(
         readFileSync(outcomePath, "utf8")
@@ -168,6 +226,122 @@ async function main() {
     } catch {
       outcomeHint = null;
     }
+  }
+
+  const d1 =
+    options.d1 !== undefined
+      ? options.d1
+      : resolveCliD1Executor({
+          remote: useLocal ? false : Boolean(env.CLOUDFLARE_API_TOKEN) || true,
+        });
+
+  // Web-only deployment mode (`deploy-web.yml`):
+  // - Strictly purges static hot pages + dynamic daily archive edge caches and local PoP caches.default
+  // - ZERO D1 writes (never touches daily_stats or pending subscribers)
+  // - ZERO Resend daily digest emails
+  // - ZERO IndexNow search-engine ping bursts
+  if (webOnly) {
+    let recentDateKeys: string[] = [];
+    if (d1) {
+      try {
+        const res = await d1.query<{ date_key: string }>(
+          `SELECT date_key
+           FROM daily_stats
+           ORDER BY date_key DESC
+           LIMIT 2`
+        );
+        recentDateKeys = res.results
+          .map((r) => String(r.date_key ?? "").trim())
+          .filter(Boolean);
+      } catch {
+        // Proceed with static hot-page purge even if D1 read is transiently unavailable
+      }
+    }
+
+    const activeDate = recentDateKeys[0] || getShanghaiDateKey();
+    const previousDateKey = recentDateKeys.find((d) => d !== activeDate);
+
+    const staticHotPaths = collectWebDeployStaticPurgePaths();
+    const dynamicPaths = collectDynamicRevalidatePaths(
+      activeDate,
+      previousDateKey
+    );
+    const allPurgeUrls = expandEdgePurgeUrls(siteUrl, [
+      ...staticHotPaths,
+      ...dynamicPaths,
+    ]);
+    const zonePurge = await purgeCloudflareZoneUrls({
+      zoneId,
+      urls: allPurgeUrls,
+      env,
+      fetchImpl: fetchFn,
+    });
+    if (zonePurge.attempted) {
+      logger(
+        zonePurge.ok
+          ? `🌍 [web-only] 已通过 Cloudflare Zone Purge API 刷新静态热页与动态缓存 (${zonePurge.purgedCount} URLs / ${zonePurge.batches} 批)`
+          : `⚠️ [web-only] Cloudflare Zone Purge 部分失败 (${zonePurge.errorCode ?? "UNKNOWN"}, purged=${zonePurge.purgedCount}, failedBatches=${zonePurge.failedBatches ?? 0})`
+      );
+    }
+
+    let revalidateAttempted = false;
+    let revalidateOk = false;
+    const revalidateSecret = env.REVALIDATE_SECRET?.trim();
+    if (revalidateSecret) {
+      revalidateAttempted = true;
+      try {
+        const res = await fetchFn(`${siteUrl}/api/revalidate`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${revalidateSecret}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            dateKey: activeDate,
+            previousDateKey,
+          }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (res.ok) {
+          revalidateOk = true;
+          const json = (await res.json().catch(() => null)) as {
+            edgeCachePurged?: number;
+          } | null;
+          logger(
+            `⚡ [web-only] Worker /api/revalidate 本地动态缓存清理完成 (purged=${json?.edgeCachePurged ?? 0})`
+          );
+        } else {
+          await res.body?.cancel().catch(() => {});
+          console.warn(
+            `⚠️ [web-only] Worker /api/revalidate 返回 HTTP ${res.status}`
+          );
+        }
+      } catch (err) {
+        console.warn(
+          `⚠️ [web-only] Worker /api/revalidate 请求异常: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
+    logger(
+      `✅ [web-only] 前端/网关缓存清理完成 (${activeDate}) — 已跳过 IndexNow、Resend 日报与所有 D1 写操作。`
+    );
+
+    return {
+      mode: "web-only",
+      activeDate,
+      previousDateKey,
+      zonePurge,
+      revalidateAttempted,
+      revalidateOk,
+      indexNowAttempted: false,
+      digestAttempted: false,
+      pendingCleanupAttempted: false,
+    };
+  }
+
+  if (!d1) {
+    throw new Error("无法解析 Cloudflare D1 执行器");
   }
 
   const [recentStatsRes, corpusMetaRow] = await Promise.all([
@@ -292,9 +466,11 @@ async function main() {
   const zonePurge = await purgeCloudflareZoneUrls({
     zoneId,
     urls: dynamicPurgeUrls,
+    env,
+    fetchImpl: fetchFn,
   });
   if (zonePurge.attempted) {
-    console.log(
+    logger(
       zonePurge.ok
         ? `🌍 已通过 Cloudflare Zone Purge API 刷新全球动态缓存 (${zonePurge.purgedCount} URLs / ${zonePurge.batches} 批)`
         : `⚠️ Cloudflare Zone Purge 部分失败 (${zonePurge.errorCode ?? "UNKNOWN"}, purged=${zonePurge.purgedCount}, failedBatches=${zonePurge.failedBatches ?? 0})`
@@ -302,10 +478,13 @@ async function main() {
   }
 
   // 2. Worker /api/revalidate for local PoP caches.default (strictly <= 45 subrequests)
-  const revalidateSecret = process.env.REVALIDATE_SECRET?.trim();
+  let revalidateAttempted = false;
+  let revalidateOk = false;
+  const revalidateSecret = env.REVALIDATE_SECRET?.trim();
   if (revalidateSecret) {
+    revalidateAttempted = true;
     try {
-      const res = await fetch(`${siteUrl}/api/revalidate`, {
+      const res = await fetchFn(`${siteUrl}/api/revalidate`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${revalidateSecret}`,
@@ -319,13 +498,15 @@ async function main() {
         signal: AbortSignal.timeout(20_000),
       });
       if (res.ok) {
+        revalidateOk = true;
         const json = (await res.json().catch(() => null)) as {
           edgeCachePurged?: number;
         } | null;
-        console.log(
+        logger(
           `⚡ Worker /api/revalidate 本地缓存清理完成 (purged=${json?.edgeCachePurged ?? 0})`
         );
       } else {
+        await res.body?.cancel().catch(() => {});
         console.warn(`⚠️ Worker /api/revalidate 返回 HTTP ${res.status}`);
       }
     } catch (err) {
@@ -349,30 +530,47 @@ async function main() {
     host !== "127.0.0.1" &&
     !host.endsWith(".workers.dev");
 
+  let indexNowAttempted = false;
   if (isProdHost) {
-    await new Promise((r) => setTimeout(r, 2000));
-    let check = await verifyLiveStaticAndDynamicEdge(siteUrl, activeDate);
+    await sleepFn(2000);
+    let check = await verifyLiveStaticAndDynamicEdge(
+      siteUrl,
+      activeDate,
+      fetchFn
+    );
     if (!check.dynamicArchiveOk && zonePurge.attempted) {
-      await purgeCloudflareZoneUrls({ zoneId, urls: dynamicPurgeUrls });
-      await new Promise((r) => setTimeout(r, 2000));
-      check = await verifyLiveStaticAndDynamicEdge(siteUrl, activeDate);
+      await purgeCloudflareZoneUrls({
+        zoneId,
+        urls: dynamicPurgeUrls,
+        env,
+        fetchImpl: fetchFn,
+      });
+      await sleepFn(2000);
+      check = await verifyLiveStaticAndDynamicEdge(
+        siteUrl,
+        activeDate,
+        fetchFn
+      );
     }
-    console.log(
+    logger(
       `🔎 边缘实时核验: /en(data-active-date=${activeDate})=${check.staticHomeOk ? "OK" : "PENDING"}, /en/daily/${activeDate}=${check.dynamicArchiveOk ? "OK" : "PENDING"}`
     );
     if (!check.dynamicArchiveOk) {
-      await sendOpsAlert({
-        severity: "warning",
-        source: "github-sync",
-        code: "EDGE_CACHE_VERIFY_FAILED",
-        title: "部署后边缘缓存核验未完全生效",
-        summary: `${siteUrl}/en/daily/${activeDate} 暂未返回 data-active-date=${activeDate}，请检查 CF_CACHE_PURGE_TOKEN 权限。`,
-        dateKey: activeDate,
-        actionUrl: `${siteUrl}/en/daily/${activeDate}`,
-      });
+      await sendOpsAlert(
+        {
+          severity: "warning",
+          source: "github-sync",
+          code: "EDGE_CACHE_VERIFY_FAILED",
+          title: "部署后边缘缓存核验未完全生效",
+          summary: `${siteUrl}/en/daily/${activeDate} 暂未返回 data-active-date=${activeDate}，请检查 CF_CACHE_PURGE_TOKEN 权限。`,
+          dateKey: activeDate,
+          actionUrl: `${siteUrl}/en/daily/${activeDate}`,
+        },
+        { env, fetchImpl: fetchFn }
+      );
     }
 
-    // 4. Warm dynamic routes only (daily/[date], sitemaps, llms, feeds, top signals)
+    // 4. Warm dynamic routes only (daily/[date], top signals)
     const warmupUrls = buildEdgeWarmupUrls({
       siteUrl,
       dateKey: activeDate,
@@ -385,13 +583,21 @@ async function main() {
       requestTimeoutMs: 12_000,
       totalBudgetMs: 90_000,
       delayBetweenRequestsMs: 120,
+      fetchImpl: fetchFn,
+      sleep: sleepFn,
     });
-    console.log(
+    logger(
       `🔥 动态边缘路由预热完成: ${warmOut.succeeded}/${warmOut.attempted} URLs (${warmOut.elapsedMs}ms)`
     );
 
     // 5. IndexNow push (includes 4 SSG homepages + today archive + touched hubs + top signals)
-    await pingIndexNow(siteUrl, activeDate, todayAllItems);
+    indexNowAttempted = await pingIndexNow(
+      siteUrl,
+      activeDate,
+      todayAllItems,
+      fetchFn,
+      logger
+    );
   }
 
   // 6. Idempotent Resend daily digest (strictly gated by last_sent_date != activeDate in D1)
@@ -401,6 +607,7 @@ async function main() {
     allItems: todayAllItems,
     summaryNote,
     summaryTranslations,
+    env,
   });
 
   // 7. Cleanup expired unconfirmed pending subscribers (>14 days) using UTC ISO-8601 comparison
@@ -413,19 +620,37 @@ async function main() {
     [cutoffIso]
   );
 
-  console.log(`🎉 部署后置发布流水线全部完成 (${activeDate})！`);
+  logger(`🎉 部署后置发布流水线全部完成 (${activeDate})！`);
+
+  return {
+    mode: "full",
+    activeDate,
+    previousDateKey,
+    zonePurge,
+    revalidateAttempted,
+    revalidateOk,
+    indexNowAttempted,
+    digestAttempted: true,
+    pendingCleanupAttempted: true,
+  };
 }
 
-main().catch(async (err) => {
-  const msg = err instanceof Error ? err.message : String(err);
-  console.error("❌ 后置发布异常:", msg);
-  await sendOpsAlert({
-    severity: "error",
-    source: "github-sync",
-    code: "POST_PUBLISH_ERROR",
-    title: "部署后置发布脚本异常",
-    summary: msg.slice(0, 280),
-    dateKey: getShanghaiDateKey(),
+const isDirectEntrypoint =
+  Boolean(process.argv[1]) &&
+  pathToFileURL(resolve(process.argv[1]!)).href === import.meta.url;
+
+if (isDirectEntrypoint) {
+  runPostDeployPublish().catch(async (err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("❌ 后置发布异常:", msg);
+    await sendOpsAlert({
+      severity: "error",
+      source: "github-sync",
+      code: "POST_PUBLISH_ERROR",
+      title: "部署后置发布脚本异常",
+      summary: msg.slice(0, 280),
+      dateKey: getShanghaiDateKey(),
+    });
+    process.exit(1);
   });
-  process.exit(1);
-});
+}

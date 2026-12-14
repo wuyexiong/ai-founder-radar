@@ -143,6 +143,19 @@ export function collectStaticCutoverPurgePaths(): string[] {
 }
 
 /**
+ * Static hot-page & doc paths purged on web-only code deploys (`deploy-web.yml`),
+ * ensuring outer CDN nodes immediately serve updated Astro SSG HTML & asset hashes.
+ */
+export function collectWebDeployStaticPurgePaths(): string[] {
+  const paths = new Set<string>(collectStaticCutoverPurgePaths());
+  for (const loc of LOCALES) {
+    paths.add(`/${loc}/about`);
+    paths.add(`/${loc}/privacy`);
+  }
+  return Array.from(paths);
+}
+
+/**
  * IndexNow search engine notification list:
  * Retains 4 localized SSG homepages, today's archive, touched Topic/Source Hubs, and top signal details.
  */
