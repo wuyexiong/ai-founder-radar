@@ -151,6 +151,7 @@ export function collectWebDeployStaticPurgePaths(): string[] {
   for (const loc of LOCALES) {
     paths.add(`/${loc}/about`);
     paths.add(`/${loc}/privacy`);
+    paths.add(`/${loc}/submit`);
   }
   return Array.from(paths);
 }

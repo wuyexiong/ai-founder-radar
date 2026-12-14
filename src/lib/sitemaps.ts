@@ -71,7 +71,7 @@ function buildCoreEntries(siteUrl: string, latestMod: Date): SitemapEntry[] {
     });
   }
 
-  for (const staticPage of ["about", "privacy"] as const) {
+  for (const staticPage of ["about", "privacy", "submit"] as const) {
     const docAlternates: Record<string, string> = {};
     for (const loc of LOCALES) {
       docAlternates[HREFLANG_MAP[loc]] = `${siteUrl}/${loc}/${staticPage}`;
@@ -83,7 +83,12 @@ function buildCoreEntries(siteUrl: string, latestMod: Date): SitemapEntry[] {
         url: `${siteUrl}/${loc}/${staticPage}`,
         lastModified: latestMod,
         changeFrequency: "monthly",
-        priority: staticPage === "about" ? 0.72 : 0.55,
+        priority:
+          staticPage === "about"
+            ? 0.72
+            : staticPage === "submit"
+              ? 0.68
+              : 0.55,
         alternates: {
           languages: docAlternates,
         },

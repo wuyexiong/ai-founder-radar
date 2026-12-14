@@ -98,7 +98,10 @@ export function registerOgRoutes(app: Hono<HonoAppEnv>): void {
       return respondValid();
     }
 
-    if ((section === "about" || section === "privacy") && slug.length === 2) {
+    if (
+      (section === "about" || section === "privacy" || section === "submit") &&
+      slug.length === 2
+    ) {
       return respondValid();
     }
 

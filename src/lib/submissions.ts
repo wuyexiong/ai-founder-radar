@@ -1,0 +1,138 @@
+import { resolveEnvString } from "@/db/d1";
+import { createBoundedIpRateLimiter } from "@/lib/rate-limit";
+import { toSafeHttpUrl } from "@/lib/utils";
+
+export const SUBMISSION_NAME_MIN = 2;
+export const SUBMISSION_NAME_MAX = 120;
+export const SUBMISSION_URL_MAX = 500;
+export const SUBMISSION_TAGLINE_MIN = 8;
+export const SUBMISSION_TAGLINE_MAX = 280;
+export const SUBMISSION_PROOF_MAX = 400;
+
+export const SUBMISSION_RATE_WINDOW_MS = 10 * 60 * 1000;
+export const MAX_SUBMISSIONS_PER_WINDOW = 5;
+
+const PRIVATE_IPV4_RE =
+  /^(?:127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
+
+const submissionIpLimiter = createBoundedIpRateLimiter({
+  windowMs: SUBMISSION_RATE_WINDOW_MS,
+  maxRequests: MAX_SUBMISSIONS_PER_WINDOW,
+  maxEntries: 2000,
+});
+
+export function resetSubmissionRateLimitForTests(): void {
+  submissionIpLimiter.reset();
+}
+
+export function checkSubmissionMemoryRateLimit(bucketKey: string): boolean {
+  return submissionIpLimiter.check(bucketKey);
+}
+
+export function sanitizeSubmissionName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/[\r\n\0\t]+/g, " ").replace(/\s+/g, " ").trim();
+  if (
+    cleaned.length < SUBMISSION_NAME_MIN ||
+    cleaned.length > SUBMISSION_NAME_MAX
+  ) {
+    return null;
+  }
+  return cleaned;
+}
+
+export function sanitizeSubmissionUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.replace(/[\r\n\0\t]/g, "").trim();
+  if (!trimmed || trimmed.length > SUBMISSION_URL_MAX) return null;
+
+  const safeUrl = toSafeHttpUrl(trimmed);
+  if (safeUrl === "#" || safeUrl.length > SUBMISSION_URL_MAX) return null;
+
+  try {
+    const parsed = new URL(safeUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (
+      !host ||
+      !host.includes(".") ||
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host.includes(":") ||
+      PRIVATE_IPV4_RE.test(host)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeSubmissionTagline(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw
+    .replace(/\0/g, "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    cleaned.length < SUBMISSION_TAGLINE_MIN ||
+    cleaned.length > SUBMISSION_TAGLINE_MAX
+  ) {
+    return null;
+  }
+  return cleaned;
+}
+
+export function sanitizeSubmissionMetricsProof(
+  raw: unknown
+): { ok: true; value: string } | { ok: false } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: "" };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false };
+  }
+  const cleaned = raw
+    .replace(/\0/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .trim();
+  if (cleaned.length > SUBMISSION_PROOF_MAX) {
+    return { ok: false };
+  }
+  return { ok: true, value: cleaned };
+}
+
+/**
+ * Resolves optional external sponsor checkout URL (e.g., Creem / Lemon Squeezy)
+ * strictly enforcing `https://` protocol and zero embedded credentials.
+ */
+export function resolveSponsorCheckoutUrl(
+  env?: Record<string, unknown> | null
+): string | undefined {
+  const raw =
+    resolveEnvString(env, "NEXT_PUBLIC_SPONSOR_CHECKOUT_URL") ||
+    resolveEnvString(env, "PUBLIC_SPONSOR_CHECKOUT_URL");
+  if (!raw) return undefined;
+
+  const safe = toSafeHttpUrl(raw);
+  if (safe === "#") return undefined;
+  try {
+    const parsed = new URL(safe);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      return undefined;
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}

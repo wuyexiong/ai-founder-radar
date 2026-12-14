@@ -88,6 +88,7 @@ const ALLOWED_OUTER_FIRST_SEGMENTS = new Set([
   "signal",
   "about",
   "privacy",
+  "submit",
 ]);
 
 function isLocalhostOrigin(rawUrl: string): boolean {
@@ -300,7 +301,8 @@ function resolveOuterFastRejectOrRedirect(
       firstSegment === "source" ||
       firstSegment === "signal" ||
       firstSegment === "about" ||
-      firstSegment === "privacy")
+      firstSegment === "privacy" ||
+      firstSegment === "submit")
   ) {
     const preferred = detectPreferredLocale(
       request.headers.get("accept-language"),
@@ -416,7 +418,10 @@ function resolveOuterFastRejectOrRedirect(
         ? null
         : fastNotFoundResponse(isHead);
     }
-    if ((section === "about" || section === "privacy") && segments.length === 3) {
+    if (
+      (section === "about" || section === "privacy" || section === "submit") &&
+      segments.length === 3
+    ) {
       return null;
     }
     return fastNotFoundResponse(isHead);
@@ -447,7 +452,11 @@ function resolveOuterFastRejectOrRedirect(
   // 6. Strict subpath shape & Empty Hub 404 enforcement under `/[locale]/...`
   const secondSegment = segments[1];
 
-  if (secondSegment === "about" || secondSegment === "privacy") {
+  if (
+    secondSegment === "about" ||
+    secondSegment === "privacy" ||
+    secondSegment === "submit"
+  ) {
     return segments.length === 2 ? null : fastNotFoundResponse(isHead);
   }
 

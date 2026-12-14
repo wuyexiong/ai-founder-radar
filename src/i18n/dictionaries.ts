@@ -164,6 +164,7 @@ export interface Dictionary {
     copyright: string;
     aboutLabel: string;
     privacyLabel: string;
+    submitLabel: string;
     sitemapLabel: string;
     rssLabel: string;
     llmsLabel: string;
@@ -488,6 +489,7 @@ const EN_DICT: Dictionary = {
       "AI Founder Radar · High-Signal Micro-SaaS, AI & Indie Hacker Revenue Intelligence · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "About & Methodology",
     privacyLabel: "Privacy Policy",
+    submitLabel: "Submit Product",
     sitemapLabel: "Sitemap",
     rssLabel: "RSS Feed",
     llmsLabel: "llms.txt (AI Index)",
@@ -826,6 +828,7 @@ const ZH_DICT: Dictionary = {
       "AI Founder Radar · 专注全球出海、AI、Micro-SaaS 与独立开发真实变现信号 · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "关于与算法标准",
     privacyLabel: "隐私政策",
+    submitLabel: "提交产品",
     sitemapLabel: "网站地图",
     rssLabel: "RSS 订阅源",
     llmsLabel: "llms.txt (AI 索引)",
@@ -1160,6 +1163,7 @@ const ZH_TW_DICT: Dictionary = {
       "AI Founder Radar · 專注全球出海、AI、Micro-SaaS 與獨立開發真實變現信號 · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "關於與演算法標準",
     privacyLabel: "隱私權政策",
+    submitLabel: "提交產品",
     sitemapLabel: "網站地圖",
     rssLabel: "RSS 訂閱源",
     llmsLabel: "llms.txt (AI 索引)",
@@ -1495,6 +1499,7 @@ const JA_DICT: Dictionary = {
       "AI Founder Radar · 世界のMicro-SaaS・AI・個人開発のリアルな収益シグナルを厳選 · Powered by Astro 6 + Hono + Cloudflare D1",
     aboutLabel: "運営・採点基準",
     privacyLabel: "プライバシーポリシー",
+    submitLabel: "製品を掲載申請",
     sitemapLabel: "サイトマップ",
     rssLabel: "RSS フィード",
     llmsLabel: "llms.txt (AI 索引)",

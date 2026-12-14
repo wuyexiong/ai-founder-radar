@@ -39,6 +39,7 @@ import {
   SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
   SUBSCRIBE_RATE_WINDOW_MS,
 } from "@/lib/newsletter";
+import { sendOpsAlert } from "@/lib/ops-alert";
 import { readBoundedJsonBody } from "@/lib/rate-limit";
 import {
   collectDynamicRevalidatePaths,
@@ -55,6 +56,15 @@ import {
   SEARCH_QUERY_MAX_LENGTH,
   searchSignalsCorpus,
 } from "@/lib/signals-repo";
+import {
+  checkSubmissionMemoryRateLimit,
+  MAX_SUBMISSIONS_PER_WINDOW,
+  sanitizeSubmissionMetricsProof,
+  sanitizeSubmissionName,
+  sanitizeSubmissionTagline,
+  sanitizeSubmissionUrl,
+  SUBMISSION_RATE_WINDOW_MS,
+} from "@/lib/submissions";
 import { verifyOptionalTurnstileToken } from "@/lib/turnstile";
 import { executeWatchdogCheck } from "@/lib/watchdog";
 import {
@@ -1033,6 +1043,216 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     } catch (err) {
       console.error(
         "[Feedback] Submit error:",
+        err instanceof Error ? err.message : "D1 error"
+      );
+      return c.json(
+        { ok: false, code: "SERVER_ERROR" },
+        500,
+        NO_STORE_HEADERS
+      );
+    }
+  });
+
+  // 5b. Founder Product Submission API (Free Community Queue + Optional Ops Alert)
+  app.post("/api/submissions", async (c) => {
+    const ip = extractTrustedClientIp(c.req.raw.headers);
+    const ipHash = await hashClientIp(ip, c.env);
+
+    if (!checkSubmissionMemoryRateLimit(ipHash ?? ip)) {
+      return c.json(
+        { ok: false, code: "RATE_LIMITED" },
+        429,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const parsedBody = await readBoundedJsonBody(c.req.raw, 16_384);
+    if (!parsedBody.ok) {
+      return c.json(
+        {
+          ok: false,
+          code:
+            parsedBody.reason === "TOO_LARGE"
+              ? "PAYLOAD_TOO_LARGE"
+              : "INVALID_JSON",
+        },
+        parsedBody.reason === "TOO_LARGE" ? 413 : 400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const body = parsedBody.data;
+    const payload =
+      body && typeof body === "object"
+        ? (body as Record<string, unknown>)
+        : {};
+
+    // Honeypot anti-bot trap: silently accept without D1 write or webhook alert
+    if (
+      typeof payload.website === "string" &&
+      payload.website.trim().length > 0
+    ) {
+      return c.json({ ok: true, status: "submitted" }, 200, NO_STORE_HEADERS);
+    }
+
+    const productName = sanitizeSubmissionName(payload.productName);
+    if (!productName) {
+      return c.json(
+        { ok: false, code: "INVALID_PRODUCT_NAME" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const productUrl = sanitizeSubmissionUrl(payload.productUrl);
+    if (!productUrl) {
+      return c.json(
+        { ok: false, code: "INVALID_PRODUCT_URL" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const tagline = sanitizeSubmissionTagline(payload.tagline);
+    if (!tagline) {
+      return c.json(
+        { ok: false, code: "INVALID_TAGLINE" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const metricsProofRes = sanitizeSubmissionMetricsProof(
+      payload.metricsProof
+    );
+    if (!metricsProofRes.ok) {
+      return c.json(
+        { ok: false, code: "INVALID_METRICS_PROOF" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const contactEmail = normalizeAndValidateEmail(payload.contactEmail);
+    if (!contactEmail) {
+      return c.json(
+        { ok: false, code: "INVALID_EMAIL" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const locale: Locale =
+      typeof payload.locale === "string" && isValidLocale(payload.locale)
+        ? payload.locale
+        : DEFAULT_LOCALE;
+
+    const turnstileCheck = await verifyOptionalTurnstileToken({
+      payload,
+      headers: c.req.raw.headers,
+      clientIp: ip,
+      expectedAction: "product_submit",
+      env: c.env,
+    });
+    if (!turnstileCheck.ok) {
+      return c.json(
+        { ok: false, code: turnstileCheck.code },
+        turnstileCheck.status as 400 | 403 | 502,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const d1 = resolveD1Executor(c.env);
+    if (!d1 || !hasD1Configured(c.env)) {
+      return c.json(
+        { ok: false, code: "DB_NOT_CONFIGURED" },
+        503,
+        NO_STORE_HEADERS
+      );
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    try {
+      if (ipHash) {
+        const windowStartIso = new Date(
+          now.getTime() - SUBMISSION_RATE_WINDOW_MS
+        ).toISOString();
+        const recentFromIp = await d1.query<Record<string, unknown>>(
+          `SELECT 1 FROM product_submissions
+           WHERE submitter_ip_hash = ?1 AND created_at >= ?2
+           LIMIT ?3`,
+          [ipHash, windowStartIso, MAX_SUBMISSIONS_PER_WINDOW]
+        );
+        if (recentFromIp.results.length >= MAX_SUBMISSIONS_PER_WINDOW) {
+          return c.json(
+            { ok: false, code: "RATE_LIMITED" },
+            429,
+            NO_STORE_HEADERS
+          );
+        }
+      }
+
+      const id = `subp_${crypto.randomUUID()}`;
+      await d1.run(
+        `INSERT INTO product_submissions (
+           id, product_name, product_url, tagline, metrics_proof,
+           contact_email, tier, locale, status, submitter_ip_hash, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'free', ?7, 'pending', ?8, ?9)`,
+        [
+          id,
+          productName,
+          productUrl,
+          tagline,
+          metricsProofRes.value,
+          contactEmail,
+          locale,
+          ipHash,
+          nowIso,
+        ]
+      );
+
+      // Optional non-blocking Ops webhook notification (silently degrades on failure)
+      const alertPromise = sendOpsAlert(
+        {
+          severity: "warning",
+          source: "product-submission",
+          code: "NEW_PRODUCT_SUBMISSION",
+          title: `New Founder Submission: ${productName}`,
+          summary: tagline,
+          details: {
+            id,
+            locale,
+            productUrl,
+            metricsProof: metricsProofRes.value || "(none)",
+          },
+          actionUrl: productUrl,
+        },
+        { env: c.env as unknown as Record<string, unknown> }
+      ).catch(() => undefined);
+
+      let scheduledWithCtx = false;
+      try {
+        if (c.executionCtx && typeof c.executionCtx.waitUntil === "function") {
+          c.executionCtx.waitUntil(alertPromise);
+          scheduledWithCtx = true;
+        }
+      } catch {
+        scheduledWithCtx = false;
+      }
+      if (!scheduledWithCtx) {
+        await alertPromise;
+      }
+
+      return c.json(
+        { ok: true, status: "submitted", id },
+        200,
+        NO_STORE_HEADERS
+      );
+    } catch (err) {
+      console.error(
+        "[Submissions] Submit error:",
         err instanceof Error ? err.message : "D1 error"
       );
       return c.json(

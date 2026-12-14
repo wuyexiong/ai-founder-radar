@@ -15,7 +15,7 @@ export type OpsAlertChannel =
 
 export interface OpsAlertPayload {
   severity: OpsAlertSeverity;
-  source: "cloudflare-watchdog" | "github-sync";
+  source: "cloudflare-watchdog" | "github-sync" | "product-submission";
   code: string;
   title: string;
   summary: string;

@@ -649,7 +649,7 @@ export function buildHubJsonLd({
 
 export interface BuildStaticDocSeoParams {
   locale: Locale;
-  page: "about" | "privacy";
+  page: "about" | "privacy" | "submit";
   title: string;
   description: string;
   breadcrumbLabel: string;

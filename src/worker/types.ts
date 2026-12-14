@@ -8,6 +8,8 @@ export interface WorkerEnv extends Record<string, unknown> {
   ASSETS?: StaticAssetsBindingLike;
   NEXT_PUBLIC_SITE_URL?: string;
   NEXT_PUBLIC_TURNSTILE_SITE_KEY?: string;
+  NEXT_PUBLIC_SPONSOR_CHECKOUT_URL?: string;
+  PUBLIC_SPONSOR_CHECKOUT_URL?: string;
   TURNSTILE_EXPECTED_HOSTNAMES?: string;
   TURNSTILE_SECRET_KEY?: string;
   RESEND_API_KEY?: string;

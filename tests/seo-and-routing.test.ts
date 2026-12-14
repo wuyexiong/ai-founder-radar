@@ -243,7 +243,7 @@ describe("SEO Metadata, Sitemap/Robots, Hono Worker Routing & D1 Config Guardrai
         mapEntries.length,
         LOCALES.length *
           (1 +
-            2 +
+            3 +
             dates.length +
             hubIndex.topics.length +
             hubIndex.sources.length +
