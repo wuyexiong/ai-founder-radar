@@ -140,6 +140,8 @@ jobs:
           GITHUB_SCHEDULE_CRON: ${{ github.event.schedule }}
           GITHUB_GATE_APPROVED: ${{ steps.schedule_gate.outputs.run_sync }}
           SKIP_IF_TODAY_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_synced }}
+          # 方案 A：云端每日主发刊专注卡片提炼（0 额外免费 Gemini 配额消耗），详情页深度研报由本机 agy (Gemini 4 Neon) 离线写入远端 D1
+          SKIP_DOSSIER_SYNC: "1"
         run: |
           npm run radar:sync
           if [ -f ".cache/sync-outcome.json" ]; then

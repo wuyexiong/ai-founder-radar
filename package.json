@@ -21,9 +21,11 @@
     "radar:backfill": "node --import tsx --use-env-proxy scripts/sync-radar.ts --backfill-only",
     "radar:backfill-meta": "node --import tsx --use-env-proxy scripts/sync-radar.ts --backfill-metadata",
     "radar:backfill-dossier": "node --import tsx --use-env-proxy scripts/sync-radar.ts --backfill-dossier",
+    "radar:dossier:neon": "USE_AGY_CLI=1 AGY_MODEL=gemini-4-neon-medium node --import tsx --use-env-proxy scripts/sync-radar.ts --backfill-dossier --limit=30 --min-score=6.3",
     "radar:weekly-reports": "node --import tsx --use-env-proxy scripts/sync-radar.ts --weekly-reports-only",
     "radar:post-publish": "node --import tsx scripts/post-deploy-publish.ts",
-    "radar:post-publish:web": "node --import tsx scripts/post-deploy-publish.ts --web-only"
+    "radar:post-publish:web": "node --import tsx scripts/post-deploy-publish.ts --web-only",
+    "ops:check": "node --import tsx --use-env-proxy scripts/ops-check.ts"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^13.0.0",

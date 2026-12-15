@@ -44,6 +44,11 @@ import {
   refreshCorpusRuntimeSnapshot,
   upsertSignalDossiersInBatches,
 } from "../src/lib/d1-write-helpers";
+import { LOCALES } from "../src/i18n/config";
+import {
+  expandEdgePurgeUrls,
+  purgeCloudflareZoneUrls,
+} from "../src/lib/edge-cache";
 import { sendOpsAlert } from "../src/lib/ops-alert";
 import {
   buildSourceBreakdown,
@@ -612,15 +617,57 @@ function acquireOrEmpty<T>(arr: T[]): T[] {
 }
 
 function parseCliNumberFlag(prefix: string, fallback: number): number {
-  const arg = process.argv.find((a) => a.startsWith(prefix));
+  const arg = [...process.argv].reverse().find((a) => a.startsWith(prefix));
   if (!arg) return fallback;
   const val = Number(arg.slice(prefix.length));
   return Number.isFinite(val) ? val : fallback;
 }
 
+const DEFAULT_CF_ZONE_ID = "9362832a87915c51051ce6d7ac8bc992";
+
+async function purgeBackfilledSignalDetailCaches(
+  slugs: readonly string[]
+): Promise<void> {
+  if (slugs.length === 0) return;
+  const siteUrl = (
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://radar.aibuildon.com"
+  ).replace(/\/$/, "");
+  const paths: string[] = [];
+  for (const slug of slugs) {
+    const encoded = encodeURIComponent(slug);
+    for (const loc of LOCALES) {
+      paths.push(`/${loc}/signal/${encoded}`, `/${loc}/signal/${encoded}.md`);
+    }
+  }
+  const urls = expandEdgePurgeUrls(siteUrl, paths);
+  const zoneId = process.env.CF_ZONE_ID?.trim() || DEFAULT_CF_ZONE_ID;
+  const apiToken = process.env.CF_CACHE_PURGE_TOKEN?.trim();
+  if (!apiToken) {
+    console.log(
+      `ℹ️ 未配置 CF_CACHE_PURGE_TOKEN，跳过 ${slugs.length} 条详情页全球边缘缓存清理。`
+    );
+    return;
+  }
+
+  const res = await purgeCloudflareZoneUrls({
+    urls,
+    zoneId,
+    apiToken,
+  });
+  if (res.ok && res.attempted) {
+    console.log(
+      `🧹 已清理 ${slugs.length} 条回填详情页的全球 Cloudflare 边缘缓存（${res.purgedCount} 个 URL，${res.batches} 批）！`
+    );
+  } else if (res.attempted) {
+    console.warn(
+      `⚠️ 详情页全球边缘缓存清理部分异常（code=${res.errorCode ?? "UNKNOWN"}），不影响 D1 已落库数据。`
+    );
+  }
+}
+
 async function backfillMissingSignalDossiers(
   d1: D1Executor,
-  options: { limit?: number; minScore?: number } = {}
+  options: { limit?: number; minScore?: number; purgeEdgeCache?: boolean } = {}
 ): Promise<number> {
   const limit = Math.max(1, Math.min(200, Math.floor(options.limit ?? 30)));
   const minScore = Number.isFinite(options.minScore) ? Number(options.minScore) : 7.5;
@@ -660,6 +707,7 @@ async function backfillMissingSignalDossiers(
     `📚 [AI Founder Radar] 开始离线回填 ${pendingRows.length} 条高分信号深度研报（score >= ${minScore}）...`
   );
   const generated: SignalDossierRecord[] = [];
+  const writtenSlugs: string[] = [];
 
   for (let i = 0; i < pendingRows.length; i++) {
     const item = mapD1RowToSignalItem(pendingRows[i]!);
@@ -687,6 +735,7 @@ async function backfillMissingSignalDossiers(
       continue;
     }
     generated.push(dossier);
+    writtenSlugs.push(item.slug || item.id);
     const stackTag =
       evidence.observedTechStack.length > 0
         ? ` 🔍[${evidence.observedTechStack.slice(0, 3).join("/")}]`
@@ -704,7 +753,11 @@ async function backfillMissingSignalDossiers(
     await upsertSignalDossiersInBatches(d1, generated);
   }
 
-  return pendingRows.length;
+  if (options.purgeEdgeCache && writtenSlugs.length > 0) {
+    await purgeBackfilledSignalDetailCaches(writtenSlugs);
+  }
+
+  return writtenSlugs.length;
 }
 
 async function main() {
@@ -814,7 +867,11 @@ async function main() {
     }
     const limit = parseCliNumberFlag("--limit=", 30);
     const minScore = parseCliNumberFlag("--min-score=", 7.5);
-    await backfillMissingSignalDossiers(d1, { limit, minScore });
+    await backfillMissingSignalDossiers(d1, {
+      limit,
+      minScore,
+      purgeEdgeCache: !useLocal,
+    });
     console.log("✅ D1 离线深度研报回填执行完成！");
     process.exit(0);
   }

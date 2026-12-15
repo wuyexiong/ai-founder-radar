@@ -354,7 +354,14 @@ async function callLocalAgyCliPrompt<T>(
   userPrompt: string
 ): Promise<T | null> {
   const model = process.env.AGY_MODEL?.trim() || "gemini-4-hydrogen-low";
-  const effort = process.env.AGY_EFFORT?.trim() || "low";
+  const inferredEffort = model.endsWith("-xhigh")
+    ? "xhigh"
+    : model.endsWith("-high")
+      ? "high"
+      : model.endsWith("-medium")
+        ? "medium"
+        : "low";
+  const effort = process.env.AGY_EFFORT?.trim() || inferredEffort;
   const combinedPrompt = [
     systemPrompt,
     "",
