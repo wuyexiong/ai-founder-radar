@@ -77,3 +77,9 @@
 .dark .thin-scrollbar::-webkit-scrollbar-thumb {
   background-color: rgba(71, 85, 105, 0.55);
 }
+
+/* Defer layout & paint for below-the-fold signal cards; pair with -m-1 p-1 wrapper to avoid clipping hover shadows/rings */
+.cv-auto-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}

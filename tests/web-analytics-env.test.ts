@@ -1,5 +1,7 @@
 import "./helpers/env-guard";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { LOCALES } from "../src/i18n/config";
 import { getPrivacyDocCopy } from "../src/i18n/static-docs";
@@ -54,5 +56,64 @@ describe("Cloudflare Web Analytics env resolution & privacy disclosure", () => {
         `Locale ${locale} privacy copy must not retain stale Vercel Web Analytics copy`
       );
     }
+  });
+
+  it("defers PostHog/GA/Clarity script loading past window.onload with lean PostHog options and offscreen rendering guards", () => {
+    const baseLayout = readFileSync(
+      resolve(process.cwd(), "src/layouts/BaseLayout.astro"),
+      "utf8"
+    );
+    assert.ok(
+      baseLayout.includes('window.addEventListener("load",schedule,{once:true})'),
+      "BaseLayout.astro must defer third-party analytics script injection until after window load"
+    );
+    assert.ok(
+      baseLayout.includes("requestIdleCallback(boot"),
+      "BaseLayout.astro must schedule third-party analytics inside requestIdleCallback after load"
+    );
+    assert.ok(
+      baseLayout.includes("autocapture:false") &&
+        baseLayout.includes("disable_session_recording:true") &&
+        baseLayout.includes("disable_surveys:true") &&
+        baseLayout.includes("disable_external_dependency_loading:true"),
+      "PostHog init must disable heavy autocapture/recording/survey/external bundles"
+    );
+    assert.equal(
+      baseLayout.includes('<script\n            is:inline\n            async\n            src={`https://www.googletagmanager.com/gtag/js'),
+      false,
+      "GA4 script must not load eagerly before window.onload"
+    );
+
+    const globalCss = readFileSync(
+      resolve(process.cwd(), "src/styles/global.css"),
+      "utf8"
+    );
+    assert.ok(
+      globalCss.includes(".cv-auto-card") &&
+        globalCss.includes("content-visibility: auto"),
+      "global.css must define .cv-auto-card with content-visibility: auto"
+    );
+
+    const headersTxt = readFileSync(
+      resolve(process.cwd(), "public/_headers"),
+      "utf8"
+    );
+    for (const locale of LOCALES) {
+      assert.ok(
+        headersTxt.includes(`\n/${locale}\n  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400`),
+        `public/_headers must cache static /${locale} homepage`
+      );
+      assert.ok(
+        headersTxt.includes(`\n/${locale}/*\n  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400`),
+        `public/_headers must cache static /${locale}/* pages`
+      );
+    }
+    const headerRuleCount = headersTxt
+      .split("\n")
+      .filter((line) => /^\s+\S/.test(line)).length;
+    assert.ok(
+      headerRuleCount <= 100,
+      `public/_headers header lines (${headerRuleCount}) must stay within Cloudflare's 100-rule cap`
+    );
   });
 });

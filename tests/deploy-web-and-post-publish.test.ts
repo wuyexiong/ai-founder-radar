@@ -247,4 +247,99 @@ describe("Task 1 (P0): Auto-deploy web workflow & --web-only post-publish safety
       db.close();
     }
   });
+
+  it("3. runPostDeployPublish full mode purges static hot pages/hubs alongside dynamic routes so s-maxage static HTML stays fresh", async () => {
+    resetOfflineTestGuard();
+    const { executor, db } = createInMemoryD1Executor();
+
+    try {
+      await executor.batch([
+        {
+          sql: `INSERT INTO daily_stats (
+                  date_key, scanned_count, selected_count, estimated_read_minutes,
+                  summary_note, summary_translations_json, updated_at, static_deployed_at
+                ) VALUES (?1, 100, 12, 5, 'summary', '{}', '2026-12-15T00:00:00.000Z', '2026-12-15T00:05:00.000Z')`,
+          params: ["2026-12-15"],
+        },
+        {
+          sql: `INSERT INTO daily_stats (
+                  date_key, scanned_count, selected_count, estimated_read_minutes,
+                  summary_note, summary_translations_json, updated_at, static_deployed_at
+                ) VALUES (?1, 90, 11, 5, 'prev', '{}', '2026-12-14T00:00:00.000Z', '2026-12-14T00:05:00.000Z')`,
+          params: ["2026-12-14"],
+        },
+      ]);
+
+      const purgedUrls: string[] = [];
+      const fetchMock = installFetchMock((url, _init, call) => {
+        if (url.includes("api.cloudflare.com") && url.includes("/purge_cache")) {
+          const body = JSON.parse(call.bodyText || "{}") as { files?: string[] };
+          purgedUrls.push(...(body.files ?? []));
+          return jsonResponse({ success: true });
+        }
+        if (url.endsWith("/api/revalidate")) {
+          return jsonResponse({ ok: true, edgeCachePurged: 8 });
+        }
+        if (url.includes("indexnow.org")) {
+          return jsonResponse({ ok: true });
+        }
+        if (url === "https://radar.aibuildon.com/en") {
+          return new Response(
+            '<!doctype html><div data-active-date="2026-12-15"></div>',
+            { status: 200, headers: { "Content-Type": "text/html" } }
+          );
+        }
+        const dailyMatch = url.match(/\/daily\/(\d{4}-\d{2}-\d{2})$/);
+        if (dailyMatch) {
+          return new Response(
+            `<!doctype html><div data-active-date="${dailyMatch[1]}"></div>`,
+            { status: 200, headers: { "Content-Type": "text/html" } }
+          );
+        }
+        return jsonResponse({ ok: true });
+      });
+
+      try {
+        const summary = await runPostDeployPublish({
+          webOnly: false,
+          siteUrl: "https://radar.aibuildon.com",
+          zoneId: "9362832a87915c51051ce6d7ac8bc992",
+          d1: executor,
+          env: {
+            CF_CACHE_PURGE_TOKEN: "test-purge-token",
+            REVALIDATE_SECRET: "test-reval-secret",
+          },
+          fetchImpl: globalThis.fetch,
+          sleep: async () => {},
+          logger: () => {},
+        });
+
+        assert.equal(summary.mode, "full");
+        assert.equal(summary.zonePurge.attempted, true);
+        assert.equal(summary.zonePurge.ok, true);
+        assert.ok(
+          purgedUrls.includes("https://radar.aibuildon.com/en"),
+          "full publish must purge static /en homepage"
+        );
+        assert.ok(
+          purgedUrls.includes("https://radar.aibuildon.com/zh-TW"),
+          "full publish must purge static /zh-TW homepage"
+        );
+        assert.ok(
+          purgedUrls.includes("https://radar.aibuildon.com/en/topic/ai-agents"),
+          "full publish must purge static topic hubs"
+        );
+        assert.ok(
+          purgedUrls.includes(
+            `https://radar.aibuildon.com/en/daily/${summary.activeDate}`
+          ),
+          "full publish must purge dynamic daily archive"
+        );
+      } finally {
+        fetchMock.restore();
+      }
+    } finally {
+      db.close();
+    }
+  });
 });

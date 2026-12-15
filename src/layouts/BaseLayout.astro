@@ -98,17 +98,46 @@ const jsonLdHtml = jsonLd
   ? JSON.stringify(jsonLd).replace(/</g, "\\u003c")
   : null;
 
-const gaInitHtml = gaId
-  ? `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config',${JSON.stringify(gaId)});`
+const posthogScriptSrc = posthogKey
+  ? `${posthogHost.replace(".i.posthog.com", "-assets.i.posthog.com")}/static/array.js`
+  : null;
+const gaScriptSrc = gaId
+  ? `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`
+  : null;
+const clarityScriptSrc = clarityId
+  ? `https://www.clarity.ms/tag/${encodeURIComponent(clarityId)}`
   : null;
 
-const clarityInitHtml = clarityId
-  ? `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script",${JSON.stringify(clarityId)});`
-  : null;
+const deferredAnalyticsParts: string[] = [];
+const deferredScriptInjections: string[] = [];
 
-const posthogInitHtml = posthogKey
-  ? `!function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.people.toString(1)+".people (stub)"},o="init capture register register_once unregister identify".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);posthog.init(${JSON.stringify(posthogKey)},{api_host:${JSON.stringify(posthogHost)},person_profiles:'identified_only'});`
-  : null;
+if (gaId && gaScriptSrc) {
+  deferredAnalyticsParts.push(
+    `window.dataLayer=window.dataLayer||[];function gtag(){window.dataLayer.push(arguments);}window.gtag=window.gtag||gtag;gtag("js",new Date());gtag("config",${JSON.stringify(gaId)});`
+  );
+  deferredScriptInjections.push(`inject(${JSON.stringify(gaScriptSrc)});`);
+}
+
+if (clarityId && clarityScriptSrc) {
+  deferredAnalyticsParts.push(
+    `window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments);};`
+  );
+  deferredScriptInjections.push(`inject(${JSON.stringify(clarityScriptSrc)});`);
+}
+
+if (posthogKey && posthogScriptSrc) {
+  deferredAnalyticsParts.push(
+    `(function(e){if(e.__SV)return;window.posthog=e;e._i=[];e.init=function(i,s,a){var o,n;function g(t,m){var p=m.split(".");2==p.length&&(t=t[p[0]],m=p[1]);t[m]=function(){t.push([m].concat(Array.prototype.slice.call(arguments,0)));};}var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var r="posthog";return"posthog"!==a&&(r+="."+a),t||(r+=" (stub)"),r;},u.people.toString=function(){return u.people.toString(1)+".people (stub)";},o="init capture register register_once unregister identify".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a]);};e.__SV=1;})(window.posthog||[]);window.posthog.init(${JSON.stringify(posthogKey)},{api_host:${JSON.stringify(posthogHost)},person_profiles:"identified_only",autocapture:false,disable_session_recording:true,disable_surveys:true,capture_dead_clicks:false,capture_heatmaps:false,disable_external_dependency_loading:true});`
+  );
+  deferredScriptInjections.push(
+    `inject(${JSON.stringify(posthogScriptSrc)},"anonymous");`
+  );
+}
+
+const deferredAnalyticsHtml =
+  deferredScriptInjections.length > 0
+    ? `(function(){try{${deferredAnalyticsParts.join("")}var loaded=false;function inject(src,co){var s=document.createElement("script");s.type="text/javascript";s.async=true;if(co)s.crossOrigin=co;s.src=src;document.head.appendChild(s);}function boot(){if(loaded)return;loaded=true;${deferredScriptInjections.join("")}}function schedule(){setTimeout(function(){if(typeof window.requestIdleCallback==="function"){window.requestIdleCallback(boot,{timeout:1800});}else{setTimeout(boot,600);}},0);}if(document.readyState==="complete"){schedule();}else{window.addEventListener("load",schedule,{once:true});}}catch(_){}})();`
+    : null;
 ---
 
 <!doctype html>
@@ -233,19 +262,6 @@ const posthogInitHtml = posthogKey
         />
       )
     }
-    {
-      gaId && gaInitHtml && (
-        <>
-          <script
-            is:inline
-            async
-            src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`}
-          />
-          <script is:inline set:html={gaInitHtml} />
-        </>
-      )
-    }
-    {clarityInitHtml && <script is:inline set:html={clarityInitHtml} />}
-    {posthogInitHtml && <script is:inline set:html={posthogInitHtml} />}
+    {deferredAnalyticsHtml && <script is:inline set:html={deferredAnalyticsHtml} />}
   </body>
 </html>

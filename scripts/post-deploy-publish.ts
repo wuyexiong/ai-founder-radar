@@ -481,7 +481,8 @@ export async function runPostDeployPublish(
     publishedAt: r.published_at,
   }));
 
-  // 1. Direct Cloudflare Zone Purge for global 300+ PoPs (dynamic daily routes + updated dossier details)
+  // 1. Direct Cloudflare Zone Purge for global 300+ PoPs (static hot pages/hubs + dynamic daily routes + updated dossier details)
+  const staticHotPaths = collectWebDeployStaticPurgePaths();
   const dynamicPaths = collectDynamicRevalidatePaths(
     activeDate,
     previousDateKey,
@@ -498,20 +499,21 @@ export async function runPostDeployPublish(
     ],
     30
   );
-  const dynamicPurgeUrls = expandEdgePurgeUrls(siteUrl, [
+  const fullPurgeUrls = expandEdgePurgeUrls(siteUrl, [
+    ...staticHotPaths,
     ...dynamicPaths,
     ...todayUpdatedSignalPaths,
   ]);
   const zonePurge = await purgeCloudflareZoneUrls({
     zoneId,
-    urls: dynamicPurgeUrls,
+    urls: fullPurgeUrls,
     env,
     fetchImpl: fetchFn,
   });
   if (zonePurge.attempted) {
     logger(
       zonePurge.ok
-        ? `🌍 已通过 Cloudflare Zone Purge API 刷新全球动态缓存 (${zonePurge.purgedCount} URLs / ${zonePurge.batches} 批)`
+        ? `🌍 已通过 Cloudflare Zone Purge API 刷新全球静态热页与动态缓存 (${zonePurge.purgedCount} URLs / ${zonePurge.batches} 批)`
         : `⚠️ Cloudflare Zone Purge 部分失败 (${zonePurge.errorCode ?? "UNKNOWN"}, purged=${zonePurge.purgedCount}, failedBatches=${zonePurge.failedBatches ?? 0})`
     );
   }
@@ -577,10 +579,10 @@ export async function runPostDeployPublish(
       activeDate,
       fetchFn
     );
-    if (!check.dynamicArchiveOk && zonePurge.attempted) {
+    if ((!check.staticHomeOk || !check.dynamicArchiveOk) && zonePurge.attempted) {
       await purgeCloudflareZoneUrls({
         zoneId,
-        urls: dynamicPurgeUrls,
+        urls: fullPurgeUrls,
         env,
         fetchImpl: fetchFn,
       });
@@ -594,14 +596,14 @@ export async function runPostDeployPublish(
     logger(
       `🔎 边缘实时核验: /en(data-active-date=${activeDate})=${check.staticHomeOk ? "OK" : "PENDING"}, /en/daily/${activeDate}=${check.dynamicArchiveOk ? "OK" : "PENDING"}`
     );
-    if (!check.dynamicArchiveOk) {
+    if (!check.staticHomeOk || !check.dynamicArchiveOk) {
       await sendOpsAlert(
         {
           severity: "warning",
           source: "github-sync",
           code: "EDGE_CACHE_VERIFY_FAILED",
           title: "部署后边缘缓存核验未完全生效",
-          summary: `${siteUrl}/en/daily/${activeDate} 暂未返回 data-active-date=${activeDate}，请检查 CF_CACHE_PURGE_TOKEN 权限。`,
+          summary: `${siteUrl}/en (${check.staticHomeOk ? "OK" : "PENDING"}) 或 ${siteUrl}/en/daily/${activeDate} (${check.dynamicArchiveOk ? "OK" : "PENDING"}) 暂未返回 data-active-date=${activeDate}，请检查 CF_CACHE_PURGE_TOKEN 权限。`,
           dateKey: activeDate,
           actionUrl: `${siteUrl}/en/daily/${activeDate}`,
         },

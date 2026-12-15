@@ -1324,14 +1324,20 @@ export function BoardFilterIsland({
 
       {/* Main Signal Card stream */}
       {filteredItems.length > 0 ? (
-        <div className="space-y-3.5">
+        <div className="flex flex-col gap-3.5">
           {filteredItems.map((item, idx) => {
             const inlineSubscribeIdx =
               activeTab !== "saved"
                 ? Math.min(3, filteredItems.length - 1)
                 : -1;
+            const deferOffscreen = idx >= 4 && highlightedId !== item.id;
             return (
-              <div key={item.id} className="space-y-3.5">
+              <div
+                key={item.id}
+                className={
+                  deferOffscreen ? "cv-auto-card -m-1 p-1" : "space-y-3.5"
+                }
+              >
                 <SignalCard
                   item={item}
                   locale={locale}
@@ -1425,19 +1431,25 @@ export function BoardFilterIsland({
             </p>
           </div>
 
-          <div className="space-y-3.5">
+          <div className="flex flex-col gap-3.5">
             {remainingDailyItems.map((item) => (
-              <SignalCard
+              <div
                 key={item.id}
-                item={item}
-                locale={locale}
-                copy={copy.card}
-                siteUrl={siteUrl}
-                isBookmarked={Boolean(savedSnapshots[item.id])}
-                isHighlighted={highlightedId === item.id}
-                onToggleBookmark={toggleBookmark}
-                onOpenDetail={(sel) => handleOpenSignalDetailById(sel.id)}
-              />
+                className={
+                  highlightedId === item.id ? undefined : "cv-auto-card -m-1 p-1"
+                }
+              >
+                <SignalCard
+                  item={item}
+                  locale={locale}
+                  copy={copy.card}
+                  siteUrl={siteUrl}
+                  isBookmarked={Boolean(savedSnapshots[item.id])}
+                  isHighlighted={highlightedId === item.id}
+                  onToggleBookmark={toggleBookmark}
+                  onOpenDetail={(sel) => handleOpenSignalDetailById(sel.id)}
+                />
+              </div>
             ))}
           </div>
         </section>
@@ -1475,21 +1487,29 @@ export function BoardFilterIsland({
             </p>
           </div>
 
-          <div className="space-y-3.5">
-            {crossArchiveMatches.map((item) => (
-              <SignalCard
+          <div className="flex flex-col gap-3.5">
+            {crossArchiveMatches.map((item, idx) => (
+              <div
                 key={`archive-${item.id}`}
-                item={item}
-                locale={locale}
-                copy={copy.card}
-                siteUrl={siteUrl}
-                isBookmarked={Boolean(savedSnapshots[item.id])}
-                isHighlighted={highlightedId === item.id}
-                activeTopicSlug={hubKind === "topic" ? hubSlug : null}
-                hubDateHref={`${buildLocalePath(locale, item.dateKey, latestDate)}#${encodeURIComponent(item.id)}`}
-                onToggleBookmark={toggleBookmark}
-                onOpenDetail={(sel) => handleOpenSignalDetailById(sel.id)}
-              />
+                className={
+                  idx >= 4 && highlightedId !== item.id
+                    ? "cv-auto-card -m-1 p-1"
+                    : undefined
+                }
+              >
+                <SignalCard
+                  item={item}
+                  locale={locale}
+                  copy={copy.card}
+                  siteUrl={siteUrl}
+                  isBookmarked={Boolean(savedSnapshots[item.id])}
+                  isHighlighted={highlightedId === item.id}
+                  activeTopicSlug={hubKind === "topic" ? hubSlug : null}
+                  hubDateHref={`${buildLocalePath(locale, item.dateKey, latestDate)}#${encodeURIComponent(item.id)}`}
+                  onToggleBookmark={toggleBookmark}
+                  onOpenDetail={(sel) => handleOpenSignalDetailById(sel.id)}
+                />
+              </div>
             ))}
           </div>
         </section>

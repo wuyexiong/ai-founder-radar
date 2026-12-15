@@ -867,7 +867,7 @@ const effectiveCalcCopy =
           {
             relatedCards.length > 0 && (
               <SignalDetailActions
-                client:idle
+                client:visible
                 section="related"
                 locale={locale}
                 relatedItems={relatedCards}
@@ -1000,14 +1000,14 @@ const effectiveCalcCopy =
 
           {/* 2. Minimal Solo MRR Estimator */}
           <SignalDecisionTools
-            client:idle
+            client:visible
             calculatorSeed={dossier.calculatorSeed}
             copy={effectiveCalcCopy}
           />
 
           {/* 3. Contextual Niche Newsletter */}
           <NewsletterCard
-            client:idle
+            client:visible
             copy={contextualNewsletterCopy}
             locale={locale}
             placement="detail_rail"
