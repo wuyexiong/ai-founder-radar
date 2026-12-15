@@ -23,6 +23,7 @@ import { buildSignalSeoSlug } from "@/lib/utils";
 import type {
   MetricType,
   SignalCategory,
+  SignalDossierRecord,
   SignalTranslations,
   SourcePlatform,
 } from "@/types/signal";
@@ -572,4 +573,78 @@ export async function refreshCorpusRuntimeSnapshot(
   );
 
   return snapshot;
+}
+
+/**
+ * Builds an O(1) upsert statement for `signal_dossiers` (`ON CONFLICT(signal_id) DO UPDATE`),
+ * keeping `signal_items.rowid` and `signal_fts` completely untouched.
+ */
+export function buildSignalDossierUpsertStatement(
+  record: SignalDossierRecord
+): D1StatementSpec {
+  const updatedAt = toUtcIsoString(record.updatedAt, true) ?? new Date().toISOString();
+  const sourceVersion =
+    typeof record.sourceVersion === "number" && Number.isFinite(record.sourceVersion)
+      ? Math.max(1, Math.floor(record.sourceVersion))
+      : 1;
+
+  return {
+    sql: `INSERT INTO signal_dossiers (
+            signal_id,
+            dossier_zh_json,
+            dossier_en_json,
+            dossier_ja_json,
+            dossier_zh_tw_json,
+            metrics_json,
+            source_version,
+            updated_at
+          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+          ON CONFLICT(signal_id) DO UPDATE SET
+            dossier_zh_json = excluded.dossier_zh_json,
+            dossier_en_json = excluded.dossier_en_json,
+            dossier_ja_json = excluded.dossier_ja_json,
+            dossier_zh_tw_json = excluded.dossier_zh_tw_json,
+            metrics_json = excluded.metrics_json,
+            source_version = excluded.source_version,
+            updated_at = excluded.updated_at`,
+    params: [
+      record.signalId,
+      JSON.stringify(record.zh),
+      JSON.stringify(record.en),
+      JSON.stringify(record.ja),
+      JSON.stringify(record["zh-TW"]),
+      JSON.stringify(record.metrics),
+      sourceVersion,
+      updatedAt,
+    ],
+  };
+}
+
+export async function upsertSignalDossiersInBatches(
+  d1: D1Executor,
+  records: readonly SignalDossierRecord[],
+  maxStatementsPerBatch = Math.min(20, D1_MAX_BATCH_STATEMENTS)
+): Promise<{ written: number; skippedMissingTable: boolean }> {
+  if (records.length === 0) {
+    return { written: 0, skippedMissingTable: false };
+  }
+  const stmts = records.map((r) => buildSignalDossierUpsertStatement(r));
+  const limit = Math.max(1, Math.min(D1_MAX_BATCH_STATEMENTS, maxStatementsPerBatch));
+  let written = 0;
+
+  for (let i = 0; i < stmts.length; i += limit) {
+    const chunk = stmts.slice(i, i + limit);
+    try {
+      await d1.batch(chunk);
+      written += chunk.length;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/no such table:\s*signal_dossiers/i.test(msg)) {
+        return { written, skippedMissingTable: true };
+      }
+      throw err;
+    }
+  }
+
+  return { written, skippedMissingTable: false };
 }

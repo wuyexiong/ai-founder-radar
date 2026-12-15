@@ -6,6 +6,7 @@ import type { D1Executor, D1StatementSpec } from "../src/db/d1";
 import { resolveCliD1Executor } from "../src/db/d1-cli";
 import {
   distillRawItem,
+  distillSignalDossier,
   generateDailyEditorialSummary,
   translateExistingSignalRow,
 } from "../src/lib/ai-distiller";
@@ -13,6 +14,7 @@ import {
   SYNC_OUTCOME_PATH,
   type SyncOutcomeFile,
 } from "../src/lib/build-snapshot";
+import { fetchOfflineDossierEvidence } from "../src/lib/collectors/dossier-context";
 import {
   fetchAppStoreTopGrossing,
   fetchGitHubTrending,
@@ -40,6 +42,7 @@ import {
   buildSignalUpsertStatements,
   executeGroupedStatementsInBatches,
   refreshCorpusRuntimeSnapshot,
+  upsertSignalDossiersInBatches,
 } from "../src/lib/d1-write-helpers";
 import { sendOpsAlert } from "../src/lib/ops-alert";
 import {
@@ -66,6 +69,7 @@ import type {
   MetricType,
   RadarDataset,
   SignalCategory,
+  SignalDossierRecord,
   SignalItem,
   SignalTranslations,
   SourcePlatform,
@@ -607,9 +611,106 @@ function acquireOrEmpty<T>(arr: T[]): T[] {
   return Array.isArray(arr) ? arr : [];
 }
 
+function parseCliNumberFlag(prefix: string, fallback: number): number {
+  const arg = process.argv.find((a) => a.startsWith(prefix));
+  if (!arg) return fallback;
+  const val = Number(arg.slice(prefix.length));
+  return Number.isFinite(val) ? val : fallback;
+}
+
+async function backfillMissingSignalDossiers(
+  d1: D1Executor,
+  options: { limit?: number; minScore?: number } = {}
+): Promise<number> {
+  const limit = Math.max(1, Math.min(200, Math.floor(options.limit ?? 30)));
+  const minScore = Number.isFinite(options.minScore) ? Number(options.minScore) : 7.5;
+
+  let pendingRows: D1SignalRow[];
+  try {
+    const res = await d1.query<D1SignalRow>(
+      `SELECT s.*
+       FROM signal_items s
+       LEFT JOIN signal_dossiers d ON d.signal_id = s.id
+       WHERE d.signal_id IS NULL
+         AND s.score >= ?1
+       ORDER BY s.date_key DESC, s.score DESC
+       LIMIT ?2`,
+      [minScore, limit]
+    );
+    pendingRows = res.results;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such table:\s*signal_dossiers/i.test(msg)) {
+      console.warn(
+        "⚠️ signal_dossiers 表尚未创建，请先执行 `npx wrangler d1 migrations apply ai-founder-radar-db --remote`（或 --local）。"
+      );
+      return 0;
+    }
+    throw err;
+  }
+
+  if (pendingRows.length === 0) {
+    console.log(
+      `✅ 未发现缺失深度研报的历史高分信号（score >= ${minScore}）。`
+    );
+    return 0;
+  }
+
+  console.log(
+    `📚 [AI Founder Radar] 开始离线回填 ${pendingRows.length} 条高分信号深度研报（score >= ${minScore}）...`
+  );
+  const generated: SignalDossierRecord[] = [];
+
+  for (let i = 0; i < pendingRows.length; i++) {
+    const item = mapD1RowToSignalItem(pendingRows[i]!);
+    const meta = item.translations?._meta;
+    const evidence = await fetchOfflineDossierEvidence({
+      sourcePlatform: item.sourcePlatform,
+      sourceUrl: item.sourceUrl,
+      productUrl: meta?.productUrl,
+    });
+    const { dossier, usedLlm } = await distillSignalDossier({
+      item: {
+        ...item,
+        ...(meta?.productUrl ? { productUrl: meta.productUrl } : {}),
+      },
+      rawSummary: evidence.contextSnippet || undefined,
+      observedTechStack: evidence.observedTechStack,
+      crossVerifiedPlatforms: meta?.crossVerifiedPlatforms,
+      isMilestoneReentry: meta?.isMilestoneReentry,
+      callIndex: i,
+    });
+    if (!usedLlm) {
+      console.warn(
+        `  ⚠️ [研报回填 ${i + 1}/${pendingRows.length}] LLM 生成不完整，跳过写入: ${item.id}`
+      );
+      continue;
+    }
+    generated.push(dossier);
+    const stackTag =
+      evidence.observedTechStack.length > 0
+        ? ` 🔍[${evidence.observedTechStack.slice(0, 3).join("/")}]`
+        : "";
+    console.log(
+      `  ✓ [研报回填 ${i + 1}/${pendingRows.length}] [${item.score.toFixed(1)}] ${item.titleZh.slice(0, 34)} (${dossier.metrics.profitabilityStatus}, MVP ${dossier.metrics.mvpWeeks}${stackTag})`
+    );
+
+    if (generated.length >= 10) {
+      await upsertSignalDossiersInBatches(d1, generated.splice(0, generated.length));
+    }
+  }
+
+  if (generated.length > 0) {
+    await upsertSignalDossiersInBatches(d1, generated);
+  }
+
+  return pendingRows.length;
+}
+
 async function main() {
   const backfillOnly = process.argv.includes("--backfill-only");
   const backfillMetadataOnly = process.argv.includes("--backfill-metadata");
+  const backfillDossierOnly = process.argv.includes("--backfill-dossier");
   const refreshMetaOnly = process.argv.includes("--refresh-meta");
   const weeklyReportsOnly = process.argv.includes("--weekly-reports-only");
   const forceWeeklyReports = process.argv.includes("--force-weekly-reports");
@@ -628,6 +729,7 @@ async function main() {
   if (
     !backfillOnly &&
     !backfillMetadataOnly &&
+    !backfillDossierOnly &&
     !refreshMetaOnly &&
     !weeklyReportsOnly &&
     !enrichLocal &&
@@ -702,6 +804,18 @@ async function main() {
     );
     await backfillSignalMetadataAndHubStats(d1, { fullScan: true });
     console.log("✅ D1 离线元数据与 Hub 聚合回填全部完成！");
+    process.exit(0);
+  }
+
+  if (backfillDossierOnly) {
+    if (!d1) {
+      console.log("ℹ️ 未检测到 Cloudflare D1 执行器，跳过深度研报回填。");
+      process.exit(0);
+    }
+    const limit = parseCliNumberFlag("--limit=", 30);
+    const minScore = parseCliNumberFlag("--min-score=", 7.5);
+    await backfillMissingSignalDossiers(d1, { limit, minScore });
+    console.log("✅ D1 离线深度研报回填执行完成！");
     process.exit(0);
   }
 
@@ -1175,6 +1289,14 @@ async function main() {
     );
   }
 
+  const newlyDistilledDossierContexts: Array<{
+    item: SignalItem;
+    rawSummary: string;
+    rawMetric: string;
+    crossVerifiedPlatforms: SourcePlatform[];
+    isMilestoneReentry: boolean;
+  }> = [];
+
   for (let i = 0; i < candidatePlan.toDistill.length; i++) {
     const entry = candidatePlan.toDistill[i]!;
     const raw = entry.item;
@@ -1201,7 +1323,27 @@ async function main() {
       item.isTopPick = item.score >= 8.5;
     }
 
+    if (entry.crossVerifiedPlatforms.length > 1 || entry.isMilestoneReentry) {
+      item.translations = {
+        ...(item.translations ?? {}),
+        _meta: {
+          ...(item.translations?._meta ?? {}),
+          ...(entry.crossVerifiedPlatforms.length > 1
+            ? { crossVerifiedPlatforms: entry.crossVerifiedPlatforms }
+            : {}),
+          ...(entry.isMilestoneReentry ? { isMilestoneReentry: true } : {}),
+        },
+      };
+    }
+
     newlyDistilled.push(item);
+    newlyDistilledDossierContexts.push({
+      item,
+      rawSummary: raw.summary,
+      rawMetric: raw.rawMetric,
+      crossVerifiedPlatforms: entry.crossVerifiedPlatforms,
+      isMilestoneReentry: entry.isMilestoneReentry,
+    });
     const badgeTag = entry.isMilestoneReentry
       ? " 📈里程碑"
       : entry.crossVerifiedPlatforms.length > 1
@@ -1314,6 +1456,59 @@ async function main() {
       )
     );
     await executeGroupedStatementsInBatches(d1, upsertGroups);
+
+    // 离线生成深度商业研报并写入独立宽表 signal_dossiers（单条容错隔离，绝不阻断主发刊）
+    const skipDossierSync =
+      process.env.SKIP_DOSSIER_SYNC?.trim().toLowerCase() === "true" ||
+      process.env.SKIP_DOSSIER_SYNC?.trim() === "1";
+    if (!skipDossierSync && newlyDistilledDossierContexts.length > 0) {
+      const dossierCandidates = [...newlyDistilledDossierContexts]
+        .sort((a, b) => b.item.score - a.item.score)
+        .slice(0, 25);
+      const generatedDossiers: SignalDossierRecord[] = [];
+      for (let i = 0; i < dossierCandidates.length; i++) {
+        const ctxItem = dossierCandidates[i]!;
+        try {
+          const evidence = await fetchOfflineDossierEvidence({
+            sourcePlatform: ctxItem.item.sourcePlatform,
+            sourceUrl: ctxItem.item.sourceUrl,
+            productUrl: ctxItem.item.productUrl,
+          });
+          const mergedRawSummary = [ctxItem.rawSummary, evidence.contextSnippet]
+            .filter(Boolean)
+            .join("\n");
+          const { dossier, usedLlm } = await distillSignalDossier({
+            item: ctxItem.item,
+            rawSummary: mergedRawSummary || undefined,
+            rawMetric: ctxItem.rawMetric,
+            observedTechStack: evidence.observedTechStack,
+            crossVerifiedPlatforms: ctxItem.crossVerifiedPlatforms,
+            isMilestoneReentry: ctxItem.isMilestoneReentry,
+            callIndex: i,
+          });
+          if (usedLlm) {
+            generatedDossiers.push(dossier);
+          }
+        } catch (err) {
+          console.warn(
+            `  ⚠️ [深度研报] 生成失败已降级跳过 (${ctxItem.item.id}):`,
+            formatSafeError(err)
+          );
+        }
+      }
+      if (generatedDossiers.length > 0) {
+        const res = await upsertSignalDossiersInBatches(d1, generatedDossiers);
+        if (res.skippedMissingTable) {
+          console.warn(
+            "  ⚠️ signal_dossiers 表尚未迁移，已跳过深度研报写入（主发刊不受影响）。"
+          );
+        } else {
+          console.log(
+            `  📘 已离线写入 ${res.written} 份四语种深度商业研报至 signal_dossiers。`
+          );
+        }
+      }
+    }
   }
 
   // 增量补全近 7 天缺少多语种字段的记录（全量历史补录通过 --backfill-only 手动触发）

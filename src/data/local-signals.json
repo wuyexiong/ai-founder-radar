@@ -842,5 +842,124 @@
         }
       }
     }
-  ]
+  ],
+  "dossiers": {
+    "sig-20261123-01": {
+      "metrics": {
+        "profitabilityStatus": "verified_profitable",
+        "pricingSummary": "$19/$39/mo",
+        "userScaleCompact": "~500 paid est.",
+        "techStackConfirmed": [
+          "Whisper API",
+          "Stripe"
+        ],
+        "techStackRecommended": [
+          "Cloudflare Workers",
+          "R2 + D1",
+          "Deepgram / Whisper",
+          "Stripe"
+        ],
+        "mvpWeeks": "2-4w",
+        "scores": {
+          "buildSpeed": 4,
+          "grossMargin": 5,
+          "distributionEase": 4,
+          "moatStrength": 3
+        }
+      },
+      "zh": {
+        "profitabilityVerdict": "已验证稳定盈利：月收 $14.2k MRR 且披露净利润率高达 88%，几乎零广告投放，属于典型高毛利一人公司现金牛。",
+        "revenueAndPricing": "$19/$39 两档月付订阅（年化约 $170k ARR）；免费版支持单期试转，付费墙卡在完整时间戳章节导出、金句卡片与一键同步播客托管平台。",
+        "userScaleAndTraction": "原帖未公开精确注册总用户数；按 $14.2k MRR 与 $19/$39 客单价中位数（~$29）反推，稳定活跃付费客户约 450~550 位独立播客主。",
+        "techStackAnalysis": "核心链路为音频上传 + 语音转写（Whisper/Deepgram）+ 结构化长文本提炼 + Stripe 订阅。最大变动成本在转写与 LLM 账单（占比 < 8%），推荐用 Cloudflare Workers + R2 直传 + D1 做到极低固定成本。",
+        "targetIcpAndTrigger": "周更/双周更的海外独立播客主与垂直行业访谈博主；每次剪完 45~90 分钟音频后，一想到还要手写 Shownotes 和 Newsletter 邮件就极度抗拒，是最强掏卡瞬间。",
+        "distributionPlaybook": "零买量纯自然流：围绕 120 个「How to write podcast notes for X / 播客字幕提取」长尾程序化 SEO 免费小工具落地页截流，用免费试跑建立信任再转订阅。",
+        "replicationAngles": [
+          "垂直场景再细分：专做 YouTube 长访谈、Webinar 回放或 B2B 客户调研录音的「一键转博客 + LinkedIn 帖子 + 邮件稿」工作流。",
+          "多语种出海套利：切入播客高速增长的西语、日语或中文知识博主市场，原生适配小宇宙 / Apple Podcasts / 微信公众号排版。",
+          "反订阅微创新：针对月更低频播客主推出「按小时充值点数包（永不过期）」，吃掉不愿绑月付的尾部客群。"
+        ],
+        "risksAndRedFlags": [
+          "巨头内置挤压：Riverside、Descript、Spotify for Podcasters 已陆续内置 AI 章节摘要，必须靠更细的导出模板与自动化发布保持差异化。",
+          "程序化 SEO 周期长：120 个长尾页通常需要 3~6 个月才起稳定自然流量，冷启动期不能只等 SEO，需去播客主社区直推。",
+          "长音频成本防刷：免费试转工具若无单次时长与 IP 限流，易被脚本刷爆语音转写 API 账单。"
+        ],
+        "validationChecklist": [
+          "去 r/podcasting 和 Apple Podcasts 找 20 个周更但 Shownotes 极简的独立播客，手动帮他们用 AI 生成 1 期高质量笔记私信发送并询问付费意愿。",
+          "用 Ahrefs / Google 自动补全筛出 20 个低竞争「podcast transcript / show notes generator for X」长尾词验证搜索量。",
+          "2 周内先上线纯 Web 单文件上传 + 章节/金句/邮件 3 合 1 导出页，接入 Stripe 收满前 10 单再加 RSS 自动监控。"
+        ]
+      },
+      "zh-TW": {
+        "profitabilityVerdict": "已驗證穩定獲利：月收 $14.2k MRR 且披露淨利潤率高達 88%，幾乎零廣告投放，屬於典型高毛利一人公司現金牛。",
+        "revenueAndPricing": "$19/$39 兩檔月付訂閱（年化約 $170k ARR）；免費版支援單集試轉，付費牆卡在完整時間戳章節匯出、金句卡片與一鍵同步託管平台。",
+        "userScaleAndTraction": "原帖未公開精確註冊總用戶數；按 $14.2k MRR 與 $19/$39 客單價中位數（~$29）反推，穩定活躍付費客戶約 450~550 位獨立播客主。",
+        "techStackAnalysis": "核心鏈路為音訊上傳 + 語音轉寫（Whisper/Deepgram）+ 結構化提煉 + Stripe 訂閱。最大變動成本在轉寫與 LLM 帳單（占比 < 8%），推薦 Cloudflare Workers + R2 + D1 壓低固定成本。",
+        "targetIcpAndTrigger": "週更/雙週更的海外獨立播客主與垂直訪談創作者；每次剪完 45~90 分鐘音訊後，一想到還要手寫 Shownotes 與電子報就極度抗拒，是最強刷卡瞬間。",
+        "distributionPlaybook": "零買量純自然流：圍繞 120 個「How to write podcast notes for X」長尾程式化 SEO 免費小工具落地頁截流，用免費試跑建立信任再轉訂閱。",
+        "replicationAngles": [
+          "垂直場景再細分：專做 YouTube 長訪談、Webinar 回放或 B2B 客戶訪談錄音的一鍵轉部落格與電子報工作流。",
+          "多語種市場套利：切入播客高速成長的日語、西語或繁中創作者市場，原生適配 Apple Podcasts 與常用社群排版。",
+          "反訂閱微創新：針對月更低頻播客主推出「按時數儲值點數包」，吃下不願綁月付的長尾客群。"
+        ],
+        "risksAndRedFlags": [
+          "大廠內建擠壓：Riverside、Descript 等錄製平台已陸續內建 AI 摘要，須靠更細的匯出模板與自動化發佈維持差異化。",
+          "程式化 SEO 週期長：120 個長尾頁通常需 3~6 個月才起穩定流量，冷啟動期須搭配社群直推。",
+          "長音訊防刷控管：免費試轉工具若無單次時長與 IP 限流，易被腳本刷爆語音轉寫 API 帳單。"
+        ],
+        "validationChecklist": [
+          "去 r/podcasting 找 20 個週更但 Shownotes 簡陋的獨立播客，幫他們生成 1 集高品質筆記私訊測試付費意願。",
+          "篩出 20 個低競爭長尾搜尋詞驗證自然流量切入空間。",
+          "2 週內先上線純 Web 上傳 + 章節/金句/電子報三合一匯出頁，收到前 10 筆付款再擴充 RSS 自動監控。"
+        ]
+      },
+      "en": {
+        "profitabilityVerdict": "Validated profitable solo cash cow: $14.2k MRR with a disclosed 88% net profit margin and zero paid acquisition spend.",
+        "revenueAndPricing": "Simple $19/$39/mo recurring plans (~$170k ARR). Free top-of-funnel mini-tools let podcasters preview snippets, while full timestamped chapters, quote cards, and newsletter exports sit behind the paywall.",
+        "userScaleAndTraction": "Exact total signups are not publicly disclosed. Dividing $14.2k MRR by a blended ~$29 ARPU implies roughly 450 to 550 active paying solo podcasters.",
+        "techStackAnalysis": "Core pipeline pairs audio upload, Whisper/Deepgram transcription, structured LLM extraction, and Stripe billing (<8% COGS). A lean $0-fixed-ops solo replica fits cleanly on Cloudflare Workers, R2 direct uploads, D1, and Stripe.",
+        "targetIcpAndTrigger": "Weekly solo podcasters and niche interview hosts. The buying trigger hits immediately after editing a 60-minute episode when they dread spending another 90 minutes writing show notes and a newsletter.",
+        "distributionPlaybook": "100% organic acquisition powered by 120 programmatic SEO free-tool landing pages targeting 'how to write podcast notes for X' long-tail searches, converting visitors at the export gate.",
+        "replicationAngles": [
+          "Verticalize into adjacent long-form audio: B2B webinar replays, YouTube interviews, or user-research calls converted directly into SEO blog drafts + LinkedIn threads.",
+          "Non-English localization arbitrage: target fast-growing Japanese, Spanish, or German podcast creators with native show-note templates and local hosting integrations.",
+          "Anti-subscription credit packs: offer non-expiring audio-hour passes for bi-weekly or seasonal hosts who resist monthly SaaS subscriptions."
+        ],
+        "risksAndRedFlags": [
+          "Incumbent bundling risk: recording suites like Riverside and Descript ship native AI summaries — compete on hyper-tailored publishing workflows and export quality.",
+          "Slow SEO ramp: programmatic SEO typically takes 3-6 months to compound, so pair early growth with direct podcaster outreach.",
+          "API abuse exposure: free audio trial pages without strict duration caps and IP rate limits can quickly burn transcription API budgets."
+        ],
+        "validationChecklist": [
+          "Find 20 active weekly podcasters on r/podcasting with thin show notes, send each a free polished episode package, and pitch a $19/mo early-bird tier.",
+          "Map 20 low-difficulty long-tail keywords around podcast show notes, chapters, and newsletter repurposing to validate organic demand.",
+          "Ship a lean single-upload web MVP exporting chapters + quotes + newsletter copy in 2 weeks; only build RSS automation after the first 10 paid customers."
+        ]
+      },
+      "ja": {
+        "profitabilityVerdict": "黒字化検証済みの高利益マイクロSaaS：月商$14.2k MRR・開示純利益率88%で、広告費ゼロの個人開発モデル。",
+        "revenueAndPricing": "月額$19/$39の2プラン（年商換算約$170k）。無料ミニツールで試用させ、タイムスタンプ付き章立て・名言カード・メルマガ原稿の一括出力で有料転換。",
+        "userScaleAndTraction": "正確な総登録ユーザー数は非公開。$14.2k MRRを平均単価~$29で逆算すると、推定450〜550人の継続課金ポッドキャスターを抱える規模です。",
+        "techStackAnalysis": "音声アップロード＋Whisper/Deepgram文字起こし＋構造化LLM要約＋Stripe課金の構成。原価率は10%未満で、Cloudflare Workers＋R2＋D1で低固定費に再現可能。",
+        "targetIcpAndTrigger": "毎週更新する個人ポッドキャスター。60分の収録・編集を終えた直後に、概要欄とメルマガをゼロから書く苦痛が最大の課金トリガー。",
+        "distributionPlaybook": "120個のプログラマティックSEO無料ツールLPでロングテール検索を網羅し、広告費ゼロで高意図ユーザーを継続獲得しています。",
+        "replicationAngles": [
+          "隣接フォーマット展開：ウェビナー録画・YouTube対談・顧客インタビュー音声を記事＋SNS投稿へ一括変換するB2B特化ツール。",
+          "日本語市場ローカライズ：Voicy・Spotify・Stand.fm配信者向けに、日本語の自然な要約とnote記事化テンプレートを提供。",
+          "買い切り時間パック：月1〜2回更新の配信者向けに「有効期限なしの音声時間チケット」を用意し、サブスク離脱層を獲得。"
+        ],
+        "risksAndRedFlags": [
+          "大手収録ツールの標準機能化：RiversideやDescriptもAI要約を標準搭載しており、出力フォーマットの自動化で差別化が必須。",
+          "SEOの立ち上がり期間：プログラマティックSEOは効果発現に3〜6ヶ月かかるため、初期はコミュニティ直販の併用が必要。",
+          "無料試用枠のAPI原価悪用：音声尺制限とIPレート制限がないと文字起こしAPI代が急増するリスク。"
+        ],
+        "validationChecklist": [
+          "概要欄が手薄な個人ポッドキャスト20番組に高品質な要約サンプルを無料送付し、月額課金の反応を検証する。",
+          "ポッドキャスト文字起こし・要約関連の低競合ロングテールキーワードを20個抽出し検索ボリュームを確認する。",
+          "2週間で音声アップロード→章立て/SNS/メルマガ出力のみの最小MVPを公開し、最初の10人が課金してからRSS自動連携を追加する。"
+        ]
+      },
+      "updatedAt": "2026-11-23T08:00:00.000Z"
+    }
+  }
 }

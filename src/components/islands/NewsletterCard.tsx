@@ -11,6 +11,7 @@ export type NewsletterPlacement =
   | "sidebar"
   | "inline"
   | "detail"
+  | "detail_rail"
   | "weekly_revenue_report";
 
 type SubscribeUiStatus =
@@ -161,9 +162,11 @@ export function NewsletterCard({
         "border",
         placement === "detail"
           ? "rounded-2xl border-blue-200/90 bg-gradient-to-br from-blue-50/75 via-white to-white p-5 sm:p-6 dark:border-blue-500/30 dark:from-blue-950/25 dark:via-[#111827] dark:to-[#111827]"
-          : placement === "inline"
-            ? "rounded-xl border-blue-200/90 bg-gradient-to-br from-blue-50/70 to-white p-4 dark:border-blue-500/30 dark:from-blue-950/25 dark:to-[#111827]"
-            : "rounded-xl border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]"
+          : placement === "detail_rail"
+            ? "rounded-2xl border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-[#111827]"
+            : placement === "inline"
+              ? "rounded-xl border-blue-200/90 bg-gradient-to-br from-blue-50/70 to-white p-4 dark:border-blue-500/30 dark:from-blue-950/25 dark:to-[#111827]"
+              : "rounded-xl border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]"
       )}
     >
       <div

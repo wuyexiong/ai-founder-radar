@@ -1,5 +1,8 @@
 import * as OpenCC from "opencc-js";
-import type { LocalizedSignalFields } from "@/types/signal";
+import type {
+  LocalizedSignalDossier,
+  LocalizedSignalFields,
+} from "@/types/signal";
 
 let cachedTwConverter: ((text: string) => string) | null = null;
 
@@ -31,5 +34,22 @@ export function deriveTraditionalFields(
     indieTakeaway: conv(zh.indieTakeaway),
     metricsBadge: zh.metricsBadge ? conv(zh.metricsBadge) : undefined,
     tags: (zh.tags ?? []).map((t) => conv(t)),
+  };
+}
+
+export function deriveTraditionalDossier(
+  zh: LocalizedSignalDossier
+): LocalizedSignalDossier {
+  const conv = getTwConverter();
+  return {
+    profitabilityVerdict: conv(zh.profitabilityVerdict),
+    revenueAndPricing: conv(zh.revenueAndPricing),
+    userScaleAndTraction: conv(zh.userScaleAndTraction),
+    techStackAnalysis: conv(zh.techStackAnalysis),
+    targetIcpAndTrigger: conv(zh.targetIcpAndTrigger),
+    distributionPlaybook: conv(zh.distributionPlaybook),
+    replicationAngles: (zh.replicationAngles ?? []).map((s) => conv(s)),
+    risksAndRedFlags: (zh.risksAndRedFlags ?? []).map((s) => conv(s)),
+    validationChecklist: (zh.validationChecklist ?? []).map((s) => conv(s)),
   };
 }

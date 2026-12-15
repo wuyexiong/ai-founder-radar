@@ -6,6 +6,7 @@ import { LazyFeedbackModal } from "@/components/islands/LazyFeedbackModal";
 import { LazyXShareModal } from "@/components/islands/LazyXShareModal";
 import { NewsletterCard } from "@/components/islands/NewsletterCard";
 import { PLATFORM_META } from "@/components/islands/SignalCard";
+import { SignalDecisionTools } from "@/components/islands/SignalDecisionTools";
 import { SignalDetailActions } from "@/components/islands/SignalDetailActions";
 import {
   buildLocalePath,
@@ -14,7 +15,7 @@ import {
   LOCALES,
   type Locale,
 } from "@/i18n/config";
-import { getCardLensLabels, getDictionary } from "@/i18n/dictionaries";
+import { getDictionary } from "@/i18n/dictionaries";
 import {
   buildDetailPrimaryActionsCopy,
   buildDetailRelatedSectionCopy,
@@ -22,8 +23,10 @@ import {
   buildNewsletterIslandCopy,
   buildXShareIslandCopy,
 } from "@/i18n/island-copy";
+import { getSignalDetailV2Copy } from "@/i18n/signal-detail-copy";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
+import { getIsoWeekInfo } from "@/lib/revenue-report";
 import {
   resolveAstroServerEnv,
   resolveTurnstileSiteKey,
@@ -33,10 +36,12 @@ import {
   buildSignalDetailMetadata,
 } from "@/lib/seo";
 import {
+  getSourceCopy,
   getTopicCopy,
   isValidTopicSlug,
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
+import { resolveSignalDossier } from "@/lib/signal-dossier";
 import {
   buildEnrichedSignalFaqEntries,
   buildSignalFactSheet,
@@ -46,12 +51,13 @@ import {
   trimSignalDetailPayloadForClient,
 } from "@/lib/signals-repo";
 import {
+  buildSignalSeoSlug,
   cn,
   extractCanonicalSignalId,
   resolveOriginalSubtitle,
 } from "@/lib/utils";
 import { toTraditionalTwLight } from "@/lib/zh-tw-light";
-import type { SignalCategory } from "@/types/signal";
+import type { SignalDossierVitalCard } from "@/types/signal";
 import { RADAR_DEGRADED_HEADER } from "@/worker/types";
 
 export const prerender = false;
@@ -92,7 +98,6 @@ if (resolved.status === "error") {
 }
 
 if (resolved.status === "redirect") {
-  // Never append incoming `Astro.url.search` into a 30-day cached 308 `Location` header
   const redirectHeaders: Record<string, string> = {
     Location: `/${locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}`,
   };
@@ -111,16 +116,33 @@ if (resolved.degraded) {
 
 const { payload, canonicalSlug } = resolved;
 const trimmed = trimSignalDetailPayloadForClient(payload);
-const { item, benchmark, hubDirectory, latestDateKey } = payload;
+const {
+  item,
+  benchmark,
+  hubDirectory,
+  latestDateKey,
+  storedDossier,
+  relatedScope,
+  primaryTopicSlug,
+} = payload;
 
 const dict = getDictionary(locale);
-const lens = getCardLensLabels(dict.card, item.category);
+const v2 = getSignalDetailV2Copy(locale);
 const turnstileSiteKey = resolveTurnstileSiteKey(env);
 const siteUrl = getSiteUrl(env);
+
+const dossier = resolveSignalDossier({
+  locale,
+  item,
+  benchmark,
+  stored: storedDossier,
+});
 
 const seo = buildSignalDetailMetadata({
   locale,
   item,
+  benchmark,
+  dossier,
   env,
 });
 
@@ -128,11 +150,17 @@ const jsonLd = buildSignalDetailJsonLd({
   locale,
   item,
   benchmark,
+  dossier,
   env,
 });
 
-const factRows = buildSignalFactSheet({ locale, item, benchmark });
-const faqEntries = buildEnrichedSignalFaqEntries(locale, item, benchmark);
+const factRows = buildSignalFactSheet({ locale, item, benchmark, dossier });
+const faqEntries = buildEnrichedSignalFaqEntries(
+  locale,
+  item,
+  benchmark,
+  dossier
+);
 
 const switcherHrefs = Object.fromEntries(
   LOCALES.map((loc) => [
@@ -142,17 +170,56 @@ const switcherHrefs = Object.fromEntries(
 ) as Record<Locale, string>;
 
 const issueHref = buildLocalePath(locale, item.dateKey, latestDateKey);
+const markdownTwinHref = `/${locale}/signal/${encodeURIComponent(canonicalSlug)}.md`;
+
+const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
+  isValidTopicSlug(slug)
+);
+const activePrimaryTopic =
+  primaryTopicSlug && isValidTopicSlug(primaryTopicSlug)
+    ? primaryTopicSlug
+    : (topicPills[0] ?? null);
+const primaryTopicCopy = activePrimaryTopic
+  ? getTopicCopy(activePrimaryTopic, locale)
+  : null;
+const sourceCopy = getSourceCopy(item.sourcePlatform, locale);
+const nicheLabel = primaryTopicCopy?.label ?? sourceCopy.shortLabel;
+const nicheHubHref = activePrimaryTopic
+  ? `/${locale}/topic/${activePrimaryTopic}`
+  : `/${locale}/source/${item.sourcePlatform}`;
+
 const primaryActionsCopy = buildDetailPrimaryActionsCopy(locale);
-const relatedSectionCopy = buildDetailRelatedSectionCopy(locale);
-const newsletterCopy = buildNewsletterIslandCopy(locale);
+const baseRelatedCopy = buildDetailRelatedSectionCopy(locale);
+const relatedSectionCopy =
+  relatedScope === "topic" && primaryTopicCopy
+    ? {
+        ...baseRelatedCopy,
+        relatedHeading: v2.relatedTopicHeading(primaryTopicCopy.label),
+        relatedSubnote: v2.relatedTopicSubnote(primaryTopicCopy.label),
+      }
+    : baseRelatedCopy;
+
+const baseNewsletterCopy = buildNewsletterIslandCopy(locale);
+const contextualNewsletterCopy = {
+  ...baseNewsletterCopy,
+  newsletterTitle: v2.nicheNewsletterTitle(nicheLabel),
+  newsletterDesc: v2.nicheNewsletterDesc(nicheLabel),
+};
 const feedbackCopy = buildFeedbackIslandCopy(locale);
 const xShareCopy = buildXShareIslandCopy(locale);
 
-const CATEGORY_BORDER_CLASS: Record<SignalCategory, string> = {
-  revenue: "border-l-emerald-500 dark:border-l-emerald-400",
-  launch: "border-l-amber-500 dark:border-l-amber-400",
-  pain_point: "border-l-blue-600 dark:border-l-blue-400",
-  ai_trend: "border-l-slate-500 dark:border-l-slate-400",
+const VITAL_DOT_CLASS: Record<SignalDossierVitalCard["tone"], string> = {
+  emerald: "bg-emerald-500 dark:bg-emerald-400",
+  blue: "bg-blue-500 dark:bg-blue-400",
+  amber: "bg-amber-500 dark:bg-amber-400",
+  slate: "bg-slate-400 dark:bg-slate-500",
+};
+
+const VITAL_VALUE_CLASS: Record<SignalDossierVitalCard["tone"], string> = {
+  emerald: "text-emerald-700 font-bold dark:text-emerald-300",
+  blue: "text-slate-900 font-bold dark:text-white",
+  amber: "text-slate-900 font-bold dark:text-white",
+  slate: "text-slate-400 font-medium dark:text-slate-500",
 };
 
 const platform = PLATFORM_META[item.sourcePlatform] ?? {
@@ -161,14 +228,12 @@ const platform = PLATFORM_META[item.sourcePlatform] ?? {
 };
 const categoryLabel =
   dict.card.categories[item.category] ?? dict.card.categories.launch;
-const borderLeftClass =
-  CATEGORY_BORDER_CLASS[item.category] ?? CATEGORY_BORDER_CLASS.launch;
 const metricBadgeClass =
   item.metricType === "revenue"
-    ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
+    ? "bg-emerald-50 text-emerald-700 border-emerald-200/90 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
     : item.metricType === "pain"
-      ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
-      : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30";
+      ? "bg-blue-50 text-blue-700 border-blue-200/90 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+      : "bg-amber-50 text-amber-800 border-amber-200/90 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30";
 
 const displaySublabel = localizeSourceSublabel(
   item.sourceSublabel,
@@ -181,9 +246,42 @@ const origSubtitle = resolveOriginalSubtitle({
   titleOrig: item.titleOrig,
 });
 const scoreText = item.score.toFixed(1);
-const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
-  isValidTopicSlug(slug)
+
+const crossVerifiedCount =
+  dossier.metrics.crossVerifiedPlatforms?.length ??
+  item.crossVerifiedPlatforms?.length ??
+  0;
+const isMilestone = Boolean(
+  dossier.metrics.isMilestoneReentry || item.isMilestoneReentry
 );
+
+const scoreRows: Array<{ label: string; score: number }> = [
+  { label: v2.scoreDims.buildSpeed, score: dossier.metrics.scores.buildSpeed },
+  { label: v2.scoreDims.grossMargin, score: dossier.metrics.scores.grossMargin },
+  {
+    label: v2.scoreDims.distributionEase,
+    score: dossier.metrics.scores.distributionEase,
+  },
+  {
+    label: v2.scoreDims.moatStrength,
+    score: dossier.metrics.scores.moatStrength,
+  },
+];
+
+const peerComparisonRows = [item, ...payload.relatedItems.slice(0, 4)];
+const relatedCards = trimmed.relatedItems.slice(0, 3);
+
+const isoWeek = getIsoWeekInfo(item.dateKey);
+const showWeeklyReportLink =
+  Boolean(isoWeek) &&
+  (item.category === "revenue" || item.metricType === "revenue");
+const weeklyReportHref = `/${locale}/reports/weekly-revenue`;
+
+const effectiveCalcCopy =
+  dossier.metrics.profitabilityStatus === "pre_revenue" ||
+  item.sourcePlatform === "github"
+    ? { ...v2.tools, calcTitle: v2.calcTitleHypothetical }
+    : v2.tools;
 ---
 
 <BaseLayout locale={locale} seo={seo} jsonLd={jsonLd} env={env}>
@@ -193,7 +291,7 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
     <Header
       locale={locale}
       variant="detail"
-      maxWidthClass="max-w-[1040px]"
+      maxWidthClass="max-w-[1140px]"
       switcherHrefs={switcherHrefs}
       centerBackHref={issueHref}
       centerBackLabel={dict.signalDetail.backToIssue(item.dateKey)}
@@ -201,12 +299,12 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
       feedbackPlacement="detail_header"
     />
 
-    {/* Breadcrumb bar */}
+    {/* Subtle Breadcrumb Bar */}
     <div
       class="border-b border-slate-200/80 bg-white/60 dark:border-slate-800/70 dark:bg-[#111827]/50"
     >
       <div
-        class="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6"
+        class="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6"
       >
         <nav
           aria-label="Breadcrumb"
@@ -227,6 +325,19 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
           >
             {dict.signalDetail.breadcrumbDaily(item.dateKey)}
           </a>
+          {
+            primaryTopicCopy && activePrimaryTopic && (
+              <>
+                <span>/</span>
+                <a
+                  href={`/${locale}/topic/${activePrimaryTopic}`}
+                  class="font-medium text-slate-700 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+                >
+                  {primaryTopicCopy.label}
+                </a>
+              </>
+            )
+          }
           <span>/</span>
           <span class="font-semibold text-slate-900 dark:text-white">
             {dict.signalDetail.breadcrumbSignal}
@@ -243,61 +354,56 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
       </div>
     </div>
 
-    <main class="mx-auto max-w-[1040px] px-4 py-6 sm:px-6">
+    <main class="mx-auto max-w-[1140px] px-4 py-6 sm:px-6">
+      {/* ================================================================= */}
+      {/* TOP EXECUTIVE HEADER + UNIFIED 4-QUESTION VITALS STRIP            */}
+      {/* ================================================================= */}
       <article
         class="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]"
       >
+        {/* Quiet Meta Strip */}
         <div
-          class="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+          class="mb-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
         >
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
             <a
               href={`/${locale}/source/${item.sourcePlatform}`}
               class="inline-flex items-center gap-1.5 font-semibold text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-blue-400"
             >
-              <span class={cn("h-2.5 w-2.5 rounded-full", platform.dotClass)} />
+              <span class={cn("h-2 w-2 rounded-full", platform.dotClass)} />
               {platform.label}
             </a>
-            {
-              displaySublabel && (
-                <span class="text-slate-400 dark:text-slate-500">
-                  · {displaySublabel}
-                </span>
-              )
-            }
-            <span
-              class="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-            >
-              {categoryLabel}
-            </span>
+            {displaySublabel && <span>· {displaySublabel}</span>}
+            <span>·</span>
+            <span>{categoryLabel}</span>
             {
               item.ageBadge && (
-                <span class="rounded border border-slate-200/80 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
-                  {item.ageBadge}
+                <>
+                  <span>·</span>
+                  <span class="font-mono tabular-nums">{item.ageBadge}</span>
+                </>
+              )
+            }
+            {
+              crossVerifiedCount > 1 && (
+                <span class="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                  {v2.crossVerifiedBadge(crossVerifiedCount)}
                 </span>
               )
             }
+            {
+              isMilestone && (
+                <span class="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                  {v2.milestoneBadge}
+                </span>
+              )
+            }
+            <span>·</span>
             <a
               href={issueHref}
               data-detail-issue-link="true"
-              class="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 hover:text-blue-600 dark:bg-slate-800 dark:text-slate-400"
+              class="font-mono hover:text-blue-600 dark:hover:text-blue-400"
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="h-3 w-3"
-              >
-                <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
-                <line x1="16" x2="16" y1="2" y2="6" />
-                <line x1="8" x2="8" y1="2" y2="6" />
-                <line x1="3" x2="21" y1="10" y2="10" />
-              </svg>
               {item.dateKey}
             </a>
           </div>
@@ -305,7 +411,7 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
           <div class="flex items-center gap-2 tabular-nums">
             <span
               class={cn(
-                "inline-flex items-center rounded-full border px-3 py-0.5 font-mono text-xs font-semibold",
+                "inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold",
                 metricBadgeClass
               )}
             >
@@ -317,137 +423,71 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
                   ? dict.card.topPickTooltip(scoreText)
                   : dict.card.scoreTooltip
               }
-              class={cn(
-                "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs",
-                item.isTopPick
-                  ? "border-orange-200/90 bg-orange-50/85 font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
-                  : "border-slate-200 bg-slate-50 font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              )}
+              class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
-              {
-                item.isTopPick && (
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="h-3.5 w-3.5 text-orange-500 dark:text-orange-400"
-                  >
-                    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
-                  </svg>
-                )
-              }
               <span>{scoreText}</span>
+              <span class="text-[10px] font-normal text-slate-400">
+                · Top {benchmark.topPercentile}%
+              </span>
             </span>
           </div>
         </div>
 
+        {/* Title & Crisp 1-Sentence Lead */}
         <h1
-          class="text-xl font-bold leading-snug tracking-tight text-slate-900 sm:text-2xl dark:text-white"
+          class="text-xl font-bold leading-snug tracking-tight text-slate-900 sm:text-[26px] dark:text-white"
         >
           {item.title}
         </h1>
         {
           origSubtitle && (
-            <p class="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">
               {origSubtitle}
             </p>
           )
         }
-
-        <div
-          class={cn(
-            "mt-5 space-y-3.5 rounded-xl border border-slate-200/80 border-l-4 bg-slate-50/90 p-4 text-[14.5px] leading-relaxed sm:p-5 dark:border-slate-800 dark:bg-slate-900/65",
-            borderLeftClass
-          )}
+        <p
+          class="mt-3 max-w-3xl text-[14.5px] leading-relaxed text-slate-600 dark:text-slate-300"
         >
-          <div>
-            <div
-              class="mb-1 text-xs font-bold tracking-wide text-slate-500 dark:text-slate-400"
-            >
-              {lens.whatItIs}
-            </div>
-            <p class="text-slate-800 dark:text-slate-200">{item.whatItIs}</p>
-          </div>
+          {item.whatItIs}
+        </p>
 
-          <div
-            class="border-t border-slate-200/60 pt-3 dark:border-slate-800/80"
-          >
-            <div
-              class="mb-1 text-xs font-bold tracking-wide text-slate-500 dark:text-slate-400"
-            >
-              {lens.monetization}
-            </div>
-            <p class="text-slate-800 tabular-nums dark:text-slate-200">
-              {item.businessSignal}
-            </p>
-          </div>
-
-          <div
-            class="border-t border-slate-200/60 pt-3 dark:border-slate-800/80"
-          >
-            <div
-              class="mb-1 text-xs font-bold tracking-wide text-blue-700 dark:text-blue-400"
-            >
-              {lens.playbook}
-            </div>
-            <p class="font-medium text-slate-900 dark:text-white">
-              {item.indieTakeaway}
-            </p>
-          </div>
-        </div>
-
-        <div class="mt-5 flex flex-wrap items-center gap-1.5">
+        {/* Borderless Editorial 4-Metric Ledger Strip (Profitability / Revenue / Users / Tech Stack) */}
+        <dl
+          id="founder-vitals"
+          aria-label="Founder 4-Question Vitals"
+          class="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-y border-slate-100 py-4 sm:gap-x-8 lg:grid-cols-4 dark:border-slate-800/80"
+        >
           {
-            item.tags.map((tag) => (
-              <span class="select-none rounded bg-slate-100/90 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                {tag}
-              </span>
+            dossier.vitals.map((vital) => (
+              <div data-vital-card={vital.key} class="min-w-0">
+                <dt class="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                  <span
+                    aria-hidden="true"
+                    class={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      VITAL_DOT_CLASS[vital.tone]
+                    )}
+                  />
+                  <span>{vital.label}</span>
+                </dt>
+                <dd
+                  class={cn(
+                    "mt-1 text-[16px] leading-snug tracking-tight tabular-nums",
+                    VITAL_VALUE_CLASS[vital.tone]
+                  )}
+                >
+                  {vital.headline}
+                </dd>
+                <dd class="mt-0.5 truncate text-[11.5px] text-slate-500 dark:text-slate-400" title={vital.detail}>
+                  {vital.detail}
+                </dd>
+              </div>
             ))
           }
+        </dl>
 
-          {
-            item.tags.length > 0 && topicPills.length > 0 && (
-              <span
-                aria-hidden="true"
-                class="mx-1 h-3.5 w-px bg-slate-200 dark:bg-slate-700"
-              />
-            )
-          }
-
-          {
-            topicPills.map((slug) => {
-              const topicCopy = getTopicCopy(slug, locale);
-              return (
-                <a
-                  href={`/${locale}/topic/${slug}`}
-                  class="inline-flex items-center gap-1 rounded-full border border-blue-200/85 bg-blue-50/60 px-2.5 py-0.5 text-xs font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100/80 dark:border-blue-500/30 dark:bg-blue-950/35 dark:text-blue-300"
-                >
-                  <span>{topicCopy.label}</span>
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="h-3 w-3 opacity-75"
-                  >
-                    <path d="M7 7h10v10" />
-                    <path d="M7 17 17 7" />
-                  </svg>
-                </a>
-              );
-            })
-          }
-        </div>
-
+        {/* Actions + Subtle Topic Links */}
         <SignalDetailActions
           client:idle
           section="actions"
@@ -455,127 +495,478 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
           item={trimmed.item}
           copy={primaryActionsCopy}
           siteUrl={siteUrl}
+          markdownTwinHref={markdownTwinHref}
+          markdownTwinLabel={v2.markdownTwinCta}
         />
+
+        {
+          (topicPills.length > 0 || item.tags.length > 0) && (
+            <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px] text-slate-400 dark:text-slate-500">
+              {topicPills.map((slug) => {
+                const topicCopy = getTopicCopy(slug, locale);
+                return (
+                  <a
+                    href={`/${locale}/topic/${slug}`}
+                    class="font-medium text-slate-600 transition-colors hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+                  >
+                    ↗ {topicCopy.label}
+                  </a>
+                );
+              })}
+              {item.tags.slice(0, 3).map((tag) => (
+                <span class="select-none">{tag}</span>
+              ))}
+            </div>
+          )
+        }
       </article>
 
-      {/* Fact Sheet & Corpus Percentile Benchmark Table (zero-JS server HTML) */}
-      <section
-        id="fact-sheet"
-        aria-labelledby="signal-factsheet-heading"
-        class="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
+      {/* ================================================================= */}
+      {/* 2-COLUMN EDITORIAL WORKSPACE (LEFT ANALYSIS / RIGHT CALM RAIL)    */}
+      {/* ================================================================= */}
+      <div
+        class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_312px] lg:items-start"
       >
-        <h2
-          id="signal-factsheet-heading"
-          class="mb-3.5 text-base font-bold tracking-tight text-slate-900 dark:text-white"
-        >
-          {dict.signalDetail.factSheetHeading}
-        </h2>
-        <div
-          class="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800"
-        >
-          <table class="w-full border-collapse text-left text-[13px]">
-            <thead>
-              <tr
-                class="border-b border-slate-200/80 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400"
+        {/* LEFT COLUMN */}
+        <div class="min-w-0 space-y-6">
+          {/* 1. Unified Editorial Commercial & Technical Breakdown (zero nested boxes) */}
+          <section
+            id="teardown"
+            aria-labelledby="signal-teardown-heading"
+            class="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-4">
+              <h2
+                id="signal-teardown-heading"
+                class="text-base font-bold tracking-tight text-slate-900 dark:text-white"
               >
-                <th scope="col" class="w-44 px-3.5 py-2.5 sm:w-52">
-                  {dict.signalDetail.factColDimension}
-                </th>
-                <th scope="col" class="px-3.5 py-2.5">
-                  {dict.signalDetail.factColValue}
-                </th>
-              </tr>
-            </thead>
-            <tbody
-              class="divide-y divide-slate-100 bg-white dark:divide-slate-800/70 dark:bg-[#111827]"
-            >
-              {
-                factRows.map((row) => (
-                  <tr class="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
-                    <th
-                      scope="row"
-                      class="align-top px-3.5 py-2.5 font-semibold text-slate-700 whitespace-nowrap dark:text-slate-300"
-                    >
-                      {row.label}
-                    </th>
-                    <td class="px-3.5 py-2.5 leading-relaxed text-slate-800 tabular-nums dark:text-slate-200">
-                      {row.href ? (
-                        <a
-                          href={row.href}
-                          class="font-medium text-blue-700 transition-colors hover:underline dark:text-blue-400"
-                        >
-                          {row.value}
-                        </a>
+                {v2.teardownHeading}
+              </h2>
+              <span class="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                {
+                  dossier.source === "llm"
+                    ? v2.dossierSourceLlm
+                    : v2.dossierSourceDerived
+                }
+              </span>
+            </div>
+
+            <div class="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {/* Block A: Profitability, Revenue & Pricing */}
+              <div class="py-4 first:pt-0">
+                <h3 class="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+                  {v2.secProfitAndRevenue}
+                </h3>
+                <p class="mt-2 text-[14px] leading-relaxed text-slate-700 tabular-nums dark:text-slate-300">
+                  {dossier.content.profitabilityVerdict}
+                </p>
+                <p class="mt-1.5 text-[14px] leading-relaxed text-slate-600 tabular-nums dark:text-slate-400">
+                  {dossier.content.revenueAndPricing}
+                </p>
+              </div>
+
+              {/* Block B: Users, ICP & Acquisition */}
+              <div class="py-4">
+                <h3 class="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+                  {v2.secUsersAndGrowth}
+                </h3>
+                <p class="mt-2 text-[14px] leading-relaxed text-slate-700 tabular-nums dark:text-slate-300">
+                  {dossier.content.userScaleAndTraction}
+                </p>
+                <p class="mt-1.5 text-[14px] leading-relaxed text-slate-600 dark:text-slate-400">
+                  {dossier.content.targetIcpAndTrigger}
+                </p>
+                <p class="mt-1.5 text-[14px] leading-relaxed text-slate-600 dark:text-slate-400">
+                  {dossier.content.distributionPlaybook}
+                </p>
+              </div>
+
+              {/* Block C: Tech Stack & Solo Architecture */}
+              <div class="py-4">
+                <h3 class="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+                  {v2.secTechStack}
+                </h3>
+                <p class="mt-2 text-[14px] leading-relaxed text-slate-700 dark:text-slate-300">
+                  {dossier.content.techStackAnalysis}
+                </p>
+                <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                      {v2.confirmedStackLabel}
+                    </span>
+                    {
+                      dossier.metrics.techStackConfirmed.length > 0 ? (
+                        dossier.metrics.techStackConfirmed.map((tech) => (
+                          <span class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
+                            {tech}
+                          </span>
+                        ))
                       ) : (
-                        row.value
+                        <span class="text-[11px] text-slate-400 dark:text-slate-500">
+                          {v2.undisclosedStackNote}
+                        </span>
+                      )
+                    }
+                  </div>
+                  {
+                    dossier.metrics.techStackRecommended.length > 0 && (
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                          {v2.recommendedStackLabel}
+                        </span>
+                        {dossier.metrics.techStackRecommended.map((tech) => (
+                          <span class="rounded-md border border-dashed border-slate-300 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-400">
+                            {tech}
+                          </span>
+                        ))}
+                      </div>
+                    )
+                  }
+                </div>
+              </div>
+
+              {/* Block D: Opportunities vs Risks (Clean 2-Column Split, Zero Pastel Clutter) */}
+              <div class="grid grid-cols-1 gap-6 pt-5 sm:grid-cols-2">
+                <div>
+                  <h3 class="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+                    {v2.secOpportunities}
+                  </h3>
+                  <ul class="mt-2.5 space-y-2 text-[13.5px] leading-relaxed text-slate-700 dark:text-slate-300">
+                    {
+                      dossier.content.replicationAngles.map((angle) => (
+                        <li class="flex items-start gap-2">
+                          <span
+                            aria-hidden="true"
+                            class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                          />
+                          <span>{angle}</span>
+                        </li>
+                      ))
+                    }
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 class="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+                    {v2.secRisks}
+                  </h3>
+                  <ul class="mt-2.5 space-y-2 text-[13.5px] leading-relaxed text-slate-700 dark:text-slate-300">
+                    {
+                      dossier.content.risksAndRedFlags.map((risk) => (
+                        <li class="flex items-start gap-2">
+                          <span
+                            aria-hidden="true"
+                            class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
+                          />
+                          <span>{risk}</span>
+                        </li>
+                      ))
+                    }
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 2. Same-Niche Peer Comparison Table */}
+          {
+            peerComparisonRows.length > 1 && (
+              <section
+                id="peer-benchmark"
+                aria-labelledby="signal-peer-heading"
+                class="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
+              >
+                <div class="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <h2
+                    id="signal-peer-heading"
+                    class="text-sm font-bold tracking-tight text-slate-900 dark:text-white"
+                  >
+                    {v2.peerTableHeading(nicheLabel)}
+                  </h2>
+                  <div class="flex flex-wrap items-center gap-3 text-xs">
+                    {showWeeklyReportLink && isoWeek && (
+                      <a
+                        href={weeklyReportHref}
+                        class="font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                      >
+                        {v2.weeklyReportInlineCta(isoWeek.weekKey)}
+                      </a>
+                    )}
+                    <a
+                      href={nicheHubHref}
+                      class="font-medium text-blue-700 hover:underline dark:text-blue-400"
+                    >
+                      {v2.peerExploreHubCta(nicheLabel)}
+                    </a>
+                  </div>
+                </div>
+
+                <div class="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+                  <table class="w-full min-w-[480px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr class="border-b border-slate-200/80 bg-slate-50/70 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+                        <th scope="col" class="px-3.5 py-2">
+                          {v2.peerColProduct}
+                        </th>
+                        <th scope="col" class="px-3.5 py-2 whitespace-nowrap">
+                          {v2.peerColMetric}
+                        </th>
+                        <th scope="col" class="px-3.5 py-2 whitespace-nowrap">
+                          {v2.peerColSource}
+                        </th>
+                        <th
+                          scope="col"
+                          class="px-3.5 py-2 text-right whitespace-nowrap"
+                        >
+                          {v2.peerColScore}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 bg-white dark:divide-slate-800/70 dark:bg-[#111827]">
+                      {peerComparisonRows.map((row) => {
+                        const isCurrent = row.id === item.id;
+                        const rowSlug =
+                          row.slug ||
+                          buildSignalSeoSlug({
+                            id: row.id,
+                            titleOrig: row.titleOrig,
+                            title: row.title,
+                            metricsBadge: row.metricsBadge,
+                          });
+                        const rowHref = `/${locale}/signal/${encodeURIComponent(rowSlug)}`;
+                        const srcMeta = PLATFORM_META[row.sourcePlatform] ?? {
+                          label: row.sourcePlatform,
+                          dotClass: "bg-slate-400",
+                        };
+                        const mColor =
+                          row.metricType === "revenue"
+                            ? "text-emerald-700 dark:text-emerald-300"
+                            : row.metricType === "pain"
+                              ? "text-blue-700 dark:text-blue-300"
+                              : "text-amber-700 dark:text-amber-300";
+
+                        return (
+                          <tr
+                            class={cn(
+                              "transition-colors",
+                              isCurrent
+                                ? "bg-slate-50/90 dark:bg-slate-800/45"
+                                : "hover:bg-slate-50/60 dark:hover:bg-slate-800/30"
+                            )}
+                          >
+                            <td class="max-w-sm px-3.5 py-2.5 text-slate-900 dark:text-slate-100">
+                              <div class="flex items-center gap-1.5">
+                                {isCurrent && (
+                                  <span class="shrink-0 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white dark:bg-slate-200 dark:text-slate-950">
+                                    {v2.peerCurrentBadge}
+                                  </span>
+                                )}
+                                {isCurrent ? (
+                                  <span class="line-clamp-1 font-semibold">
+                                    {row.title}
+                                  </span>
+                                ) : (
+                                  <a
+                                    href={rowHref}
+                                    data-detail-signal-id={row.id}
+                                    class="line-clamp-1 font-medium transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                                  >
+                                    {row.title}
+                                  </a>
+                                )}
+                              </div>
+                            </td>
+                            <td
+                              class={cn(
+                                "px-3.5 py-2.5 font-mono font-semibold whitespace-nowrap tabular-nums",
+                                mColor
+                              )}
+                            >
+                              {row.metricsBadge}
+                            </td>
+                            <td class="px-3.5 py-2.5 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                              <span class="inline-flex items-center gap-1.5">
+                                <span
+                                  class={cn(
+                                    "h-1.5 w-1.5 rounded-full",
+                                    srcMeta.dotClass
+                                  )}
+                                />
+                                {srcMeta.label}
+                              </span>
+                            </td>
+                            <td class="px-3.5 py-2.5 text-right font-mono font-semibold whitespace-nowrap text-slate-700 tabular-nums dark:text-slate-200">
+                              {row.score.toFixed(1)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )
+          }
+
+          {/* 3. Related Same-Niche Signal Cards */}
+          {
+            relatedCards.length > 0 && (
+              <SignalDetailActions
+                client:idle
+                section="related"
+                locale={locale}
+                relatedItems={relatedCards}
+                latestDateKey={latestDateKey}
+                copy={relatedSectionCopy}
+                siteUrl={siteUrl}
+              />
+            )
+          }
+
+          {/* 4. Compact Reference Section (Fact Sheet + 1:1 GEO FAQ) */}
+          <div
+            class="rounded-2xl border border-slate-200/80 bg-white/80 p-5 sm:p-6 dark:border-slate-800/90 dark:bg-[#111827]/75"
+          >
+            <section id="fact-sheet" aria-labelledby="signal-factsheet-heading">
+              <h2
+                id="signal-factsheet-heading"
+                class="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+              >
+                {dict.signalDetail.factSheetHeading}
+              </h2>
+              <dl class="divide-y divide-slate-100 text-[13px] dark:divide-slate-800/70">
+                {
+                  factRows.map((row) => (
+                    <div class="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[160px_minmax(0,1fr)] sm:gap-4">
+                      <dt class="font-medium text-slate-500 dark:text-slate-400">
+                        {row.label}
+                      </dt>
+                      <dd class="leading-relaxed text-slate-700 tabular-nums dark:text-slate-300">
+                        {row.href ? (
+                          <a
+                            href={row.href}
+                            class="font-medium text-blue-700 hover:underline dark:text-blue-400"
+                          >
+                            {row.value}
+                          </a>
+                        ) : (
+                          row.value
+                        )}
+                      </dd>
+                    </div>
+                  ))
+                }
+              </dl>
+            </section>
+
+            <section
+              id="faq"
+              aria-labelledby="signal-faq-heading"
+              class="mt-6 border-t border-slate-200/70 pt-5 dark:border-slate-800/80"
+            >
+              <h2
+                id="signal-faq-heading"
+                class="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+              >
+                {dict.signalDetail.faqHeading}
+              </h2>
+              <dl class="divide-y divide-slate-100 dark:divide-slate-800/70">
+                {
+                  faqEntries.map((entry, idx) => (
+                    <div
+                      class={cn(
+                        idx > 0 && "pt-3",
+                        idx < faqEntries.length - 1 && "pb-3"
                       )}
-                    </td>
-                  </tr>
+                    >
+                      <dt class="text-[13px] font-semibold text-slate-800 dark:text-slate-200">
+                        {entry.question}
+                      </dt>
+                      <dd class="mt-1 text-[13px] leading-relaxed text-slate-500 tabular-nums dark:text-slate-400">
+                        {entry.answer}
+                      </dd>
+                    </div>
+                  ))
+                }
+              </dl>
+            </section>
+          </div>
+        </div>
+
+        {/* RIGHT CALM STICKY RAIL (3 FOCUSED CARDS ONLY) */}
+        <aside class="space-y-4 lg:sticky lg:top-20">
+          {/* 1. Solo-Founder Feasibility Scorecard */}
+          <section
+            aria-labelledby="solo-scorecard-heading"
+            class="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-[#111827]"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <h2
+                id="solo-scorecard-heading"
+                class="text-xs font-bold tracking-tight text-slate-900 dark:text-white"
+              >
+                {v2.scorecardTitle}
+              </h2>
+              <span class="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {v2.scorecardMvpLabel} · {dossier.metrics.mvpWeeks}
+              </span>
+            </div>
+
+            <div class="mt-3 space-y-2.5">
+              {
+                scoreRows.map((dim) => (
+                  <div>
+                    <div class="mb-1 flex items-center justify-between text-[11.5px]">
+                      <span class="text-slate-600 dark:text-slate-400">
+                        {dim.label}
+                      </span>
+                      <span class="font-mono text-[11px] font-semibold text-slate-800 tabular-nums dark:text-slate-200">
+                        {dim.score}/5
+                      </span>
+                    </div>
+                    <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                      <div
+                        class={cn(
+                          "h-full rounded-full",
+                          dim.score >= 4
+                            ? "bg-emerald-500 dark:bg-emerald-400"
+                            : dim.score === 3
+                              ? "bg-slate-700 dark:bg-slate-300"
+                              : "bg-amber-500 dark:bg-amber-400"
+                        )}
+                        style={`width: ${dim.score * 20}%`}
+                      />
+                    </div>
+                  </div>
                 ))
               }
-            </tbody>
-          </table>
-        </div>
-      </section>
+            </div>
+          </section>
 
-      {/* Visible FAQ section (1:1 symmetric with FAQPage JSON-LD) */}
-      <section
-        id="faq"
-        aria-labelledby="signal-faq-heading"
-        class="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
-      >
-        <h2
-          id="signal-faq-heading"
-          class="mb-4 text-base font-bold tracking-tight text-slate-900 dark:text-white"
-        >
-          {dict.signalDetail.faqHeading}
-        </h2>
-        <dl class="divide-y divide-slate-100 dark:divide-slate-800/80">
-          {
-            faqEntries.map((entry, idx) => (
-              <div
-                class={cn(
-                  idx > 0 && "pt-3.5",
-                  idx < faqEntries.length - 1 && "pb-3.5"
-                )}
-              >
-                <dt class="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {entry.question}
-                </dt>
-                <dd class="mt-1.5 text-[13.5px] leading-relaxed text-slate-600 tabular-nums dark:text-slate-300">
-                  {entry.answer}
-                </dd>
-              </div>
-            ))
-          }
-        </dl>
-      </section>
-
-      {/* Related Same-Niche Signals */}
-      {
-        trimmed.relatedItems.length > 0 && (
-          <SignalDetailActions
+          {/* 2. Minimal Solo MRR Estimator */}
+          <SignalDecisionTools
             client:idle
-            section="related"
-            locale={locale}
-            relatedItems={trimmed.relatedItems}
-            latestDateKey={latestDateKey}
-            copy={relatedSectionCopy}
-            siteUrl={siteUrl}
+            calculatorSeed={dossier.calculatorSeed}
+            copy={effectiveCalcCopy}
           />
-        )
-      }
 
-      {/* Detail Bottom Newsletter Subscribe Card */}
-      <section class="mt-8">
-        <NewsletterCard
-          client:idle
-          copy={newsletterCopy}
-          locale={locale}
-          placement="detail"
-          turnstileSiteKey={turnstileSiteKey}
-        />
-      </section>
+          {/* 3. Contextual Niche Newsletter */}
+          <NewsletterCard
+            client:idle
+            copy={contextualNewsletterCopy}
+            locale={locale}
+            placement="detail_rail"
+            turnstileSiteKey={turnstileSiteKey}
+          />
+
+          <a
+            href={`/${locale}/submit`}
+            class="block text-center text-[11.5px] font-medium text-slate-400 transition-colors hover:text-blue-600 dark:text-slate-500 dark:hover:text-blue-400"
+          >
+            {v2.submitProductCta}
+          </a>
+        </aside>
+      </div>
 
       <HubDirectorySection
         locale={locale}
@@ -587,7 +978,7 @@ const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
       <Footer
         locale={locale}
         llmsHref={`/${locale}/llms-full.txt`}
-        markdownTwinHref={`/${locale}/signal/${encodeURIComponent(canonicalSlug)}.md`}
+        markdownTwinHref={markdownTwinHref}
         feedbackPlacement="detail_footer"
       />
     </main>

@@ -1,6 +1,7 @@
 import { HREFLANG_MAP, LOCALES, type Locale } from "@/i18n/config";
 import { getCardLensLabels, getDictionary } from "@/i18n/dictionaries";
 import { getSourceCopy, getTopicCopy, isValidTopicSlug, type TopicSlug } from "@/lib/seo-taxonomy";
+import { resolveSignalDossier } from "@/lib/signal-dossier";
 import {
   buildEnrichedSignalFaqEntries,
   buildSignalFactSheet,
@@ -590,8 +591,19 @@ export function buildSignalMarkdownTwin(params: {
   const safeProduct = toSafeHttpUrl(item.productUrl);
   const safeSource = toSafeHttpUrl(item.discussionUrl ?? item.sourceUrl);
 
-  const factRows = buildSignalFactSheet({ locale, item, benchmark });
-  const faqEntries = buildEnrichedSignalFaqEntries(locale, item, benchmark);
+  const dossier = resolveSignalDossier({
+    locale,
+    item,
+    benchmark,
+    stored: params.payload.storedDossier,
+  });
+  const factRows = buildSignalFactSheet({ locale, item, benchmark, dossier });
+  const faqEntries = buildEnrichedSignalFaqEntries(
+    locale,
+    item,
+    benchmark,
+    dossier
+  );
   const validTopics = (item.topics ?? []).filter((t): t is TopicSlug =>
     isValidTopicSlug(t)
   );
@@ -599,7 +611,19 @@ export function buildSignalMarkdownTwin(params: {
   const headings =
     locale === "zh"
       ? {
-          lensSection: "## 商业三要素核心拆解",
+          vitalsSection: "## 独立开发者核心四问速查（盈利 / 营收 / 用户 / 技术栈）",
+          colVital: "核心问题",
+          colVitalVal: "核验结论",
+          colVitalDetail: "细节说明",
+          lensSection: "## 商业三要素速览",
+          dossierSection: "## 深度商业与工程拆解",
+          icpLabel: "目标买家与付费瞬间",
+          monetizeLabel: "营收、定价与付费墙机制",
+          distLabel: "冷启动与获客引擎",
+          stackLabel: "技术栈与一人公司 MVP 架构",
+          anglesLabel: "### 差异化抄作业切口",
+          risksLabel: "### 避坑红旗与反面风险",
+          checklistLabel: "### 72 小时写代码前验证清单",
           factSection: "## 结构化商业档案与赛道基准",
           colDimension: "商业维度",
           colAssessment: "核验分析与基准定位",
@@ -608,7 +632,19 @@ export function buildSignalMarkdownTwin(params: {
         }
       : locale === "zh-TW"
         ? {
-            lensSection: "## 商業三要素核心拆解",
+            vitalsSection: "## 獨立開發者核心四問速查（獲利 / 營收 / 用戶 / 技術棧）",
+            colVital: "核心問題",
+            colVitalVal: "核驗結論",
+            colVitalDetail: "細節說明",
+            lensSection: "## 商業三要素速覽",
+            dossierSection: "## 深度商業與工程拆解",
+            icpLabel: "目標買家與付費瞬間",
+            monetizeLabel: "營收、定價與付費牆機制",
+            distLabel: "冷啟動與獲客引擎",
+            stackLabel: "技術棧與一人公司 MVP 架構",
+            anglesLabel: "### 差異化復刻切角",
+            risksLabel: "### 避坑紅旗與反面風險",
+            checklistLabel: "### 72 小時寫程式前驗證清單",
             factSection: "## 結構化商業檔案與賽道基準",
             colDimension: "商業維度",
             colAssessment: "核驗分析與基準定位",
@@ -617,7 +653,19 @@ export function buildSignalMarkdownTwin(params: {
           }
         : locale === "ja"
           ? {
-              lensSection: "## 3視点ビジネス要点分析",
+              vitalsSection: "## 個人開発者の核心4指標（収益性 / 売上 / ユーザー数 / 技術スタック）",
+              colVital: "確認項目",
+              colVitalVal: "結論",
+              colVitalDetail: "補足詳細",
+              lensSection: "## 3視点ビジネス要点サマリー",
+              dossierSection: "## 商業・技術ディープダイブ",
+              icpLabel: "課金顧客像（ICP）と導入トリガー",
+              monetizeLabel: "売上・価格設計・課金ウォール",
+              distLabel: "初期集客・グロース導線",
+              stackLabel: "技術スタック＆最小MVP構成",
+              anglesLabel: "### 差別化・参入の切り口",
+              risksLabel: "### 注意点・リスク要因",
+              checklistLabel: "### 開発前72時間の検証チェックリスト",
               factSection: "## 構造化ファクトシート＆領域ベンチマーク",
               colDimension: "分析軸",
               colAssessment: "検証データ・評価",
@@ -625,7 +673,19 @@ export function buildSignalMarkdownTwin(params: {
               relatedSection: "## 同領域の関連ビジネス事例",
             }
           : {
-              lensSection: "## 3-Point Commercial Breakdown",
+              vitalsSection: "## Founder 4-Question Vitals (Profitability / Revenue / Users / Tech Stack)",
+              colVital: "Question",
+              colVitalVal: "Verdict",
+              colVitalDetail: "Evidence & Details",
+              lensSection: "## 3-Point Executive Summary",
+              dossierSection: "## Deep Commercial & Builder Teardown",
+              icpLabel: "Target Buyer (ICP) & Trigger",
+              monetizeLabel: "Revenue, Pricing & Paywall",
+              distLabel: "Distribution & Cold-Start Playbook",
+              stackLabel: "Tech Stack & Solo MVP Architecture",
+              anglesLabel: "### Actionable Differentiation Angles",
+              risksLabel: "### Risks & Builder Red Flags",
+              checklistLabel: "### 72-Hour Pre-Code Validation Checklist",
               factSection: "## Structured Commercial Fact Sheet & Niche Benchmark",
               colDimension: "Dimension",
               colAssessment: "Verified Signal & Benchmark Context",
@@ -640,7 +700,15 @@ export function buildSignalMarkdownTwin(params: {
   const lines: string[] = [
     `# ${badgePrefix}${item.title}`,
     "",
-    `> **AI Founder Radar** | Canonical URL: ${canonicalUrl} | Archive Date: [${item.dateKey}](${dailyUrl}) | Score: **${item.score.toFixed(1)}/10** (Top ${benchmark.topPercentile}%)`,
+    `> **AI Founder Radar** | Canonical URL: ${canonicalUrl} | Archive Date: [${item.dateKey}](${dailyUrl}) | Score: **${item.score.toFixed(1)}/10** (Top ${benchmark.topPercentile}%) | Solo MVP: **${dossier.metrics.mvpWeeks}**`,
+    "",
+    headings.vitalsSection,
+    `| ${headings.colVital} | ${headings.colVitalVal} | ${headings.colVitalDetail} |`,
+    "| :--- | :--- | :--- |",
+    ...dossier.vitals.map(
+      (v) =>
+        `| ${v.label.replace(/\|/g, "\\|")} | **${v.headline.replace(/\|/g, "\\|")}**${v.badge ? ` (${v.badge.replace(/\|/g, "\\|")})` : ""} | ${v.detail.replace(/\|/g, "\\|")} |`
+    ),
     "",
     headings.lensSection,
     `- **${lens.whatItIs}**: ${item.whatItIs}`,
@@ -651,6 +719,21 @@ export function buildSignalMarkdownTwin(params: {
     validTopics.length > 0
       ? `- **Topic Hubs**: ${validTopics.map((t) => `[${getTopicCopy(t, locale).label}](${base}/${locale}/topic/${t})`).join(" · ")}`
       : "",
+    "",
+    headings.dossierSection,
+    `- **${headings.icpLabel}**: ${dossier.content.targetIcpAndTrigger}`,
+    `- **${headings.monetizeLabel}**: ${dossier.content.revenueAndPricing}`,
+    `- **${headings.distLabel}**: ${dossier.content.distributionPlaybook}`,
+    `- **${headings.stackLabel}**: ${dossier.content.techStackAnalysis}`,
+    "",
+    headings.anglesLabel,
+    ...dossier.content.replicationAngles.map((a) => `- ${a}`),
+    "",
+    headings.risksLabel,
+    ...dossier.content.risksAndRedFlags.map((r) => `- ${r}`),
+    "",
+    headings.checklistLabel,
+    ...dossier.content.validationChecklist.map((c) => `- [ ] ${c}`),
     "",
     headings.factSection,
     `| ${headings.colDimension} | ${headings.colAssessment} |`,

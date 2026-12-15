@@ -3,6 +3,7 @@ import { buildSignalPermalink, toSafeHttpUrl } from "@/lib/utils";
 import type {
   ClientSignalItem,
   MetricType,
+  SavedSignalVerdict,
   SignalCategory,
   SignalItem,
   SourcePlatform,
@@ -22,6 +23,47 @@ const VALID_CATEGORIES = new Set<SignalCategory>([
 ]);
 
 const VALID_METRIC_TYPES = new Set<MetricType>(["revenue", "heat", "pain"]);
+
+const VALID_VERDICTS = new Set<SavedSignalVerdict>([
+  "watching",
+  "validate",
+  "build",
+  "pass",
+]);
+
+const VERDICT_EXPORT_LABELS: Record<Locale, Record<SavedSignalVerdict, string>> = {
+  en: {
+    watching: "👀 Watching",
+    validate: "🧪 To Validate",
+    build: "🛠️ Candidate to Build",
+    pass: "✕ Pass",
+  },
+  zh: {
+    watching: "👀 持续观望",
+    validate: "🧪 待验证需求",
+    build: "🛠️ 拟立项复刻",
+    pass: "✕ 暂不跟进",
+  },
+  "zh-TW": {
+    watching: "👀 持續觀望",
+    validate: "🧪 待驗證需求",
+    build: "🛠️ 擬立項復刻",
+    pass: "✕ 暫不跟進",
+  },
+  ja: {
+    watching: "👀 ウォッチ中",
+    validate: "🧪 需要検証予定",
+    build: "🛠️ 開発候補",
+    pass: "✕ 見送り",
+  },
+};
+
+const VAULT_META_LABELS: Record<Locale, { verdict: string; note: string }> = {
+  en: { verdict: "My Verdict", note: "My Research Note" },
+  zh: { verdict: "我的选品判断", note: "我的调研笔记" },
+  "zh-TW": { verdict: "我的選品判斷", note: "我的調研筆記" },
+  ja: { verdict: "自分の判定", note: "個人メモ" },
+};
 
 const SOURCE_LABELS: Record<SourcePlatform, string> = {
   producthunt: "Product Hunt",
@@ -280,6 +322,20 @@ export function sanitizeSavedSignalItem(raw: unknown): SignalItem | null {
       ? cleanSingleLine(obj.ageBadge).slice(0, 64)
       : undefined;
 
+  const userVerdict: SavedSignalVerdict | undefined =
+    typeof obj.userVerdict === "string" &&
+    VALID_VERDICTS.has(obj.userVerdict as SavedSignalVerdict)
+      ? (obj.userVerdict as SavedSignalVerdict)
+      : undefined;
+
+  const userNote =
+    typeof obj.userNote === "string" && obj.userNote.trim()
+      ? obj.userNote
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+          .trim()
+          .slice(0, 500)
+      : undefined;
+
   return {
     id,
     dateKey,
@@ -327,6 +383,8 @@ export function sanitizeSavedSignalItem(raw: unknown): SignalItem | null {
         ? obj.publishedAt.trim().slice(0, 64)
         : `${dateKey}T00:00:00.000Z`,
     ...(topics ? { topics } : {}),
+    ...(userVerdict ? { userVerdict } : {}),
+    ...(userNote ? { userNote } : {}),
   };
 }
 
@@ -415,6 +473,20 @@ export function formatSavedSignalsMarkdown(
         .map((t) => `\`${cleanSingleLine(t)}\``)
         .join(" ");
       lines.push(`- **${copy.tagsLabel}**: ${renderedTags}`);
+    }
+
+    const vaultLabels = VAULT_META_LABELS[locale] ?? VAULT_META_LABELS.en;
+    if (item.userVerdict && VALID_VERDICTS.has(item.userVerdict)) {
+      const verdictText =
+        (VERDICT_EXPORT_LABELS[locale] ?? VERDICT_EXPORT_LABELS.en)[
+          item.userVerdict
+        ];
+      lines.push(`- **${vaultLabels.verdict}**: ${verdictText}`);
+    }
+    if (item.userNote && item.userNote.trim()) {
+      lines.push(
+        `- **${vaultLabels.note}**: ${cleanSingleLine(item.userNote)}`
+      );
     }
 
     const linkParts: string[] = [];

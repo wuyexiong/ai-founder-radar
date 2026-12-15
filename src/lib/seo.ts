@@ -21,7 +21,11 @@ import {
   toSafeHttpUrl,
 } from "@/lib/utils";
 import { getConfiguredXHandle } from "@/lib/x-handle";
-import type { DailyOverview, SignalItem } from "@/types/signal";
+import type {
+  DailyOverview,
+  ResolvedSignalDossier,
+  SignalItem,
+} from "@/types/signal";
 
 export interface PageSeoMetadata {
   metadataBase: URL;
@@ -269,15 +273,17 @@ export type SignalFaqEntry = SignalFaqItem;
 export function buildSignalFaqEntries(
   locale: Locale,
   item: SignalItem,
-  benchmark?: SignalBenchmarkStats
+  benchmark?: SignalBenchmarkStats,
+  dossier?: ResolvedSignalDossier | null
 ): SignalFaqEntry[] {
-  return buildEnrichedSignalFaqEntries(locale, item, benchmark);
+  return buildEnrichedSignalFaqEntries(locale, item, benchmark, dossier);
 }
 
 export interface BuildSignalDetailSeoParams {
   locale: Locale;
   item: SignalItem;
   benchmark?: SignalBenchmarkStats;
+  dossier?: ResolvedSignalDossier | null;
   env?: Record<string, unknown> | null;
 }
 
@@ -366,6 +372,7 @@ export function buildSignalDetailJsonLd({
   locale,
   item,
   benchmark,
+  dossier,
   env,
 }: BuildSignalDetailSeoParams) {
   const dict = getDictionary(locale);
@@ -382,7 +389,7 @@ export function buildSignalDetailJsonLd({
     .map((u) => toSafeHttpUrl(u))
     .filter((u) => u !== "#");
   const uniqueSameAs = Array.from(new Set(externalUrls));
-  const faqEntries = buildSignalFaqEntries(locale, item, benchmark);
+  const faqEntries = buildSignalFaqEntries(locale, item, benchmark, dossier);
   const entityName = extractSignalEntityName(item, locale);
   const isSoftwareEntity =
     item.category === "revenue" || item.category === "launch";

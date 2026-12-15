@@ -12,6 +12,7 @@ export const AFR_TOGGLE_SAVED_TAB_EVENT = "afr:toggle-saved-tab";
 export const AFR_SAVED_STATE_EVENT = "afr:saved-state";
 export const AFR_FOCUS_SIGNAL_EVENT = "afr:focus-signal";
 export const AFR_RESET_BOARD_HOME_EVENT = "afr:reset-board-home";
+export const AFR_DETAIL_BOOKMARKS_SYNC_EVENT = "afr:detail-bookmarks-sync";
 
 export interface OpenFeedbackDetail {
   placement: string;
@@ -96,8 +97,13 @@ export function loadSavedSnapshotsFromStorage(
     }
 
     for (const it of liveItems) {
-      if (nextMap[it.id]) {
-        nextMap[it.id] = it;
+      const prev = nextMap[it.id];
+      if (prev) {
+        nextMap[it.id] = {
+          ...it,
+          ...(prev.userVerdict ? { userVerdict: prev.userVerdict } : {}),
+          ...(prev.userNote ? { userNote: prev.userNote } : {}),
+        };
       }
     }
   } catch {

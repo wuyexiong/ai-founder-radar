@@ -1,0 +1,150 @@
+import { useState } from "preact/hooks";
+import type { SignalDecisionToolsCopy } from "@/i18n/signal-detail-copy";
+import { cn } from "@/lib/utils";
+import type { CalculatorSeed } from "@/types/signal";
+
+const TARGET_PRESETS = [1000, 3000, 10000] as const;
+
+export interface SignalDecisionToolsProps {
+  calculatorSeed: CalculatorSeed;
+  copy: SignalDecisionToolsCopy;
+}
+
+export function SignalDecisionTools({
+  calculatorSeed,
+  copy,
+}: SignalDecisionToolsProps) {
+  const [targetMrr, setTargetMrr] = useState<number>(
+    calculatorSeed.targetMrrUsd
+  );
+  const [unitPrice, setUnitPrice] = useState<number>(
+    calculatorSeed.unitPriceUsd
+  );
+  const [convPct, setConvPct] = useState<number>(calculatorSeed.conversionPct);
+
+  const safePrice = Math.max(1, Number.isFinite(unitPrice) ? unitPrice : 19);
+  const safeTarget = Math.max(
+    100,
+    Number.isFinite(targetMrr) ? targetMrr : 3000
+  );
+  const safeConv = Math.min(
+    50,
+    Math.max(0.1, Number.isFinite(convPct) ? convPct : 2)
+  );
+  const customersNeeded = Math.max(1, Math.ceil(safeTarget / safePrice));
+  const monthlyVisitors = Math.ceil(customersNeeded / (safeConv / 100));
+  const estNetProfit = Math.round(
+    safeTarget * (calculatorSeed.grossMarginPct / 100)
+  );
+
+  return (
+    <section
+      aria-labelledby="solo-calc-heading"
+      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-[#111827]"
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <h2
+          id="solo-calc-heading"
+          className="text-xs font-bold tracking-tight text-slate-900 dark:text-white"
+        >
+          {copy.calcTitle}
+        </h2>
+        <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+          ${safeTarget.toLocaleString("en-US")}/mo
+        </span>
+      </div>
+
+      <div className="mt-3 grid grid-cols-3 gap-1.5">
+        {TARGET_PRESETS.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            onClick={() => setTargetMrr(preset)}
+            className={cn(
+              "rounded-lg border py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer",
+              safeTarget === preset
+                ? "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-white dark:text-slate-950"
+                : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-white dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300"
+            )}
+          >
+            ${preset >= 1000 ? `${preset / 1000}k` : preset}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-2.5 grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+            {copy.calcPriceLabel}
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={9999}
+            step={1}
+            value={unitPrice}
+            onInput={(e) => {
+              const v = Number(e.currentTarget.value);
+              if (Number.isFinite(v) && v > 0) setUnitPrice(v);
+            }}
+            className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 font-mono text-xs text-slate-900 tabular-nums focus:border-slate-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          />
+        </label>
+        <label className="block">
+          <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+            {copy.calcConvLabel}
+          </span>
+          <input
+            type="number"
+            min={0.1}
+            max={50}
+            step={0.5}
+            value={convPct}
+            onInput={(e) => {
+              const v = Number(e.currentTarget.value);
+              if (Number.isFinite(v) && v > 0) setConvPct(v);
+            }}
+            className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 font-mono text-xs text-slate-900 tabular-nums focus:border-slate-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          />
+        </label>
+      </div>
+
+      <div className="mt-3 grid grid-cols-3 divide-x divide-slate-200/80 rounded-xl border border-slate-200/80 bg-slate-50/60 py-2.5 text-center tabular-nums dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900/50">
+        <div className="px-1.5">
+          <div className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+            {customersNeeded.toLocaleString("en-US")}
+          </div>
+          <div className="mt-0.5 text-[10px] leading-tight text-slate-500 dark:text-slate-400">
+            {calculatorSeed.isOneOff
+              ? copy.calcSalesPerMonthLabel
+              : copy.calcCustomersLabel}
+          </div>
+        </div>
+        <div className="px-1.5">
+          <div className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+            {monthlyVisitors >= 1000
+              ? `${(monthlyVisitors / 1000).toFixed(1)}k`
+              : monthlyVisitors.toLocaleString("en-US")}
+          </div>
+          <div className="mt-0.5 text-[10px] leading-tight text-slate-500 dark:text-slate-400">
+            {copy.calcVisitorsLabel}
+          </div>
+        </div>
+        <div className="px-1.5">
+          <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-300">
+            $
+            {estNetProfit >= 1000
+              ? `${(estNetProfit / 1000).toFixed(1)}k`
+              : estNetProfit}
+          </div>
+          <div className="mt-0.5 text-[10px] leading-tight text-slate-500 dark:text-slate-400">
+            {copy.calcEstNetLabel}
+          </div>
+        </div>
+      </div>
+      <p className="mt-1.5 text-right font-mono text-[10px] text-slate-400 dark:text-slate-500">
+        ~{calculatorSeed.grossMarginPct}% {copy.calcMarginNote}
+      </p>
+    </section>
+  );
+}

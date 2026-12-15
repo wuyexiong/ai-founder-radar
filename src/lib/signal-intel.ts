@@ -7,7 +7,7 @@ import {
   type TopicSlug,
 } from "@/lib/seo-taxonomy";
 import { toSafeHttpUrl } from "@/lib/utils";
-import type { SignalItem } from "@/types/signal";
+import type { ResolvedSignalDossier, SignalItem } from "@/types/signal";
 
 export interface SignalBenchmarkStats {
   corpusSize: number;
@@ -421,8 +421,9 @@ export function buildSignalFactSheet(params: {
   locale: Locale;
   item: SignalItem;
   benchmark?: SignalBenchmarkStats;
+  dossier?: ResolvedSignalDossier | null;
 }): SignalFactRow[] {
-  const { locale, item, benchmark } = params;
+  const { locale, item, benchmark, dossier } = params;
   const entityName = extractSignalEntityName(item, locale);
   const sourceBrand =
     SOURCE_DEFINITIONS[item.sourcePlatform]?.brandName ?? item.sourcePlatform;
@@ -435,6 +436,16 @@ export function buildSignalFactSheet(params: {
     : `/${locale}/source/${item.sourcePlatform}`;
 
   const scoreStr = item.score.toFixed(1);
+  const hasRichDossier = dossier?.source === "llm";
+  const monetizationVal = hasRichDossier
+    ? dossier.content.revenueAndPricing
+    : classifyMonetizationModel(locale, item);
+  const distributionVal = hasRichDossier
+    ? dossier.content.distributionPlaybook
+    : classifyDistributionChannel(locale, item);
+  const architectureVal = hasRichDossier
+    ? dossier.content.techStackAnalysis
+    : classifySoloArchitecture(locale, item);
 
   if (locale === "zh") {
     const tierText =
@@ -456,17 +467,17 @@ export function buildSignalFactSheet(params: {
       {
         key: "monetization",
         label: "定价与商业化机制",
-        value: classifyMonetizationModel(locale, item),
+        value: monetizationVal,
       },
       {
         key: "distribution",
         label: "获客与冷启动路径",
-        value: classifyDistributionChannel(locale, item),
+        value: distributionVal,
       },
       {
         key: "architecture",
-        label: "一人公司交付形态",
-        value: classifySoloArchitecture(locale, item),
+        label: "技术栈与一人公司交付",
+        value: architectureVal,
       },
       {
         key: "provenance",
@@ -497,17 +508,17 @@ export function buildSignalFactSheet(params: {
       {
         key: "monetization",
         label: "定價與商業化機制",
-        value: classifyMonetizationModel(locale, item),
+        value: monetizationVal,
       },
       {
         key: "distribution",
         label: "獲客與冷啟動路徑",
-        value: classifyDistributionChannel(locale, item),
+        value: distributionVal,
       },
       {
         key: "architecture",
-        label: "一人公司交付形態",
-        value: classifySoloArchitecture(locale, item),
+        label: "技術棧與一人公司交付",
+        value: architectureVal,
       },
       {
         key: "provenance",
@@ -538,17 +549,17 @@ export function buildSignalFactSheet(params: {
       {
         key: "monetization",
         label: "価格設計・マネタイズ構造",
-        value: classifyMonetizationModel(locale, item),
+        value: monetizationVal,
       },
       {
         key: "distribution",
         label: "初期集客・グロース導線",
-        value: classifyDistributionChannel(locale, item),
+        value: distributionVal,
       },
       {
         key: "architecture",
-        label: "個人開発の実装スコープ",
-        value: classifySoloArchitecture(locale, item),
+        label: "技術スタック・個人開発構成",
+        value: architectureVal,
       },
       {
         key: "provenance",
@@ -580,17 +591,17 @@ export function buildSignalFactSheet(params: {
     {
       key: "monetization",
       label: "Monetization Mechanics",
-      value: classifyMonetizationModel(locale, item),
+      value: monetizationVal,
     },
     {
       key: "distribution",
       label: "Distribution Wedge",
-      value: classifyDistributionChannel(locale, item),
+      value: distributionVal,
     },
     {
       key: "architecture",
-      label: "Solo-Founder Scope",
-      value: classifySoloArchitecture(locale, item),
+      label: "Tech Stack & Solo Scope",
+      value: architectureVal,
     },
     {
       key: "provenance",
@@ -609,7 +620,8 @@ export function buildSignalFactSheet(params: {
 export function buildEnrichedSignalFaqEntries(
   locale: Locale,
   item: SignalItem,
-  benchmark?: SignalBenchmarkStats
+  benchmark?: SignalBenchmarkStats,
+  dossier?: ResolvedSignalDossier | null
 ): SignalFaqItem[] {
   const entityName = extractSignalEntityName(item, locale);
   const sourceBrand =
@@ -626,6 +638,81 @@ export function buildEnrichedSignalFaqEntries(
   const soloScope = classifySoloArchitecture(locale, item);
   const scoreStr = item.score.toFixed(1);
   const badge = item.metricsBadge.trim() || scoreStr;
+
+  // When a full LLM dossier is present, produce non-repetitive founder-grade Q&As
+  // covering profitability/revenue, user scale & tech stack, and risks/replication.
+  if (dossier?.source === "llm") {
+    const c = dossier.content;
+    const benchNoteZh = benchmark
+      ? `在「${primaryNiche}」赛道 ${benchmark.peerCount} 例样本中（均分 ${benchmark.peerAvgScore.toFixed(1)}），评分 ${scoreStr}/10（全库前 ${benchmark.topPercentile}%）。`
+      : `商业评分 ${scoreStr}/10。`;
+    const benchNoteEn = benchmark
+      ? `Across ${benchmark.peerCount} tracked ${primaryNiche} peers (avg ${benchmark.peerAvgScore.toFixed(1)}/10), it scores ${scoreStr}/10 (Top ${benchmark.topPercentile}%).`
+      : `Editorial viability score: ${scoreStr}/10.`;
+
+    if (locale === "zh") {
+      return [
+        {
+          question: `「${entityName}」盈利了吗？真实营收数据与定价结构如何？`,
+          answer: `${c.profitabilityVerdict} ${c.revenueAndPricing} ${benchNoteZh}`,
+        },
+        {
+          question: `「${entityName}」的用户规模与底层技术栈情况如何？`,
+          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+        },
+        {
+          question: `独立开发者基于「${entityName}」复刻有哪些差异化切口与核心风险？`,
+          answer: `建议切口：${c.replicationAngles.slice(0, 2).join("；")}。主要避坑红旗：${c.risksAndRedFlags[0] ?? "需核验真实留存与单一渠道依赖风险。"}`,
+        },
+      ];
+    }
+    if (locale === "zh-TW") {
+      return [
+        {
+          question: `「${entityName}」獲利了嗎？真實營收數據與定價結構如何？`,
+          answer: `${c.profitabilityVerdict} ${c.revenueAndPricing}`,
+        },
+        {
+          question: `「${entityName}」的用戶規模與底層技術棧情況如何？`,
+          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+        },
+        {
+          question: `獨立開發者基於「${entityName}」復刻有哪些差異化切角與核心風險？`,
+          answer: `建議切角：${c.replicationAngles.slice(0, 2).join("；")}。主要避坑提醒：${c.risksAndRedFlags[0] ?? "需核驗真實留存與單一管道依賴風險。"}`,
+        },
+      ];
+    }
+    if (locale === "ja") {
+      return [
+        {
+          question: `「${entityName}」は収益化できていますか？売上データと価格設計は？`,
+          answer: `${c.profitabilityVerdict} ${c.revenueAndPricing}`,
+        },
+        {
+          question: `「${entityName}」のユーザー規模と技術スタック構成は？`,
+          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+        },
+        {
+          question: `個人開発者が「${entityName}」を応用する際の差別化ポイントとリスクは？`,
+          answer: `差別化の切り口：${c.replicationAngles.slice(0, 2).join("／")}。主な注意点：${c.risksAndRedFlags[0] ?? "特定プラットフォーム依存と継続率の検証が必要です。"}`,
+        },
+      ];
+    }
+    return [
+      {
+        question: `Is ${entityName} profitable, and what are its verified revenue & pricing numbers?`,
+        answer: `${c.profitabilityVerdict} ${c.revenueAndPricing} ${benchNoteEn}`,
+      },
+      {
+        question: `How many users does ${entityName} have, and what tech stack powers it?`,
+        answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+      },
+      {
+        question: `What are the top differentiation angles and builder risks for replicating ${entityName}?`,
+        answer: `Actionable angles: ${c.replicationAngles.slice(0, 2).join(" ")} Key risk to watch: ${c.risksAndRedFlags[0] ?? "Validate retention and channel dependency before overbuilding."}`,
+      },
+    ];
+  }
 
   if (locale === "zh") {
     const benchNote = benchmark

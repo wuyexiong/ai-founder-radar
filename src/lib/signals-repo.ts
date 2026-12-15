@@ -48,9 +48,11 @@ import type {
   ClientSignalItem,
   DailyOverview,
   IndieToolItem,
+  LocalizedSignalDossier,
   LocalizedSignalFields,
   MetricType,
   SignalCategory,
+  SignalDossierMetrics,
   SignalItem,
   SignalTranslations,
   SourcePlatform,
@@ -181,10 +183,12 @@ interface MemoryCacheEntry {
 
 const repoMemoryCache = new Map<string, MemoryCacheEntry>();
 const nodeInFlightCache = new Map<string, Promise<unknown>>();
+let dossierTableMissingUntil = 0;
 
 export function clearSignalsRepoMemoryCache(): void {
   repoMemoryCache.clear();
   nodeInFlightCache.clear();
+  dossierTableMissingUntil = 0;
 }
 
 function canUseRepoMemoryCache(ctx?: RepoQueryContext): boolean {
@@ -463,6 +467,13 @@ export function resolveLocalizedSignal(
     ...(links.productUrl ? { productUrl: links.productUrl } : {}),
     ...(links.discussionUrl ? { discussionUrl: links.discussionUrl } : {}),
     ...(ageBadge ? { ageBadge } : {}),
+    ...(Array.isArray(translations._meta?.crossVerifiedPlatforms) &&
+    translations._meta.crossVerifiedPlatforms.length > 0
+      ? { crossVerifiedPlatforms: translations._meta.crossVerifiedPlatforms }
+      : {}),
+    ...(translations._meta?.isMilestoneReentry
+      ? { isMilestoneReentry: true }
+      : {}),
     publishedAt: base.publishedAt,
   };
 }
@@ -2337,12 +2348,22 @@ export interface IndexableSignalEntry {
   score: number;
 }
 
+export interface StoredSignalDossierPayload {
+  content?: Partial<LocalizedSignalDossier> | null;
+  metrics?: Partial<SignalDossierMetrics> | null;
+  needsLightTwConvert?: boolean;
+  updatedAt?: string;
+}
+
 export interface SignalDetailPayload {
   locale: Locale;
   storageMode: RadarStorageMode;
   item: SignalItem;
   benchmark: SignalBenchmarkStats;
   relatedItems: SignalItem[];
+  relatedScope?: "topic" | "category";
+  primaryTopicSlug?: TopicSlug | null;
+  storedDossier?: StoredSignalDossierPayload | null;
   tools?: IndieToolItem[];
   hubDirectory: HubDirectory;
   latestDateKey: string;
@@ -2692,6 +2713,7 @@ async function buildLocalSignalDetailFallback(
 ): Promise<{ payload: SignalDetailPayload; canonicalSlug: string } | null> {
   const { getLocalDataset, getLocalRawRecords: loadRecords } =
     await loadLocalFallbackModule();
+  const dataset = getLocalDataset();
   const localRecords = loadRecords();
   const targetRecord = localRecords.find((r) => r.id === targetId);
   if (!targetRecord) return null;
@@ -2701,10 +2723,24 @@ async function buildLocalSignalDetailFallback(
     targetRecord,
     localRecords
   );
-  const latestDateKey =
-    getLocalDataset().overviews[0]?.dateKey ?? targetRecord.dateKey;
+  const latestDateKey = dataset.overviews[0]?.dateKey ?? targetRecord.dateKey;
   const item = resolveLocalizedSignal(targetRecord, locale);
   const canonicalSlug = item.slug || targetRecord.id;
+  const primaryTopicSlug: TopicSlug | null = targetRecord.topics[0] ?? null;
+  const hasTopicPeer =
+    primaryTopicSlug !== null &&
+    relatedRecords.some((r) => r.topics.includes(primaryTopicSlug));
+
+  const localDossierEntry = dataset.dossiers?.[targetRecord.id];
+  const storedDossier: StoredSignalDossierPayload | null = localDossierEntry
+    ? {
+        content: localDossierEntry[locale] ?? localDossierEntry.zh,
+        metrics: localDossierEntry.metrics,
+        needsLightTwConvert:
+          locale === "zh-TW" && !localDossierEntry["zh-TW"],
+        updatedAt: localDossierEntry.updatedAt,
+      }
+    : null;
 
   return {
     canonicalSlug,
@@ -2714,6 +2750,9 @@ async function buildLocalSignalDetailFallback(
       item,
       benchmark: computeSignalBenchmarkStats(targetRecord, localRecords),
       relatedItems: relatedRecords.map((r) => resolveLocalizedSignal(r, locale)),
+      relatedScope: hasTopicPeer ? "topic" : "category",
+      primaryTopicSlug,
+      ...(storedDossier ? { storedDossier } : {}),
       tools: dict.sidebar.tools,
       hubDirectory: aggregateHubDirectoryFromLocalRecords(localRecords),
       latestDateKey,
@@ -2737,11 +2776,67 @@ export type SignalDetailResolution =
   | { status: "not_found"; degraded: false }
   | { status: "error"; degraded: true };
 
+function buildSingleLocaleDossierSelectSql(locale: Locale): string {
+  if (locale === "en") {
+    return `SELECT dossier_en_json AS dossier_json, metrics_json, updated_at, 0 AS needs_light_tw
+            FROM signal_dossiers
+            WHERE signal_id = ?1
+            LIMIT 1`;
+  }
+  if (locale === "ja") {
+    return `SELECT dossier_ja_json AS dossier_json, metrics_json, updated_at, 0 AS needs_light_tw
+            FROM signal_dossiers
+            WHERE signal_id = ?1
+            LIMIT 1`;
+  }
+  if (locale === "zh-TW") {
+    return `SELECT COALESCE(NULLIF(dossier_zh_tw_json, '{}'), dossier_zh_json) AS dossier_json,
+                   metrics_json,
+                   updated_at,
+                   CASE WHEN dossier_zh_tw_json = '{}' THEN 1 ELSE 0 END AS needs_light_tw
+            FROM signal_dossiers
+            WHERE signal_id = ?1
+            LIMIT 1`;
+  }
+  return `SELECT dossier_zh_json AS dossier_json, metrics_json, updated_at, 0 AS needs_light_tw
+          FROM signal_dossiers
+          WHERE signal_id = ?1
+          LIMIT 1`;
+}
+
+function parseDossierBatchRow(
+  rawRow: Record<string, unknown> | undefined
+): StoredSignalDossierPayload | null {
+  if (!rawRow) return null;
+  const content = safeParseJson<Partial<LocalizedSignalDossier> | null>(
+    rawRow.dossier_json,
+    null
+  );
+  const metrics = safeParseJson<Partial<SignalDossierMetrics> | null>(
+    rawRow.metrics_json,
+    null
+  );
+  const hasContent = Boolean(content && Object.keys(content).length > 0);
+  const hasMetrics = Boolean(metrics && Object.keys(metrics).length > 0);
+  if (!hasContent && !hasMetrics) return null;
+
+  return {
+    ...(hasContent ? { content } : {}),
+    ...(hasMetrics ? { metrics } : {}),
+    needsLightTwConvert: Number(rawRow.needs_light_tw ?? 0) !== 0,
+    ...(typeof rawRow.updated_at === "string" && rawRow.updated_at.trim()
+      ? { updatedAt: rawRow.updated_at.trim() }
+      : {}),
+  };
+}
+
 /**
- * O(1) single-RTT `env.DB.batch([...])` signal detail resolver (~8–9 rows_read, zero full-table/index scans!):
+ * O(1) single-RTT `env.DB.batch([...])` signal detail resolver (~10–12 rows_read, zero full-table/temp-sort scans!):
  * 1. Target signal narrow PK lookup (1 row_read);
- * 2. 6 related same-category narrow rows via composite index (~7 rows_read);
- * 3. On cold Worker isolate only: single-row `corpus_meta` (`runtime_snapshot`, 1 row_read) cached 10m
+ * 2. Up to 6 same-topic peer signals via `WITHOUT ROWID` `signal_topics` PK (~7 rows_read),
+ *    falling back to same-category only when fewer than 3 topic peers exist;
+ * 3. Optional single-locale `signal_dossiers` PK lookup (1 row_read, gracefully skipped if table unmigrated);
+ * 4. On cold Worker isolate only: single-row `corpus_meta` (`runtime_snapshot`, 1 row_read) cached 10m
  *    in isolate memory for exact score-histogram percentile, `hubDirectory`, and `latestDateKey`.
  */
 export async function resolveSignalDetailPayload(
@@ -2767,38 +2862,100 @@ export async function resolveSignalDetailPayload(
   if (d1 && isD1Ready(ctx)) {
     try {
       const selectCols = buildNarrowSignalSelectSql(locale);
+      const selectColsAliased = buildNarrowSignalSelectSql(locale, "s");
       const cachedMeta = readCachedCorpusSnapshotSync(ctx);
-      const batchStmts: Array<{
-        sql: string;
-        params?: readonly D1ScalarParam[];
-      }> = [
-        {
-          sql: `SELECT ${selectCols} FROM signal_items WHERE id = ?1 LIMIT 1`,
-          params: [targetId],
-        },
-        {
-          sql: `SELECT ${selectCols}
-                FROM signal_items
-                WHERE category = (SELECT category FROM signal_items WHERE id = ?1)
-                  AND id != ?1
-                ORDER BY date_key DESC, score DESC
-                LIMIT 6`,
-          params: [targetId],
-        },
-      ];
-      if (!cachedMeta) {
-        batchStmts.push({
-          sql: `SELECT payload_json
-                FROM corpus_meta
-                WHERE meta_key = ?1
-                LIMIT 1`,
-          params: [CORPUS_RUNTIME_SNAPSHOT_KEY],
-        });
+      const shouldQueryDossier =
+        !canUseRepoMemoryCache(ctx) || Date.now() >= dossierTableMissingUntil;
+
+      const buildDetailBatch = (includeDossier: boolean) => {
+        const stmts: Array<{
+          sql: string;
+          params?: readonly D1ScalarParam[];
+        }> = [
+          {
+            sql: `SELECT ${selectCols} FROM signal_items WHERE id = ?1 LIMIT 1`,
+            params: [targetId],
+          },
+          {
+            sql: `SELECT ${selectColsAliased}
+                  FROM signal_topics st
+                  JOIN signal_items s ON s.id = st.signal_id
+                  WHERE st.topic_slug = (
+                    SELECT st0.topic_slug
+                    FROM signal_topics st0
+                    WHERE st0.signal_id = ?1
+                    LIMIT 1
+                  )
+                    AND st.signal_id != ?1
+                  ORDER BY st.date_key DESC, st.score DESC
+                  LIMIT 6`,
+            params: [targetId],
+          },
+          {
+            sql: `SELECT ${selectCols}
+                  FROM signal_items
+                  WHERE category = (SELECT category FROM signal_items WHERE id = ?1)
+                    AND id != ?1
+                  ORDER BY date_key DESC, score DESC
+                  LIMIT 4`,
+            params: [targetId],
+          },
+        ];
+        let dossierIdx = -1;
+        let metaIdx = -1;
+        if (includeDossier) {
+          dossierIdx = stmts.length;
+          stmts.push({
+            sql: buildSingleLocaleDossierSelectSql(locale),
+            params: [targetId],
+          });
+        }
+        if (!cachedMeta) {
+          metaIdx = stmts.length;
+          stmts.push({
+            sql: `SELECT payload_json
+                  FROM corpus_meta
+                  WHERE meta_key = ?1
+                  LIMIT 1`,
+            params: [CORPUS_RUNTIME_SNAPSHOT_KEY],
+          });
+        }
+        return { stmts, dossierIdx, metaIdx };
+      };
+
+      let batchSpec = buildDetailBatch(shouldQueryDossier);
+      let batchResults: Array<{ results?: Record<string, unknown>[] }>;
+
+      try {
+        batchResults = await d1.batch<Record<string, unknown>>(batchSpec.stmts);
+      } catch (batchErr) {
+        const msg =
+          batchErr instanceof Error ? batchErr.message : String(batchErr);
+        if (
+          shouldQueryDossier &&
+          /no such table:\s*signal_dossiers/i.test(msg)
+        ) {
+          if (canUseRepoMemoryCache(ctx)) {
+            dossierTableMissingUntil = Date.now() + 60_000;
+          }
+          batchSpec = buildDetailBatch(false);
+          batchResults = await d1.batch<Record<string, unknown>>(
+            batchSpec.stmts
+          );
+        } else {
+          throw batchErr;
+        }
       }
 
-      const [targetRes, relatedRes, metaRes] = await d1.batch<
-        Record<string, unknown>
-      >(batchStmts);
+      const targetRes = batchResults[0];
+      const topicRelatedRes = batchResults[1];
+      const catRelatedRes = batchResults[2];
+      const dossierRes =
+        batchSpec.dossierIdx >= 0
+          ? batchResults[batchSpec.dossierIdx]
+          : undefined;
+      const metaRes =
+        batchSpec.metaIdx >= 0 ? batchResults[batchSpec.metaIdx] : undefined;
 
       const loadedMeta = cachedMeta
         ? cachedMeta
@@ -2824,11 +2981,30 @@ export async function resolveSignalDetailPayload(
       const canonicalSlug = item.slug || targetRecord.id;
 
       const relatedRecords = (
-        (relatedRes?.results ?? []) as unknown as NarrowD1SignalRow[]
+        (topicRelatedRes?.results ?? []) as unknown as NarrowD1SignalRow[]
       ).map((r) => mapNarrowD1RowToRawRecord(r, locale));
+      const relatedScope: "topic" | "category" =
+        relatedRecords.length >= 2 ? "topic" : "category";
+
+      // Top up from same-category batch result (still strictly 1 RTT!) when niche has < 4 peers
+      if (relatedRecords.length < 4) {
+        const existingIds = new Set(relatedRecords.map((r) => r.id));
+        for (const rawCatRow of (catRelatedRes?.results ??
+          []) as unknown as NarrowD1SignalRow[]) {
+          const mapped = mapNarrowD1RowToRawRecord(rawCatRow, locale);
+          if (!existingIds.has(mapped.id)) {
+            existingIds.add(mapped.id);
+            relatedRecords.push(mapped);
+            if (relatedRecords.length >= 6) break;
+          }
+        }
+      }
+
       const relatedItems = relatedRecords.map((r) =>
         resolveLocalizedSignal(r, locale)
       );
+
+      const storedDossier = parseDossierBatchRow(dossierRes?.results?.[0]);
 
       const latestDateKey = loadedMeta?.latestDateKey || targetRecord.dateKey;
       const hubDirectory: HubDirectory = loadedMeta?.hubDirectory ?? {
@@ -2888,6 +3064,9 @@ export async function resolveSignalDetailPayload(
         item,
         benchmark,
         relatedItems,
+        relatedScope,
+        primaryTopicSlug,
+        ...(storedDossier ? { storedDossier } : {}),
         tools: dict.sidebar.tools,
         hubDirectory,
         latestDateKey,
@@ -2983,7 +3162,7 @@ export type ClientRadarPagePayload = Omit<
 
 export type ClientSignalDetailPayload = Omit<
   SignalDetailPayload,
-  "item" | "relatedItems" | "tools"
+  "item" | "relatedItems" | "tools" | "storedDossier"
 > & {
   item: ClientSignalItem;
   relatedItems: ClientSignalItem[];
@@ -3090,7 +3269,11 @@ export function trimRadarPayloadForClient(
 export function trimSignalDetailPayloadForClient(
   payload: SignalDetailPayload
 ): ClientSignalDetailPayload {
-  const { tools: _omitTools, ...rest } = payload;
+  const {
+    tools: _omitTools,
+    storedDossier: _omitStoredDossier,
+    ...rest
+  } = payload;
   return {
     ...rest,
     item: trimSignalItemForClient(payload.item, payload.locale),

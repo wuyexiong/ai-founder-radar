@@ -31,6 +31,91 @@ export interface SignalMetaFields {
   ageDays?: number;
   ageMonths?: number;
   ageKind?: "appstore_release" | "repo_created";
+  crossVerifiedPlatforms?: SourcePlatform[];
+  isMilestoneReentry?: boolean;
+}
+
+export type ProfitabilityStatus =
+  | "verified_profitable"
+  | "revenue_disclosed"
+  | "early_monetizing"
+  | "pre_revenue"
+  | "demand_only";
+
+export type MvpEffortWindow = "1-2w" | "2-4w" | "1-2m" | "2m+";
+
+export type SavedSignalVerdict = "watching" | "validate" | "build" | "pass";
+
+export interface SoloFeasibilityScores {
+  buildSpeed: number; // 1-5 (5 = fastest weekend/1-2w MVP)
+  grossMargin: number; // 1-5 (5 = ~95%+ zero/minimal API marginal cost)
+  distributionEase: number; // 1-5 (5 = built-in marketplace/SEO/community wedge)
+  moatStrength: number; // 1-5 (5 = strong workflow/data/ecosystem lock-in)
+}
+
+export interface SignalDossierMetrics {
+  profitabilityStatus: ProfitabilityStatus;
+  pricingSummary?: string;
+  userScaleCompact?: string;
+  techStackConfirmed: string[];
+  techStackRecommended: string[];
+  mvpWeeks: MvpEffortWindow;
+  scores: SoloFeasibilityScores;
+  crossVerifiedPlatforms?: SourcePlatform[];
+  isMilestoneReentry?: boolean;
+}
+
+export interface LocalizedSignalDossier {
+  profitabilityVerdict: string;
+  revenueAndPricing: string;
+  userScaleAndTraction: string;
+  techStackAnalysis: string;
+  targetIcpAndTrigger: string;
+  distributionPlaybook: string;
+  replicationAngles: string[];
+  risksAndRedFlags: string[];
+  validationChecklist: string[];
+}
+
+export interface SignalDossierRecord {
+  signalId: string;
+  zh: LocalizedSignalDossier;
+  "zh-TW": LocalizedSignalDossier;
+  en: LocalizedSignalDossier;
+  ja: LocalizedSignalDossier;
+  metrics: SignalDossierMetrics;
+  sourceVersion?: number;
+  updatedAt?: string;
+}
+
+export interface SignalDossierVitalCard {
+  key: "profitability" | "revenue" | "users" | "tech_stack";
+  label: string;
+  headline: string;
+  detail: string;
+  tone: "emerald" | "blue" | "amber" | "slate";
+  badge?: string;
+  tags?: string[];
+  secondaryTags?: string[];
+  secondaryTagsLabel?: string;
+}
+
+export interface CalculatorSeed {
+  unitPriceUsd: number;
+  targetMrrUsd: number;
+  conversionPct: number;
+  grossMarginPct: number;
+  isOneOff: boolean;
+}
+
+export interface ResolvedSignalDossier {
+  source: "llm" | "derived";
+  metrics: SignalDossierMetrics;
+  content: LocalizedSignalDossier;
+  vitals: SignalDossierVitalCard[];
+  calculatorSeed: CalculatorSeed;
+  aiMvpPrompt: string;
+  updatedAt?: string;
 }
 
 export type SignalTranslations = Partial<
@@ -63,9 +148,14 @@ export interface SignalItem {
   productUrl?: string;
   discussionUrl?: string;
   ageBadge?: string;
+  crossVerifiedPlatforms?: SourcePlatform[];
+  isMilestoneReentry?: boolean;
   publishedAt: string;
   topics?: string[];
   translations?: SignalTranslations;
+  /** Client-only Local Vault annotations persisted in browser localStorage */
+  userVerdict?: SavedSignalVerdict;
+  userNote?: string;
 }
 
 /**
@@ -105,5 +195,6 @@ export interface IndieToolItem {
 export interface RadarDataset {
   overviews: Array<Omit<DailyOverview, "summaryNote"> & { summaryNote: string }>;
   items: Array<Omit<SignalItem, "title"> & { title?: string }>;
+  dossiers?: Record<string, Omit<SignalDossierRecord, "signalId">>;
   tools?: IndieToolItem[];
 }
