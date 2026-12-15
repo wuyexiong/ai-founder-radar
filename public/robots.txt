@@ -50,4 +50,24 @@ User-agent: DuckAssistBot
 Allow: /
 Disallow: /api/
 
+User-agent: GoogleOther
+Allow: /
+Disallow: /api/
+
+User-agent: Amazonbot
+Allow: /
+Disallow: /api/
+
+User-agent: Meta-ExternalAgent
+Allow: /
+Disallow: /api/
+
+User-agent: Meta-ExternalFetcher
+Allow: /
+Disallow: /api/
+
+User-agent: MistralAI-User
+Allow: /
+Disallow: /api/
+
 Sitemap: https://radar.aibuildon.com/sitemap.xml

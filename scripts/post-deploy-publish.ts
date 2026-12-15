@@ -23,6 +23,7 @@ import {
   buildEdgeWarmupUrls,
   buildIndexNowUrlList,
   collectDynamicRevalidatePaths,
+  collectSignalDetailPurgePaths,
   collectStaticCutoverPurgePaths,
   collectWebDeployStaticPurgePaths,
   warmEdgeCacheUrls,
@@ -124,7 +125,8 @@ async function pingIndexNow(
   items: readonly SignalItem[],
   fetchFn: typeof globalThis.fetch,
   logger: (msg: string) => void,
-  weeklyReportKeys?: readonly string[]
+  weeklyReportKeys?: readonly string[],
+  extraSignalSlugs?: readonly string[]
 ): Promise<boolean> {
   try {
     const host = new URL(siteUrl).hostname;
@@ -142,6 +144,7 @@ async function pingIndexNow(
       dateKey,
       items,
       weeklyReportKeys,
+      extraSignalSlugs,
     });
     const res = await fetchFn("https://api.indexnow.org/indexnow", {
       method: "POST",
@@ -244,6 +247,7 @@ export async function runPostDeployPublish(
   // - ZERO IndexNow search-engine ping bursts
   if (webOnly) {
     let recentDateKeys: string[] = [];
+    let recentSignalSlugs: string[] = [];
     if (d1) {
       try {
         const res = await d1.query<{ date_key: string }>(
@@ -258,6 +262,20 @@ export async function runPostDeployPublish(
       } catch {
         // Proceed with static hot-page purge even if D1 read is transiently unavailable
       }
+      try {
+        const slugRes = await d1.query<{ seo_slug: string }>(
+          `SELECT seo_slug
+           FROM signal_items
+           WHERE score >= 6.3 AND seo_slug != ''
+           ORDER BY date_key DESC, score DESC
+           LIMIT 25`
+        );
+        recentSignalSlugs = slugRes.results
+          .map((r) => String(r.seo_slug ?? "").trim())
+          .filter(Boolean);
+      } catch {
+        // Non-critical: continue purging static hot pages & daily archives
+      }
     }
 
     const activeDate = recentDateKeys[0] || getShanghaiDateKey();
@@ -268,9 +286,14 @@ export async function runPostDeployPublish(
       activeDate,
       previousDateKey
     );
+    const signalDetailPurgePaths = collectSignalDetailPurgePaths(
+      recentSignalSlugs,
+      25
+    );
     const allPurgeUrls = expandEdgePurgeUrls(siteUrl, [
       ...staticHotPaths,
       ...dynamicPaths,
+      ...signalDetailPurgePaths,
     ]);
     const zonePurge = await purgeCloudflareZoneUrls({
       zoneId,
@@ -458,13 +481,27 @@ export async function runPostDeployPublish(
     publishedAt: r.published_at,
   }));
 
-  // 1. Direct Cloudflare Zone Purge for global 300+ PoPs (dynamic routes + versioned keys)
+  // 1. Direct Cloudflare Zone Purge for global 300+ PoPs (dynamic daily routes + updated dossier details)
   const dynamicPaths = collectDynamicRevalidatePaths(
     activeDate,
     previousDateKey,
     { signalShardCount }
   );
-  const dynamicPurgeUrls = expandEdgePurgeUrls(siteUrl, dynamicPaths);
+  const updatedDossierSlugs = outcomeHint?.updatedDossierSignalSlugs ?? [];
+  const todayUpdatedSignalPaths = collectSignalDetailPurgePaths(
+    [
+      ...updatedDossierSlugs,
+      ...todayAllItems
+        .filter((it) => Boolean(it.slug))
+        .slice(0, 20)
+        .map((it) => it.slug!),
+    ],
+    30
+  );
+  const dynamicPurgeUrls = expandEdgePurgeUrls(siteUrl, [
+    ...dynamicPaths,
+    ...todayUpdatedSignalPaths,
+  ]);
   const zonePurge = await purgeCloudflareZoneUrls({
     zoneId,
     urls: dynamicPurgeUrls,
@@ -592,7 +629,7 @@ export async function runPostDeployPublish(
       `🔥 动态边缘路由预热完成: ${warmOut.succeeded}/${warmOut.attempted} URLs (${warmOut.elapsedMs}ms)`
     );
 
-    // 5. IndexNow push (includes 4 SSG homepages + today archive + touched hubs + newly published weekly reports + top signals)
+    // 5. IndexNow push (includes 4 SSG homepages + today archive + touched hubs + newly published weekly reports + top/dossier signals)
     const weeklyReportKeys = outcomeHint?.newlyGeneratedWeeklyReports;
     indexNowAttempted = await pingIndexNow(
       siteUrl,
@@ -600,7 +637,8 @@ export async function runPostDeployPublish(
       todayAllItems,
       fetchFn,
       logger,
-      weeklyReportKeys
+      weeklyReportKeys,
+      updatedDossierSlugs
     );
   }
 

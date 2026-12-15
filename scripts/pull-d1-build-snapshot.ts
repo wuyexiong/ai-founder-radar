@@ -10,6 +10,7 @@ import {
   type BuildSnapshotData,
   type InProgressWeekSummary,
 } from "../src/lib/build-snapshot";
+import type { LlmsDossierSummary } from "../src/lib/feeds";
 import {
   getIsoWeekInfo,
   type StoredWeeklyRevenueReport,
@@ -38,6 +39,7 @@ import { buildSignalSeoSlug, extractCanonicalSignalId } from "../src/lib/utils";
 import type {
   MetricType,
   SignalCategory,
+  SignalDossierMetrics,
   SignalTranslations,
   SourcePlatform,
   SummaryTranslations,
@@ -466,6 +468,84 @@ export async function pullSnapshotFromD1(
     }
   }
 
+  // Fetch compact signal_dossiers metadata offline for llms-full.txt enrichment & accurate sitemap <lastmod>
+  // (0 runtime Worker CPU, 0 runtime D1 reads; gracefully tolerates unmigrated local/test DBs)
+  const dossierMetaById: Record<string, LlmsDossierSummary> = {};
+  const dossierUpdatedAtById = new Map<string, string>();
+  try {
+    const dossierStmts: D1StatementSpec[] = [
+      {
+        sql: `SELECT signal_id, updated_at
+              FROM signal_dossiers
+              ORDER BY updated_at DESC
+              LIMIT ?1`,
+        params: [SITEMAP_SIGNALS_LIMIT],
+      },
+    ];
+    const recentIdsForDossier = recentSignalIds.slice(0, 80);
+    if (recentIdsForDossier.length > 0) {
+      const placeholders = recentIdsForDossier
+        .map((_, idx) => `?${idx + 1}`)
+        .join(", ");
+      dossierStmts.push({
+        sql: `SELECT signal_id, metrics_json, updated_at
+              FROM signal_dossiers
+              WHERE signal_id IN (${placeholders})`,
+        params: recentIdsForDossier,
+      });
+    }
+    const [allUpdatedRes, recentMetricsRes] = await d1.batch<
+      Record<string, unknown>
+    >(dossierStmts);
+    for (const row of allUpdatedRes?.results ?? []) {
+      const sid = String(row.signal_id ?? "").trim();
+      const updated = String(row.updated_at ?? "").trim();
+      if (sid && updated) {
+        dossierUpdatedAtById.set(sid, updated);
+      }
+    }
+    for (const row of recentMetricsRes?.results ?? []) {
+      const sid = String(row.signal_id ?? "").trim();
+      const updated = String(row.updated_at ?? "").trim();
+      const metrics = parseJsonSafe<Partial<SignalDossierMetrics> | null>(
+        String(row.metrics_json ?? ""),
+        null
+      );
+      if (!sid || !metrics?.profitabilityStatus || !metrics?.mvpWeeks) continue;
+      dossierMetaById[sid] = {
+        profitabilityStatus: metrics.profitabilityStatus,
+        ...(typeof metrics.pricingSummary === "string" &&
+        metrics.pricingSummary.trim()
+          ? { pricingSummary: metrics.pricingSummary.trim() }
+          : {}),
+        ...(typeof metrics.userScaleCompact === "string" &&
+        metrics.userScaleCompact.trim()
+          ? { userScaleCompact: metrics.userScaleCompact.trim() }
+          : {}),
+        techStackConfirmed: Array.isArray(metrics.techStackConfirmed)
+          ? metrics.techStackConfirmed
+              .map((t) => String(t ?? "").trim())
+              .filter(Boolean)
+              .slice(0, 5)
+          : [],
+        mvpWeeks: metrics.mvpWeeks,
+        ...(updated ? { updatedAt: updated } : {}),
+      };
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table/i.test(msg)) {
+      console.warn(`⚠️ signal_dossiers 快照元信息读取跳过: ${msg}`);
+    }
+  }
+
+  for (const entry of indexableSignals) {
+    const dossierUpdated = dossierUpdatedAtById.get(entry.id);
+    if (dossierUpdated && dossierUpdated.slice(0, 10) >= entry.dateKey) {
+      entry.updatedAt = dossierUpdated;
+    }
+  }
+
   return {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -495,6 +575,7 @@ export async function pullSnapshotFromD1(
     sourceItemIds,
     weeklyReports,
     inProgressWeek,
+    ...(Object.keys(dossierMetaById).length > 0 ? { dossierMetaById } : {}),
     signalsById,
   };
 }

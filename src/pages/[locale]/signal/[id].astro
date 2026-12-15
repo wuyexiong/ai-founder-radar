@@ -171,6 +171,20 @@ const switcherHrefs = Object.fromEntries(
 
 const issueHref = buildLocalePath(locale, item.dateKey, latestDateKey);
 const markdownTwinHref = `/${locale}/signal/${encodeURIComponent(canonicalSlug)}.md`;
+const absoluteMarkdownTwinUrl = `${siteUrl}${markdownTwinHref}`;
+const dossierUpdatedDate =
+  dossier.source === "llm" && dossier.updatedAt
+    ? dossier.updatedAt.slice(0, 10)
+    : null;
+const publishedDateTime = item.publishedAt?.includes("T")
+  ? item.publishedAt
+  : `${item.dateKey}T00:00:00.000Z`;
+
+// Advertise the Markdown Twin via HTTP Link header so headless AI agents discover it even on HEAD requests
+Astro.response.headers.set(
+  "Link",
+  `<${absoluteMarkdownTwinUrl}>; rel="alternate"; type="text/markdown"`
+);
 
 const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
   isValidTopicSlug(slug)
@@ -404,7 +418,7 @@ const effectiveCalcCopy =
               data-detail-issue-link="true"
               class="font-mono hover:text-blue-600 dark:hover:text-blue-400"
             >
-              {item.dateKey}
+              <time datetime={publishedDateTime}>{item.dateKey}</time>
             </a>
           </div>
 
@@ -542,11 +556,26 @@ const effectiveCalcCopy =
               >
                 {v2.teardownHeading}
               </h2>
-              <span class="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+              <span class="flex items-center gap-2 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                <span>
+                  {
+                    dossier.source === "llm"
+                      ? v2.dossierSourceLlm
+                      : v2.dossierSourceDerived
+                  }
+                </span>
                 {
-                  dossier.source === "llm"
-                    ? v2.dossierSourceLlm
-                    : v2.dossierSourceDerived
+                  dossierUpdatedDate && dossier.updatedAt && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <time
+                        datetime={dossier.updatedAt}
+                        class="font-mono tabular-nums"
+                      >
+                        {v2.dossierUpdatedLabel(dossierUpdatedDate)}
+                      </time>
+                    </>
+                  )
                 }
               </span>
             </div>
@@ -665,6 +694,32 @@ const effectiveCalcCopy =
                   </ul>
                 </div>
               </div>
+
+              {/* Block E: 72-Hour Pre-Code Validation Checklist (1:1 HTML <-> Markdown Twin parity) */}
+              {
+                dossier.content.validationChecklist.length > 0 && (
+                  <div id="validation-checklist" class="pt-5">
+                    <h3 class="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+                      {v2.secValidationChecklist}
+                    </h3>
+                    <ol class="mt-2.5 space-y-2 text-[13.5px] leading-relaxed text-slate-700 dark:text-slate-300">
+                      {
+                        dossier.content.validationChecklist.map((step, idx) => (
+                          <li class="flex items-start gap-2.5">
+                            <span
+                              aria-hidden="true"
+                              class="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-slate-300 font-mono text-[10px] font-semibold text-slate-500 tabular-nums dark:border-slate-700 dark:text-slate-400"
+                            >
+                              {idx + 1}
+                            </span>
+                            <span>{step}</span>
+                          </li>
+                        ))
+                      }
+                    </ol>
+                  </div>
+                )
+              }
             </div>
           </section>
 

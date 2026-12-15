@@ -10,6 +10,11 @@ import { getStaticOgImagePath } from "@/lib/og-renderer";
 import type { HydratedWeeklyRevenueReport } from "@/lib/revenue-report";
 import { getWeeklyReportCopy } from "@/i18n/weekly-report-copy";
 import {
+  getTopicCopy,
+  isValidTopicSlug,
+  type TopicSlug,
+} from "@/lib/seo-taxonomy";
+import {
   buildEnrichedSignalFaqEntries,
   extractSignalEntityName,
   type SignalBenchmarkStats,
@@ -42,7 +47,14 @@ export interface PageSeoMetadata {
     url: string;
     siteName: string;
     locale: string;
+    alternateLocales?: string[];
     type: "website" | "article";
+    article?: {
+      publishedTime?: string;
+      modifiedTime?: string;
+      section?: string;
+      tags?: string[];
+    };
     images: Array<{
       url: string;
       width: number;
@@ -86,10 +98,104 @@ function resolveGoogleVerification(
   return google ? { verification: { google } } : {};
 }
 
+const EN_CJK_GUARD_RE =
+  /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]/;
+
+function buildAlternateOgLocales(locale: Locale): string[] {
+  return LOCALES.filter((loc) => loc !== locale).map((loc) =>
+    HREFLANG_MAP[loc].replace("-", "_")
+  );
+}
+
+function toIsoDateTime(
+  rawIsoOrDate: string | undefined | null,
+  fallbackDateKey: string
+): string {
+  const candidate = rawIsoOrDate?.trim();
+  if (candidate) {
+    if (candidate.includes("T")) {
+      const parsed = new Date(candidate);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(candidate)) {
+      return `${candidate}T00:00:00.000Z`;
+    }
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fallbackDateKey)) {
+    return `${fallbackDateKey}T00:00:00.000Z`;
+  }
+  return fallbackDateKey;
+}
+
+function trimMetaDescription(raw: string, maxLength: number): string {
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLength) return normalized;
+
+  const slice = normalized.slice(0, maxLength);
+  const minBoundary = Math.floor(maxLength * 0.62);
+
+  // Prefer ending cleanly on a complete sentence boundary
+  for (let i = slice.length - 1; i >= minBoundary; i -= 1) {
+    const ch = slice[i]!;
+    if ("。！？.!?".includes(ch)) {
+      return slice.slice(0, i + 1).trim();
+    }
+  }
+
+  // Fallback to clause or word boundary with ellipsis
+  for (let i = slice.length - 1; i >= minBoundary; i -= 1) {
+    const ch = slice[i]!;
+    if ("，、,;·— ".includes(ch)) {
+      return `${slice.slice(0, i).trimEnd()}…`;
+    }
+  }
+
+  return `${slice.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+function filterLocaleSafeKeywords(
+  locale: Locale,
+  values: readonly (string | undefined | null)[],
+  limit = 10
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const clean = String(raw ?? "")
+      .replace(/^#/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) continue;
+    if (locale === "en" && EN_CJK_GUARD_RE.test(clean)) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function resolvePrimaryTopicSlug(
+  item: SignalItem,
+  benchmark?: SignalBenchmarkStats
+): TopicSlug | null {
+  if (benchmark?.primaryTopicSlug && isValidTopicSlug(benchmark.primaryTopicSlug)) {
+    return benchmark.primaryTopicSlug;
+  }
+  for (const slug of item.topics ?? []) {
+    if (isValidTopicSlug(slug)) return slug;
+  }
+  return null;
+}
+
 export function buildPublisherOrganization(
   siteUrl: string,
-  env?: Record<string, unknown> | null
+  env?: Record<string, unknown> | null,
+  locale: Locale = "en"
 ) {
+  const dict = getDictionary(locale);
   const handle = getConfiguredXHandle(env);
   const sameAs = [
     "https://github.com/wuyexiong/ai-founder-radar",
@@ -100,6 +206,15 @@ export function buildPublisherOrganization(
     "@id": `${siteUrl}/#organization`,
     name: "AI Founder Radar",
     url: siteUrl,
+    description: dict.meta.siteDescription,
+    publishingPrinciples: `${siteUrl}/${locale}/about`,
+    knowsAbout: [
+      "Micro-SaaS",
+      "Indie Hackers",
+      "AI Startups",
+      "Verified MRR Benchmarks",
+      "Solo Founder Playbooks",
+    ],
     logo: {
       "@type": "ImageObject",
       url: `${siteUrl}/icon.svg`,
@@ -169,6 +284,7 @@ export function buildRadarMetadata({
       url: `${siteUrl}${canonicalPath}`,
       siteName: "AI Founder Radar",
       locale: HREFLANG_MAP[locale].replace("-", "_"),
+      alternateLocales: buildAlternateOgLocales(locale),
       type: "website",
       images: [
         {
@@ -239,7 +355,7 @@ export function buildRadarJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl, env),
+        publisher: buildPublisherOrganization(siteUrl, env, locale),
       },
       {
         "@type": "CollectionPage",
@@ -249,8 +365,10 @@ export function buildRadarJsonLd({
           ? dict.meta.dailyTitle(dateKey, items[0]?.title, items.length)
           : dict.meta.siteTitle,
         description: overview.summaryNote || dict.meta.siteDescription,
-        datePublished: dateKey,
-        ...(overview.updatedAt ? { dateModified: overview.updatedAt } : {}),
+        datePublished: toIsoDateTime(undefined, dateKey),
+        ...(overview.updatedAt
+          ? { dateModified: toIsoDateTime(overview.updatedAt, dateKey) }
+          : {}),
         inLanguage: HREFLANG_MAP[locale],
         isPartOf: { "@id": `${siteUrl}/#website` },
         mainEntity: {
@@ -299,25 +417,177 @@ function resolveCanonicalSignalSlug(item: SignalItem): string {
   );
 }
 
+function measureSerpDisplayWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    width += EN_CJK_GUARD_RE.test(ch) ? 2 : 1;
+  }
+  return width;
+}
+
+function buildSignalDetailTitle(
+  locale: Locale,
+  item: SignalItem
+): string {
+  const badge = item.metricsBadge.trim();
+  const badgePrefix = badge ? `[${badge}] ` : "";
+  const baseHeadline = `${badgePrefix}${item.title.trim()}`;
+  const displayWidth = measureSerpDisplayWidth(baseHeadline);
+
+  // Append high-intent long-tail SEO modifier only when SERP visual width stays concise
+  const modifier = (() => {
+    if (locale === "zh") {
+      if (displayWidth > 54 || /拆解|技术栈|复盘/.test(baseHeadline)) {
+        return "";
+      }
+      if (item.category === "pain_point") return "海外痛点与切入拆解";
+      if (item.category === "ai_trend") return "技术栈与独立开发拆解";
+      return "营收、技术栈与拆解";
+    }
+    if (locale === "zh-TW") {
+      if (displayWidth > 54 || /拆解|技術棧|復盤/.test(baseHeadline)) {
+        return "";
+      }
+      if (item.category === "pain_point") return "海外痛點與切入拆解";
+      if (item.category === "ai_trend") return "技術棧與獨立開發拆解";
+      return "營收、技術棧與拆解";
+    }
+    if (locale === "ja") {
+      if (displayWidth > 54 || /分析|技術スタック|分解/.test(baseHeadline)) {
+        return "";
+      }
+      if (item.category === "pain_point") return "顧客課題・参入分析";
+      if (item.category === "ai_trend") return "技術スタック・個人開発分析";
+      return "収益・技術スタック分析";
+    }
+    if (
+      displayWidth > 54 ||
+      /tech\s+stack|playbook|teardown|breakdown/i.test(baseHeadline)
+    ) {
+      return "";
+    }
+    if (item.category === "pain_point") return "Buyer Pain & SaaS Opportunity";
+    if (item.category === "ai_trend") return "Tech Stack & Solo Playbook";
+    return "Revenue, Tech Stack & Playbook";
+  })();
+
+  const composed = modifier ? `${baseHeadline} — ${modifier}` : baseHeadline;
+  return `${composed} | AI Founder Radar`;
+}
+
+function buildSignalDetailDescription(params: {
+  locale: Locale;
+  item: SignalItem;
+  benchmark?: SignalBenchmarkStats;
+  dossier?: ResolvedSignalDossier | null;
+}): string {
+  const { locale, item, benchmark, dossier } = params;
+  const maxLen = locale === "en" ? 210 : 155;
+
+  const techList = (dossier?.metrics.techStackConfirmed ?? [])
+    .filter((t) => locale !== "en" || !EN_CJK_GUARD_RE.test(t))
+    .slice(0, 3);
+  const mvpWeeks = dossier?.metrics.mvpWeeks;
+
+  let dossierMetaClause = "";
+  if (dossier) {
+    const bits: string[] = [];
+    if (techList.length > 0) {
+      bits.push(
+        locale === "zh"
+          ? `技术栈：${techList.join("/")}`
+          : locale === "zh-TW"
+            ? `技術棧：${techList.join("/")}`
+            : locale === "ja"
+              ? `技術スタック：${techList.join("/")}`
+              : `Tech stack: ${techList.join(", ")}`
+      );
+    }
+    if (mvpWeeks) {
+      bits.push(
+        locale === "zh" || locale === "zh-TW"
+          ? `单人 MVP：${mvpWeeks}`
+          : locale === "ja"
+            ? `ソロMVP：${mvpWeeks}`
+            : `Solo MVP: ${mvpWeeks}`
+      );
+    }
+    if (benchmark) {
+      bits.push(
+        locale === "zh"
+          ? `全库前 ${benchmark.topPercentile}%`
+          : locale === "zh-TW"
+            ? `全庫前 ${benchmark.topPercentile}%`
+            : locale === "ja"
+              ? `上位 ${benchmark.topPercentile}%`
+              : `Top ${benchmark.topPercentile}%`
+      );
+    }
+    if (bits.length > 0) {
+      dossierMetaClause = bits.join(" · ");
+    }
+  }
+
+  const leadProof =
+    dossier?.source === "llm" && dossier.content.profitabilityVerdict
+      ? dossier.content.profitabilityVerdict
+      : item.businessSignal;
+
+  const rawSegments = [
+    item.whatItIs,
+    leadProof,
+    dossierMetaClause,
+    item.indieTakeaway,
+  ]
+    .map((s) => s.trim())
+    .filter((s) => Boolean(s) && (locale !== "en" || !EN_CJK_GUARD_RE.test(s)));
+
+  return trimMetaDescription(rawSegments.join(" "), maxLen);
+}
+
 export function buildSignalDetailMetadata({
   locale,
   item,
+  benchmark,
+  dossier,
   env,
 }: BuildSignalDetailSeoParams): PageSeoMetadata {
+  const dict = getDictionary(locale);
   const siteUrl = getSiteUrl(env);
   const slug = resolveCanonicalSignalSlug(item);
   const encodedSlug = encodeURIComponent(slug);
   const canonicalPath = `/${locale}/signal/${encodedSlug}`;
   const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
-  const badgePrefix = item.metricsBadge.trim()
-    ? `[${item.metricsBadge.trim()}] `
-    : "";
-  const title = `${badgePrefix}${item.title} | AI Founder Radar`;
-  const description = [item.whatItIs, item.businessSignal, item.indieTakeaway]
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .join(" ")
-    .slice(0, 260);
+  const title = buildSignalDetailTitle(locale, item);
+  const description = buildSignalDetailDescription({
+    locale,
+    item,
+    benchmark,
+    dossier,
+  });
+
+  const primaryTopicSlug = resolvePrimaryTopicSlug(item, benchmark);
+  const primaryTopicLabel = primaryTopicSlug
+    ? getTopicCopy(primaryTopicSlug, locale).label
+    : null;
+  const articleSection =
+    primaryTopicLabel ||
+    dict.card.categories[item.category] ||
+    dict.card.categories.launch;
+  const articleTags = filterLocaleSafeKeywords(
+    locale,
+    [
+      ...(dossier?.metrics.techStackConfirmed ?? []),
+      primaryTopicLabel,
+      ...item.tags,
+    ],
+    8
+  );
+  const publishedTime = toIsoDateTime(item.publishedAt, item.dateKey);
+  const modifiedTime = toIsoDateTime(
+    dossier?.updatedAt || item.publishedAt,
+    item.dateKey
+  );
 
   const languages: Record<string, string> = {};
   for (const loc of LOCALES) {
@@ -343,7 +613,14 @@ export function buildSignalDetailMetadata({
       url: `${siteUrl}${canonicalPath}`,
       siteName: "AI Founder Radar",
       locale: HREFLANG_MAP[locale].replace("-", "_"),
+      alternateLocales: buildAlternateOgLocales(locale),
       type: "article",
+      article: {
+        publishedTime,
+        modifiedTime,
+        section: articleSection,
+        ...(articleTags.length > 0 ? { tags: articleTags } : {}),
+      },
       images: [
         {
           url: ogImageUrl,
@@ -384,15 +661,126 @@ export function buildSignalDetailJsonLd({
   const pageUrl = `${siteUrl}/${locale}/signal/${encodedSlug}`;
   const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
 
+  const primaryTopicSlug = resolvePrimaryTopicSlug(item, benchmark);
+  const primaryTopicCopy = primaryTopicSlug
+    ? getTopicCopy(primaryTopicSlug, locale)
+    : null;
+  const primaryTopicUrl = primaryTopicSlug
+    ? `${siteUrl}/${locale}/topic/${primaryTopicSlug}`
+    : null;
+
   const safeProductUrl = toSafeHttpUrl(item.productUrl);
   const externalUrls = [item.productUrl, item.discussionUrl, item.sourceUrl]
     .map((u) => toSafeHttpUrl(u))
     .filter((u) => u !== "#");
   const uniqueSameAs = Array.from(new Set(externalUrls));
+  const citationUrls = Array.from(
+    new Set(
+      [item.discussionUrl, item.sourceUrl]
+        .map((u) => toSafeHttpUrl(u))
+        .filter((u) => u !== "#")
+    )
+  );
   const faqEntries = buildSignalFaqEntries(locale, item, benchmark, dossier);
   const entityName = extractSignalEntityName(item, locale);
   const isSoftwareEntity =
-    item.category === "revenue" || item.category === "launch";
+    item.category === "revenue" ||
+    item.category === "launch" ||
+    item.category === "ai_trend";
+
+  const confirmedTech = filterLocaleSafeKeywords(
+    locale,
+    dossier?.metrics.techStackConfirmed ?? [],
+    6
+  );
+  const articleSection =
+    primaryTopicCopy?.label ||
+    dict.card.categories[item.category] ||
+    dict.card.categories.launch;
+  const articleKeywords = filterLocaleSafeKeywords(
+    locale,
+    [
+      ...confirmedTech,
+      primaryTopicCopy?.label,
+      ...item.tags,
+      item.sourcePlatform,
+    ],
+    10
+  );
+  const publishedIso = toIsoDateTime(item.publishedAt, item.dateKey);
+  const modifiedIso = toIsoDateTime(
+    dossier?.updatedAt || item.publishedAt,
+    item.dateKey
+  );
+  const articleDescription = buildSignalDetailDescription({
+    locale,
+    item,
+    benchmark,
+    dossier,
+  });
+
+  // Align BreadcrumbList 1:1 with visible HTML breadcrumbs (`Home / Daily / [Primary Topic] / Signal`)
+  const breadcrumbItems: Array<{
+    "@type": "ListItem";
+    position: number;
+    name: string;
+    item: string;
+  }> = [
+    {
+      "@type": "ListItem",
+      position: 1,
+      name: dict.hub.breadcrumbHome,
+      item: homeUrl,
+    },
+    {
+      "@type": "ListItem",
+      position: 2,
+      name: dict.signalDetail.breadcrumbDaily(item.dateKey),
+      item: dailyUrl,
+    },
+  ];
+  if (primaryTopicCopy && primaryTopicUrl) {
+    breadcrumbItems.push({
+      "@type": "ListItem",
+      position: 3,
+      name: primaryTopicCopy.label,
+      item: primaryTopicUrl,
+    });
+  }
+  breadcrumbItems.push({
+    "@type": "ListItem",
+    position: breadcrumbItems.length + 1,
+    name: item.title,
+    item: pageUrl,
+  });
+
+  const mentionNodes: Array<Record<string, unknown>> = [];
+  if (primaryTopicCopy && primaryTopicUrl) {
+    mentionNodes.push({
+      "@type": "Thing",
+      name: primaryTopicCopy.label,
+      url: primaryTopicUrl,
+    });
+  }
+  for (const tech of confirmedTech) {
+    mentionNodes.push({
+      "@type": "Thing",
+      name: tech,
+    });
+  }
+
+  const appCategory =
+    item.sourcePlatform === "appstore"
+      ? "MobileApplication"
+      : item.sourcePlatform === "github" || item.category === "ai_trend"
+        ? "DeveloperApplication"
+        : "BusinessApplication";
+  const operatingSystem =
+    item.sourcePlatform === "appstore"
+      ? "iOS"
+      : item.sourcePlatform === "github"
+        ? "Cross-platform"
+        : "Web";
 
   return {
     "@context": "https://schema.org",
@@ -404,31 +792,12 @@ export function buildSignalDetailJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl, env),
+        publisher: buildPublisherOrganization(siteUrl, env, locale),
       },
       {
         "@type": "BreadcrumbList",
         "@id": `${pageUrl}#breadcrumb`,
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            name: dict.hub.breadcrumbHome,
-            item: homeUrl,
-          },
-          {
-            "@type": "ListItem",
-            position: 2,
-            name: dict.signalDetail.breadcrumbDaily(item.dateKey),
-            item: dailyUrl,
-          },
-          {
-            "@type": "ListItem",
-            position: 3,
-            name: item.title,
-            item: pageUrl,
-          },
-        ],
+        itemListElement: breadcrumbItems,
       },
       {
         "@type": "Article",
@@ -436,30 +805,54 @@ export function buildSignalDetailJsonLd({
         url: pageUrl,
         mainEntityOfPage: pageUrl,
         headline: item.title,
-        description: `${item.whatItIs} ${item.businessSignal}`,
+        description: articleDescription,
         image: ogImageUrl,
-        datePublished: item.dateKey,
-        dateModified: item.dateKey,
+        datePublished: publishedIso,
+        dateModified: modifiedIso,
         inLanguage: HREFLANG_MAP[locale],
+        isAccessibleForFree: true,
+        articleSection,
+        ...(articleKeywords.length > 0
+          ? { keywords: articleKeywords.join(", ") }
+          : {}),
         author: { "@id": `${siteUrl}/#organization` },
         publisher: { "@id": `${siteUrl}/#organization` },
         isPartOf: { "@id": `${siteUrl}/#website` },
         breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
-        ...(isSoftwareEntity
+        encoding: {
+          "@type": "MediaObject",
+          encodingFormat: "text/markdown",
+          contentUrl: `${pageUrl}.md`,
+        },
+        speakable: {
+          "@type": "SpeakableSpecification",
+          cssSelector: [
+            "h1",
+            "#founder-vitals",
+            "#teardown",
+            "#fact-sheet",
+            "#faq",
+          ],
+        },
+        about: isSoftwareEntity
           ? {
-              about: {
-                "@type": "SoftwareApplication",
-                name: entityName,
-                applicationCategory:
-                  item.sourcePlatform === "appstore"
-                    ? "MobileApplication"
-                    : "BusinessApplication",
-                operatingSystem:
-                  item.sourcePlatform === "appstore" ? "iOS" : "Web",
-                ...(safeProductUrl !== "#" ? { url: safeProductUrl } : {}),
-              },
+              "@type": "SoftwareApplication",
+              name: entityName,
+              description: item.whatItIs,
+              applicationCategory: appCategory,
+              operatingSystem,
+              ...(safeProductUrl !== "#" ? { url: safeProductUrl } : {}),
+              ...(confirmedTech.length > 0
+                ? { softwareRequirements: confirmedTech.join(", ") }
+                : {}),
             }
-          : {}),
+          : {
+              "@type": "Thing",
+              name: entityName,
+              description: item.whatItIs,
+            },
+        ...(mentionNodes.length > 0 ? { mentions: mentionNodes } : {}),
+        ...(citationUrls.length > 0 ? { citation: citationUrls } : {}),
         ...(uniqueSameAs.length > 0 ? { sameAs: uniqueSameAs } : {}),
       },
       {
@@ -556,6 +949,7 @@ export function buildHubMetadata({
       url: `${siteUrl}${canonicalPath}`,
       siteName: "AI Founder Radar",
       locale: HREFLANG_MAP[locale].replace("-", "_"),
+      alternateLocales: buildAlternateOgLocales(locale),
       type: "website",
       images: [
         {
@@ -608,7 +1002,7 @@ export function buildHubJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl, env),
+        publisher: buildPublisherOrganization(siteUrl, env, locale),
       },
       {
         "@type": "BreadcrumbList",
@@ -634,7 +1028,7 @@ export function buildHubJsonLd({
         url: pageUrl,
         name: h1 || seoTitle,
         description,
-        dateModified: latestDateKey,
+        dateModified: toIsoDateTime(undefined, latestDateKey),
         inLanguage: HREFLANG_MAP[locale],
         isPartOf: { "@id": `${siteUrl}/#website` },
         breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
@@ -700,6 +1094,7 @@ export function buildStaticDocMetadata({
       url: `${siteUrl}${canonicalPath}`,
       siteName: "AI Founder Radar",
       locale: HREFLANG_MAP[locale].replace("-", "_"),
+      alternateLocales: buildAlternateOgLocales(locale),
       type: "website",
       images: [
         {
@@ -748,7 +1143,12 @@ export function buildWeeklyRevenueMetadata({
   const title = isLatestLanding
     ? copy.seoTitleLatest(report.weekKey, report.summary.disclosedUsdCount)
     : copy.seoTitleArchive(report.weekKey, report.startDate, report.endDate);
-  const description = report.editorial.headlineSummary.slice(0, 260);
+  const description = trimMetaDescription(
+    report.editorial.headlineSummary,
+    locale === "en" ? 210 : 155
+  );
+  const publishedTime = `${report.endDate}T23:59:00.000Z`;
+  const modifiedTime = toIsoDateTime(report.updatedAt, report.endDate);
 
   const languages: Record<string, string> = {};
   for (const loc of LOCALES) {
@@ -778,7 +1178,25 @@ export function buildWeeklyRevenueMetadata({
       url: `${siteUrl}${canonicalPath}`,
       siteName: "AI Founder Radar",
       locale: HREFLANG_MAP[locale].replace("-", "_"),
+      alternateLocales: buildAlternateOgLocales(locale),
       type: "article",
+      article: {
+        publishedTime,
+        modifiedTime,
+        section: copy.breadcrumbReports,
+        tags: filterLocaleSafeKeywords(
+          locale,
+          [
+            report.weekKey,
+            "Micro-SaaS",
+            "Verified MRR",
+            ...report.topicBreakdown
+              .slice(0, 4)
+              .map((t) => getTopicCopy(t.slug, locale).label),
+          ],
+          8
+        ),
+      },
       images: [
         {
           url: ogImageUrl,
@@ -818,7 +1236,35 @@ export function buildWeeklyRevenueJsonLd({
     ? landingUrl
     : `${landingUrl}/${report.weekKey}`;
   const ogImageUrl = `${siteUrl}${getStaticOgImagePath(locale)}`;
-  const publisher = buildPublisherOrganization(siteUrl, env);
+  const publisher = buildPublisherOrganization(siteUrl, env, locale);
+  const datasetName =
+    locale === "zh"
+      ? `${copy.h1(report.weekKey)} 数据集`
+      : locale === "zh-TW"
+        ? `${copy.h1(report.weekKey)} 資料集`
+        : locale === "ja"
+          ? `${copy.h1(report.weekKey)} データセット`
+          : `${copy.h1(report.weekKey)} Dataset`;
+  const measurementTechnique =
+    locale === "zh"
+      ? "综合 Stripe 实名验证 30 日流水（TrustMRR）、挂牌财报 TTM/ARR 折算月收（Acquire.com）以及创始人实名披露收入里程碑（Indie Hackers、Reddit）。"
+      : locale === "zh-TW"
+        ? "綜合 Stripe 實名驗證 30 日流水（TrustMRR）、掛牌財報 TTM/ARR 折算月收（Acquire.com）以及創辦人實名披露收入里程碑（Indie Hackers、Reddit）。"
+        : locale === "ja"
+          ? "Stripe検証済み30日売上（TrustMRR）、売却案件のTTM/ARR月次換算データ（Acquire.com）、および開発者公開収益マイルストーン（Indie Hackers・Reddit）を正規化集計。"
+          : "Stripe-verified 30-day revenue (TrustMRR), listing P&L/TTM/ARR normalized monthly (Acquire.com), and founder-disclosed revenue milestones (IndieHackers, Reddit).";
+  const datasetKeywords = filterLocaleSafeKeywords(
+    locale,
+    [
+      "Micro-SaaS MRR",
+      "Verified Indie Revenue",
+      report.weekKey,
+      ...report.topicBreakdown
+        .slice(0, 5)
+        .map((t) => getTopicCopy(t.slug, locale).label),
+    ],
+    8
+  );
 
   const breadcrumbItems = isLatestLanding
     ? [
@@ -912,13 +1358,17 @@ export function buildWeeklyRevenueJsonLd({
       {
         "@type": "Dataset",
         "@id": `${pageUrl}#dataset`,
-        name: `${copy.h1(report.weekKey)} Dataset`,
+        name: datasetName,
         description: report.editorial.headlineSummary,
         url: pageUrl,
         inLanguage: HREFLANG_MAP[locale],
+        isAccessibleForFree: true,
+        license: "https://creativecommons.org/licenses/by/4.0/",
+        ...(datasetKeywords.length > 0
+          ? { keywords: datasetKeywords }
+          : {}),
         temporalCoverage: `${report.startDate}/${report.endDate}`,
-        measurementTechnique:
-          "Stripe-verified 30-day revenue (TrustMRR), listing P&L/TTM/ARR normalized monthly (Acquire.com), and founder-disclosed revenue milestones (IndieHackers, Reddit).",
+        measurementTechnique,
         creator: publisher,
         distribution: [
           {
@@ -941,6 +1391,9 @@ export function buildWeeklyRevenueJsonLd({
             {
               "@type": "FAQPage",
               "@id": `${pageUrl}#faq`,
+              url: pageUrl,
+              inLanguage: HREFLANG_MAP[locale],
+              isPartOf: { "@id": `${siteUrl}/#website` },
               mainEntity: report.editorial.faqs.map((f) => ({
                 "@type": "Question",
                 name: f.question,
@@ -979,7 +1432,7 @@ export function buildStaticDocJsonLd({
         name: "AI Founder Radar",
         description: dict.meta.siteDescription,
         inLanguage: HREFLANG_MAP[locale],
-        publisher: buildPublisherOrganization(siteUrl, env),
+        publisher: buildPublisherOrganization(siteUrl, env, locale),
       },
       {
         "@type": "BreadcrumbList",
@@ -1008,6 +1461,9 @@ export function buildStaticDocJsonLd({
         inLanguage: HREFLANG_MAP[locale],
         isPartOf: { "@id": `${siteUrl}/#website` },
         breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
+        ...(page === "about"
+          ? { mainEntity: { "@id": `${siteUrl}/#organization` } }
+          : {}),
       },
     ],
   };

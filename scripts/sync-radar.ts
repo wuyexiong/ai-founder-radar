@@ -644,24 +644,59 @@ async function purgeBackfilledSignalDetailCaches(
   const apiToken = process.env.CF_CACHE_PURGE_TOKEN?.trim();
   if (!apiToken) {
     console.log(
-      `ℹ️ 未配置 CF_CACHE_PURGE_TOKEN，跳过 ${slugs.length} 条详情页全球边缘缓存清理。`
+      `ℹ️ 未配置 CF_CACHE_PURGE_TOKEN，跳过 ${slugs.length} 条详情页全球 CDN 缓存清理。`
     );
-    return;
+  } else {
+    const res = await purgeCloudflareZoneUrls({
+      urls,
+      zoneId,
+      apiToken,
+    });
+    if (res.ok && res.attempted) {
+      console.log(
+        `🧹 已清理 ${slugs.length} 条回填详情页的全球 Cloudflare CDN 缓存（${res.purgedCount} 个 URL，${res.batches} 批）！`
+      );
+    } else if (res.attempted) {
+      console.warn(
+        `⚠️ 详情页全球边缘缓存清理部分异常（code=${res.errorCode ?? "UNKNOWN"}），不影响 D1 已落库数据。`
+      );
+    }
   }
 
-  const res = await purgeCloudflareZoneUrls({
-    urls,
-    zoneId,
-    apiToken,
-  });
-  if (res.ok && res.attempted) {
-    console.log(
-      `🧹 已清理 ${slugs.length} 条回填详情页的全球 Cloudflare 边缘缓存（${res.purgedCount} 个 URL，${res.batches} 批）！`
-    );
-  } else if (res.attempted) {
-    console.warn(
-      `⚠️ 详情页全球边缘缓存清理部分异常（code=${res.errorCode ?? "UNKNOWN"}），不影响 D1 已落库数据。`
-    );
+  // Also purge local PoP Workers `caches.default` via `/api/revalidate` (3 slugs = 36 subrequests <= 45 cap)
+  const revalidateSecret = process.env.REVALIDATE_SECRET?.trim();
+  if (revalidateSecret) {
+    let purgedEntries = 0;
+    const batchSize = 3;
+    for (let i = 0; i < slugs.length; i += batchSize) {
+      const chunk = slugs.slice(i, i + batchSize);
+      try {
+        const revRes = await fetch(`${siteUrl}/api/revalidate`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${revalidateSecret}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ signalSlugs: chunk }),
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (revRes.ok) {
+          const json = (await revRes.json().catch(() => null)) as {
+            edgeCachePurged?: number;
+          } | null;
+          purgedEntries += Number(json?.edgeCachePurged ?? 0);
+        } else {
+          await revRes.body?.cancel().catch(() => {});
+        }
+      } catch {
+        // non-blocking best-effort local PoP invalidation
+      }
+    }
+    if (purgedEntries > 0) {
+      console.log(
+        `♻️ 已同步失效本节点 Workers caches.default 详情缓存（${purgedEntries} 条）！`
+      );
+    }
   }
 }
 
@@ -1468,6 +1503,7 @@ async function main() {
   }
 
   let todayCrossEnrichedCount = 0;
+  const updatedDossierSignalIds = new Set<string>();
   if (candidatePlan.todayEnrichments.length > 0) {
     const enrichStmts: D1StatementSpec[] = candidatePlan.todayEnrichments.map(
       (enr) => ({
@@ -1560,6 +1596,9 @@ async function main() {
             "  ⚠️ signal_dossiers 表尚未迁移，已跳过深度研报写入（主发刊不受影响）。"
           );
         } else {
+          for (const d of generatedDossiers) {
+            updatedDossierSignalIds.add(d.signalId);
+          }
           console.log(
             `  📘 已离线写入 ${res.written} 份四语种深度商业研报至 signal_dossiers。`
           );
@@ -1739,6 +1778,23 @@ async function main() {
     !staticCaughtUp ||
     newlyGeneratedWeeklyReports.length > 0;
 
+  const updatedDossierSignalSlugs = Array.from(updatedDossierSignalIds)
+    .map((id) => {
+      const matched = todayAllItems.find((it) => it.id === id);
+      if (!matched) return "";
+      return (
+        matched.slug ||
+        buildSignalSeoSlug({
+          id: matched.id,
+          enTitle: matched.translations?.en?.title,
+          titleOrig: matched.titleOrig,
+          metricsBadge:
+            matched.translations?.en?.metricsBadge ?? matched.metricsBadge,
+        })
+      );
+    })
+    .filter(Boolean);
+
   writeSyncOutcome({
     dateKey: today,
     previousDateKey,
@@ -1750,6 +1806,9 @@ async function main() {
     staticDeployedAt: existingStaticDeployedAt,
     ...(newlyGeneratedWeeklyReports.length > 0
       ? { newlyGeneratedWeeklyReports }
+      : {}),
+    ...(updatedDossierSignalSlugs.length > 0
+      ? { updatedDossierSignalSlugs }
       : {}),
   });
 

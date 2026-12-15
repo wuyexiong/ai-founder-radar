@@ -37,6 +37,7 @@ const twitterImageUrl = toAbsoluteMetaUrl(
   seo.twitter.images[0],
   seo.metadataBase
 );
+const llmsIndexHref = new URL(`/${locale}/llms.txt`, seo.metadataBase).toString();
 
 const SAFE_GA_ID_RE = /^[A-Za-z0-9-]+$/;
 const SAFE_CLARITY_ID_RE = /^[A-Za-z0-9]+$/;
@@ -134,13 +135,53 @@ const posthogInitHtml = posthogKey
         <link rel="alternate" type={mimeType} href={href} />
       ))
     }
+    <link
+      rel="alternate"
+      type="text/plain"
+      title="AI Founder Radar llms.txt"
+      href={llmsIndexHref}
+    />
 
     <meta property="og:title" content={seo.openGraph.title} />
     <meta property="og:description" content={seo.openGraph.description} />
     <meta property="og:url" content={seo.openGraph.url} />
     <meta property="og:site_name" content={seo.openGraph.siteName} />
     <meta property="og:locale" content={seo.openGraph.locale} />
+    {
+      seo.openGraph.alternateLocales?.map((altLocale) => (
+        <meta property="og:locale:alternate" content={altLocale} />
+      ))
+    }
     <meta property="og:type" content={seo.openGraph.type} />
+    {
+      seo.openGraph.article?.publishedTime && (
+        <meta
+          property="article:published_time"
+          content={seo.openGraph.article.publishedTime}
+        />
+      )
+    }
+    {
+      seo.openGraph.article?.modifiedTime && (
+        <meta
+          property="article:modified_time"
+          content={seo.openGraph.article.modifiedTime}
+        />
+      )
+    }
+    {
+      seo.openGraph.article?.section && (
+        <meta
+          property="article:section"
+          content={seo.openGraph.article.section}
+        />
+      )
+    }
+    {
+      seo.openGraph.article?.tags?.map((tag) => (
+        <meta property="article:tag" content={tag} />
+      ))
+    }
     {
       ogImage && ogImageUrl && (
         <>

@@ -2,7 +2,9 @@ import type { APIRoute } from "astro";
 import prerenderSnapshot from "virtual:afr-build-snapshot";
 import { getSiteUrl } from "@/i18n/config";
 import {
+  getSnapshotDossierMetaById,
   getSnapshotRecentFeedData,
+  getSnapshotWeeklyReportSummaries,
   setInjectedBuildSnapshot,
 } from "@/lib/build-snapshot";
 import { buildLlmsFullTxt } from "@/lib/feeds";
@@ -21,6 +23,8 @@ export const GET: APIRoute = async () => {
     overview: data.overview,
     items: data.items,
     hubDirectory: data.hubDirectory,
+    weeklyReports: getSnapshotWeeklyReportSummaries(),
+    dossierMetaById: getSnapshotDossierMetaById(),
   });
 
   return new Response(body, {

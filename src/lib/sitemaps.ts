@@ -1,4 +1,8 @@
-import type { D1Executor } from "@/db/d1";
+import {
+  hasD1Configured,
+  resolveD1Executor,
+  type D1Executor,
+} from "@/db/d1";
 import { getSiteUrl, HREFLANG_MAP, LOCALES } from "@/i18n/config";
 import { escapeXml } from "@/lib/feeds";
 import {
@@ -51,10 +55,47 @@ export interface SitemapQueryContext {
   env?: Record<string, unknown> | null;
 }
 
-function parseSafeLastMod(dateKey: string | undefined, fallback: Date): Date {
-  if (!dateKey) return fallback;
-  const parsed = new Date(`${dateKey}T00:00:00Z`);
+function parseSafeLastMod(dateOrIso: string | undefined, fallback: Date): Date {
+  if (!dateOrIso) return fallback;
+  const trimmed = dateOrIso.trim();
+  if (!trimmed) return fallback;
+  const parsed = trimmed.includes("T")
+    ? new Date(trimmed)
+    : new Date(`${trimmed}T00:00:00Z`);
   return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+}
+
+async function queryWeeklyReportSummariesFromD1(
+  ctx?: SitemapQueryContext
+): Promise<SitemapWeeklyReportDescriptor[]> {
+  const d1 =
+    ctx?.d1 !== undefined ? ctx.d1 : resolveD1Executor(ctx?.env);
+  if (!d1 || (ctx?.d1 === undefined && !hasD1Configured(ctx?.env))) {
+    return [];
+  }
+  try {
+    const res = await d1.query<{
+      week_key: string;
+      start_date: string;
+      end_date: string;
+      updated_at: string;
+    }>(
+      `SELECT week_key, start_date, end_date, updated_at
+       FROM weekly_revenue_reports
+       ORDER BY week_key DESC
+       LIMIT 56`
+    );
+    return res.results
+      .map((r) => ({
+        weekKey: String(r.week_key ?? "").trim(),
+        startDate: String(r.start_date ?? "").trim(),
+        endDate: String(r.end_date ?? "").trim(),
+        ...(r.updated_at ? { updatedAt: String(r.updated_at).trim() } : {}),
+      }))
+      .filter((r) => Boolean(r.weekKey && r.startDate && r.endDate));
+  } catch {
+    return [];
+  }
 }
 
 function buildCoreEntries(siteUrl: string, latestMod: Date): SitemapEntry[] {
@@ -206,7 +247,12 @@ function buildSignalSliceEntries(
         `${siteUrl}/${loc}/signal/${encodedSlug}`;
     }
     sigAlternates["x-default"] = `${siteUrl}/en/signal/${encodedSlug}`;
-    const lastMod = parseSafeLastMod(sig.dateKey, fallbackNow);
+    const dateMod = parseSafeLastMod(sig.dateKey, fallbackNow);
+    const updatedMod = sig.updatedAt
+      ? parseSafeLastMod(sig.updatedAt, dateMod)
+      : dateMod;
+    const lastMod =
+      updatedMod.getTime() > dateMod.getTime() ? updatedMod : dateMod;
     const priority =
       sig.score >= 8.5 ? 0.86 : sig.score >= 7.5 ? 0.82 : 0.76;
 
@@ -425,10 +471,11 @@ export async function listSitemapShardsWithStatus(
 ): Promise<{ shards: SitemapShardDescriptor[]; degraded: boolean }> {
   const corpusSnapshot = await getCorpusRuntimeSnapshot(ctx);
   const repoCtx: RepoQueryContext = { ...ctx, corpusSnapshot };
-  const [datesRes, hubRes, shardSummaryRes] = await Promise.all([
+  const [datesRes, hubRes, shardSummaryRes, weeklyReports] = await Promise.all([
     getAllAvailableDatesWithStatus(repoCtx),
     getSeoHubIndexWithStatus(repoCtx),
     getIndexableSignalShardSummaryWithStatus(SIGNAL_SITEMAP_SHARD_SIZE, repoCtx),
+    queryWeeklyReportSummariesFromD1(ctx),
   ]);
   const dates = datesRes.data;
   const hubIndex = hubRes.data;
@@ -442,6 +489,7 @@ export async function listSitemapShardsWithStatus(
         dates,
         hubIndex,
         shardSummary,
+        weeklyReports,
       }),
       degraded,
     };
@@ -458,6 +506,7 @@ export async function listSitemapShardsWithStatus(
       dates,
       hubIndex,
       indexableSignals: indexedSignals,
+      weeklyReports,
     }),
     degraded,
   };
@@ -482,6 +531,17 @@ export async function buildSitemapShardEntriesWithStatus(
     return {
       entries: buildCoreEntries(siteUrl, parseSafeLastMod(datesRes.data[0], now)),
       degraded: datesRes.degraded,
+    };
+  }
+
+  if (shardId === "reports") {
+    const weeklyReports = await queryWeeklyReportSummariesFromD1(ctx);
+    if (weeklyReports.length === 0) {
+      return { entries: null, degraded: false };
+    }
+    return {
+      entries: buildWeeklyReportEntries(siteUrl, weeklyReports, now),
+      degraded: false,
     };
   }
 

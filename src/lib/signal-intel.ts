@@ -643,9 +643,16 @@ export function buildEnrichedSignalFaqEntries(
   // covering profitability/revenue, user scale & tech stack, and risks/replication.
   if (dossier?.source === "llm") {
     const c = dossier.content;
+    const mvpWeeks = dossier.metrics.mvpWeeks;
     const benchNoteZh = benchmark
       ? `在「${primaryNiche}」赛道 ${benchmark.peerCount} 例样本中（均分 ${benchmark.peerAvgScore.toFixed(1)}），评分 ${scoreStr}/10（全库前 ${benchmark.topPercentile}%）。`
       : `商业评分 ${scoreStr}/10。`;
+    const benchNoteZhTw = benchmark
+      ? `在「${primaryNiche}」賽道 ${benchmark.peerCount} 例樣本中（均分 ${benchmark.peerAvgScore.toFixed(1)}），評分 ${scoreStr}/10（全庫前 ${benchmark.topPercentile}%）。`
+      : `商業評分 ${scoreStr}/10。`;
+    const benchNoteJa = benchmark
+      ? `「${primaryNiche}」領域の${benchmark.peerCount}件（平均スコア${benchmark.peerAvgScore.toFixed(1)}）中で${scoreStr}/10（全体上位${benchmark.topPercentile}%）と評価されています。`
+      : `商用スコアは${scoreStr}/10です。`;
     const benchNoteEn = benchmark
       ? `Across ${benchmark.peerCount} tracked ${primaryNiche} peers (avg ${benchmark.peerAvgScore.toFixed(1)}/10), it scores ${scoreStr}/10 (Top ${benchmark.topPercentile}%).`
       : `Editorial viability score: ${scoreStr}/10.`;
@@ -658,7 +665,7 @@ export function buildEnrichedSignalFaqEntries(
         },
         {
           question: `「${entityName}」的用户规模与底层技术栈情况如何？`,
-          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis} 单人最小可行版本（MVP）预计周期：${mvpWeeks}。`,
         },
         {
           question: `独立开发者基于「${entityName}」复刻有哪些差异化切口与核心风险？`,
@@ -670,11 +677,11 @@ export function buildEnrichedSignalFaqEntries(
       return [
         {
           question: `「${entityName}」獲利了嗎？真實營收數據與定價結構如何？`,
-          answer: `${c.profitabilityVerdict} ${c.revenueAndPricing}`,
+          answer: `${c.profitabilityVerdict} ${c.revenueAndPricing} ${benchNoteZhTw}`,
         },
         {
           question: `「${entityName}」的用戶規模與底層技術棧情況如何？`,
-          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis} 單人最小可行版本（MVP）預計週期：${mvpWeeks}。`,
         },
         {
           question: `獨立開發者基於「${entityName}」復刻有哪些差異化切角與核心風險？`,
@@ -686,11 +693,11 @@ export function buildEnrichedSignalFaqEntries(
       return [
         {
           question: `「${entityName}」は収益化できていますか？売上データと価格設計は？`,
-          answer: `${c.profitabilityVerdict} ${c.revenueAndPricing}`,
+          answer: `${c.profitabilityVerdict} ${c.revenueAndPricing} ${benchNoteJa}`,
         },
         {
           question: `「${entityName}」のユーザー規模と技術スタック構成は？`,
-          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+          answer: `${c.userScaleAndTraction} ${c.techStackAnalysis} ソロ開発での最小MVP目安は${mvpWeeks}です。`,
         },
         {
           question: `個人開発者が「${entityName}」を応用する際の差別化ポイントとリスクは？`,
@@ -705,7 +712,7 @@ export function buildEnrichedSignalFaqEntries(
       },
       {
         question: `How many users does ${entityName} have, and what tech stack powers it?`,
-        answer: `${c.userScaleAndTraction} ${c.techStackAnalysis}`,
+        answer: `${c.userScaleAndTraction} ${c.techStackAnalysis} Estimated solo MVP build window: ${mvpWeeks}.`,
       },
       {
         question: `What are the top differentiation angles and builder risks for replicating ${entityName}?`,

@@ -144,29 +144,65 @@ export function collectStaticCutoverPurgePaths(): string[] {
 }
 
 /**
- * Static hot-page & doc paths purged on web-only code deploys (`deploy-web.yml`),
- * ensuring outer CDN nodes immediately serve updated Astro SSG HTML & asset hashes.
+ * Static hot-page, doc, sitemap, and GEO feed paths purged on web-only code deploys (`deploy-web.yml`),
+ * ensuring outer CDN nodes immediately serve updated Astro SSG HTML, asset hashes, sitemaps & llms*.txt.
  */
 export function collectWebDeployStaticPurgePaths(): string[] {
   const paths = new Set<string>(collectStaticCutoverPurgePaths());
+  paths.add("/sitemap.xml");
+  paths.add("/llms.txt");
+  paths.add("/llms-full.txt");
   for (const loc of LOCALES) {
     paths.add(`/${loc}/about`);
     paths.add(`/${loc}/privacy`);
     paths.add(`/${loc}/submit`);
     paths.add(`/${loc}/reports/weekly-revenue`);
     paths.add(`/${loc}/reports/weekly-revenue.md`);
+    paths.add(`/${loc}/llms.txt`);
+    paths.add(`/${loc}/llms-full.txt`);
+    paths.add(`/${loc}/feed.xml`);
   }
   return Array.from(paths);
 }
 
 /**
+ * Expands canonical signal slugs into 4-locale HTML + explicit `.md` Twin paths
+ * for targeted Cloudflare Zone Purge after web deploys or dossier updates.
+ */
+export function collectSignalDetailPurgePaths(
+  signalSlugs: readonly string[],
+  maxSignals = 30
+): string[] {
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  const cap = Math.max(0, Math.floor(maxSignals));
+
+  for (const raw of signalSlugs) {
+    if (seen.size >= cap) break;
+    const clean = raw.trim().replace(/^\/+|\/+$/g, "");
+    if (!clean || !/sig-[a-zA-Z0-9_-]{2,80}$/.test(clean)) continue;
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    const encoded = encodeURIComponent(clean);
+    for (const loc of LOCALES) {
+      paths.push(`/${loc}/signal/${encoded}`);
+      paths.push(`/${loc}/signal/${encoded}.md`);
+    }
+  }
+
+  return paths;
+}
+
+/**
  * IndexNow search engine notification list:
- * Retains 4 localized SSG homepages, today's archive, touched Topic/Source Hubs, and top signal details.
+ * Retains 4 localized SSG homepages, today's archive, touched Topic/Source Hubs,
+ * newly published weekly reports, top daily signals, and newly enriched dossier signals.
  */
 export function buildIndexNowUrlList(params: {
   siteUrl: string;
   dateKey: string;
   weeklyReportKeys?: readonly string[];
+  extraSignalSlugs?: readonly string[];
   items?: ReadonlyArray<
     TopicMatchCandidate & {
       id?: string;
@@ -183,7 +219,10 @@ export function buildIndexNowUrlList(params: {
   const matchedSources = new Set<SourcePlatform>();
   const signalSlugs = new Set<string>();
 
-  for (const item of params.items ?? []) {
+  const sortedItems = [...(params.items ?? [])].sort(
+    (a, b) => (b.score ?? 0) - (a.score ?? 0)
+  );
+  for (const item of sortedItems) {
     if (isValidSourcePlatform(item.sourcePlatform)) {
       matchedSources.add(item.sourcePlatform);
     }
@@ -193,7 +232,7 @@ export function buildIndexNowUrlList(params: {
     if (
       item.id &&
       /^sig-[a-zA-Z0-9_-]{2,80}$/.test(item.id) &&
-      (item.score === undefined || item.score >= 7.5) &&
+      (item.score === undefined || item.score >= 6.8) &&
       signalSlugs.size < 30
     ) {
       const seoSlug = buildSignalSeoSlug({
@@ -205,6 +244,14 @@ export function buildIndexNowUrlList(params: {
           item.translations?.en?.metricsBadge ?? item.metricsBadge,
       });
       signalSlugs.add(seoSlug);
+    }
+  }
+
+  for (const extra of params.extraSignalSlugs ?? []) {
+    if (signalSlugs.size >= 45) break;
+    const clean = extra.trim();
+    if (clean && /sig-[a-zA-Z0-9_-]{2,80}$/.test(clean)) {
+      signalSlugs.add(clean);
     }
   }
 
@@ -313,6 +360,13 @@ export function buildEdgeWarmupUrls(
     for (const loc of ["zh-TW", "ja"] as const) {
       for (const sigSlug of slugs) {
         addUrl(`${base}/${loc}/signal/${encodeURIComponent(sigSlug)}`);
+      }
+    }
+    // Also warm top 10 explicit Markdown Twins (.md) for EN & ZH so AI agents hit warm PoP caches immediately
+    const topMdSlugs = slugs.slice(0, 10);
+    for (const loc of ["en", "zh"] as const) {
+      for (const sigSlug of topMdSlugs) {
+        addUrl(`${base}/${loc}/signal/${encodeURIComponent(sigSlug)}.md`);
       }
     }
   }

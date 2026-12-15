@@ -70,14 +70,16 @@ async function handleLlmsTxt(
   const siteUrl = getSiteUrl(env);
   const corpusSnapshot = await getCorpusRuntimeSnapshot({ env });
   const ctx = { env, corpusSnapshot };
-  const [hubRes, datesRes] = await Promise.all([
+  const [hubRes, datesRes, recent] = await Promise.all([
     getSeoHubIndexWithStatus(ctx),
     getAllAvailableDatesWithStatus(ctx),
+    getRecentLocalizedSignals(locale ?? "en", 24, ctx),
   ]);
   const body = buildLlmsTxt({
     siteUrl,
     hubDirectory: hubRes.data,
     availableDates: datesRes.data,
+    featuredSignals: recent.items,
     ...(locale ? { locale } : {}),
   });
   return textResponse(
@@ -85,7 +87,7 @@ async function handleLlmsTxt(
     "text/plain; charset=utf-8",
     CACHE_12_HOURS_HEADER,
     isHead,
-    hubRes.degraded || datesRes.degraded
+    hubRes.degraded || datesRes.degraded || recent.degraded
   );
 }
 

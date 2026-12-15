@@ -22,6 +22,8 @@ export interface SignalDetailV2Copy {
   secTechStack: string;
   secOpportunities: string;
   secRisks: string;
+  secValidationChecklist: string;
+  dossierUpdatedLabel: (dateStr: string) => string;
   confirmedStackLabel: string;
   recommendedStackLabel: string;
   undisclosedStackNote: string;
@@ -62,6 +64,8 @@ const EN_COPY: SignalDetailV2Copy = {
   secTechStack: "Tech Stack & Solo Architecture",
   secOpportunities: "Differentiation Angles",
   secRisks: "Key Risks & Red Flags",
+  secValidationChecklist: "72-Hour Pre-Code Validation Checklist",
+  dossierUpdatedLabel: (d) => `Verified ${d}`,
   confirmedStackLabel: "Observed",
   recommendedStackLabel: "Lean Solo Stack",
   undisclosedStackNote: "Not disclosed in source",
@@ -112,6 +116,8 @@ const ZH_COPY: SignalDetailV2Copy = {
   secTechStack: "技术栈与一人公司架构",
   secOpportunities: "可切入的差异化方向",
   secRisks: "需要注意的风险红旗",
+  secValidationChecklist: "写代码前 72 小时验证清单",
+  dossierUpdatedLabel: (d) => `核验于 ${d}`,
   confirmedStackLabel: "已披露技术",
   recommendedStackLabel: "推荐单人复刻栈",
   undisclosedStackNote: "原帖未披露",
@@ -162,6 +168,8 @@ const ZH_TW_COPY: SignalDetailV2Copy = {
   secTechStack: "技術棧與一人公司架構",
   secOpportunities: "可切入的差異化方向",
   secRisks: "需要注意的風險紅旗",
+  secValidationChecklist: "寫程式前 72 小時驗證清單",
+  dossierUpdatedLabel: (d) => `核驗於 ${d}`,
   confirmedStackLabel: "已披露技術",
   recommendedStackLabel: "推薦單人復刻棧",
   undisclosedStackNote: "原帖未披露",
@@ -212,6 +220,8 @@ const JA_COPY: SignalDetailV2Copy = {
   secTechStack: "技術スタック＆ソロ開発構成",
   secOpportunities: "差別化の切り口",
   secRisks: "リスク・注意点",
+  secValidationChecklist: "開発前72時間の検証チェックリスト",
+  dossierUpdatedLabel: (d) => `${d} 検証`,
   confirmedStackLabel: "確認済み技術",
   recommendedStackLabel: "推奨ソロ構成",
   undisclosedStackNote: "元記事に明記なし",

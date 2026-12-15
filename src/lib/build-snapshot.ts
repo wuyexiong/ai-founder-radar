@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { getDictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/i18n/config";
+import type { LlmsDossierSummary } from "@/lib/feeds";
 import {
   getLocalDataset,
   getLocalRawRecords,
@@ -68,6 +69,7 @@ export interface SyncOutcomeFile {
   updatedAt: string | null;
   staticDeployedAt: string | null;
   newlyGeneratedWeeklyReports?: string[];
+  updatedDossierSignalSlugs?: string[];
 }
 
 export interface InProgressWeekSummary {
@@ -104,6 +106,7 @@ export interface BuildSnapshotData {
   sourceItemIds: Partial<Record<SourcePlatform, string[]>>;
   weeklyReports?: StoredWeeklyRevenueReport[];
   inProgressWeek?: InProgressWeekSummary | null;
+  dossierMetaById?: Record<string, LlmsDossierSummary>;
   signalsById: Record<string, RawSignalRecord>;
 }
 
@@ -202,23 +205,48 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
     .slice(0, 50);
   recentSlice.forEach(remember);
 
+  const dossierMetaById: Record<string, LlmsDossierSummary> = {};
+  if (localDataset.dossiers) {
+    for (const [signalId, entry] of Object.entries(localDataset.dossiers)) {
+      if (!entry?.metrics) continue;
+      dossierMetaById[signalId] = {
+        profitabilityStatus: entry.metrics.profitabilityStatus,
+        ...(entry.metrics.pricingSummary
+          ? { pricingSummary: entry.metrics.pricingSummary }
+          : {}),
+        ...(entry.metrics.userScaleCompact
+          ? { userScaleCompact: entry.metrics.userScaleCompact }
+          : {}),
+        techStackConfirmed: Array.isArray(entry.metrics.techStackConfirmed)
+          ? entry.metrics.techStackConfirmed.slice(0, 5)
+          : [],
+        mvpWeeks: entry.metrics.mvpWeeks,
+        ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+      };
+    }
+  }
+
   const indexableSignals: IndexableSignalEntry[] = localRecords
     .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 6.3)
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
     .slice(0, SITEMAP_SIGNALS_LIMIT)
-    .map((rec) => ({
-      id: rec.id,
-      slug:
-        rec.seoSlug?.trim() ||
-        buildSignalSeoSlug({
-          id: rec.id,
-          enTitle: rec.translations?.en?.title,
-          titleOrig: rec.titleOrig,
-          metricsBadge: rec.translations?.en?.metricsBadge ?? rec.metricsBadge,
-        }),
-      dateKey: rec.dateKey,
-      score: rec.score,
-    }));
+    .map((rec) => {
+      const dossierUpdatedAt = dossierMetaById[rec.id]?.updatedAt;
+      return {
+        id: rec.id,
+        slug:
+          rec.seoSlug?.trim() ||
+          buildSignalSeoSlug({
+            id: rec.id,
+            enTitle: rec.translations?.en?.title,
+            titleOrig: rec.titleOrig,
+            metricsBadge: rec.translations?.en?.metricsBadge ?? rec.metricsBadge,
+          }),
+        dateKey: rec.dateKey,
+        score: rec.score,
+        ...(dossierUpdatedAt ? { updatedAt: dossierUpdatedAt } : {}),
+      };
+    });
 
   const weeklyReports: StoredWeeklyRevenueReport[] = [];
   const latestWeekInfo = getIsoWeekInfo(activeDate);
@@ -281,6 +309,7 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
     sourceItemIds,
     weeklyReports,
     inProgressWeek: null,
+    ...(Object.keys(dossierMetaById).length > 0 ? { dossierMetaById } : {}),
     signalsById,
   };
 }
@@ -512,6 +541,11 @@ export function getSnapshotAvailableWeeks(): string[] {
 export function getSnapshotInProgressWeek(): InProgressWeekSummary | null {
   const snap = loadBuildSnapshot();
   return snap.inProgressWeek ?? null;
+}
+
+export function getSnapshotDossierMetaById(): Record<string, LlmsDossierSummary> {
+  const snap = loadBuildSnapshot();
+  return snap.dossierMetaById ?? {};
 }
 
 export function getSnapshotWeeklyReport(

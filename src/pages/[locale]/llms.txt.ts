@@ -27,12 +27,13 @@ export const GET: APIRoute = async ({ params }) => {
   setInjectedBuildSnapshot(prerenderSnapshot);
   const env = await resolveAstroServerEnv();
   const siteUrl = getSiteUrl(env);
-  const data = getSnapshotRecentFeedData(locale, 1);
+  const data = getSnapshotRecentFeedData(locale, 30);
   const body = buildLlmsTxt({
     siteUrl,
     hubDirectory: data.hubDirectory,
     availableDates: data.availableDates,
     weeklyReports: getSnapshotWeeklyReportSummaries(),
+    featuredSignals: data.items,
     locale,
   });
 

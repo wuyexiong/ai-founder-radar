@@ -2346,6 +2346,8 @@ export interface IndexableSignalEntry {
   slug: string;
   dateKey: string;
   score: number;
+  /** Optional UTC ISO-8601 timestamp from `signal_dossiers.updated_at` when a deep dossier was distilled/updated. */
+  updatedAt?: string;
 }
 
 export interface StoredSignalDossierPayload {

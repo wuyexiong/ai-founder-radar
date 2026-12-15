@@ -43,6 +43,7 @@ import { sendOpsAlert } from "@/lib/ops-alert";
 import { readBoundedJsonBody } from "@/lib/rate-limit";
 import {
   collectDynamicRevalidatePaths,
+  collectSignalDetailPurgePaths,
   isAuthorizedRevalidateToken,
   SIGNALS_CORPUS_CACHE_TAG,
 } from "@/lib/revalidate";
@@ -1319,14 +1320,20 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       Number.isFinite(body.signalShardCount)
         ? body.signalShardCount
         : undefined;
+    const signalSlugs = Array.isArray(body.signalSlugs)
+      ? (body.signalSlugs as unknown[]).filter(
+          (v): v is string => typeof v === "string"
+        )
+      : [];
 
-    const dynamicPaths = collectDynamicRevalidatePaths(
-      dateKey,
-      previousDateKey,
-      {
-        dateKeys: targetedDateKeys,
-        signalShardCount,
-      }
+    const dynamicPaths = Array.from(
+      new Set([
+        ...collectDynamicRevalidatePaths(dateKey, previousDateKey, {
+          dateKeys: targetedDateKeys,
+          signalShardCount,
+        }),
+        ...collectSignalDetailPurgePaths(signalSlugs, 3),
+      ])
     );
 
     clearSignalsRepoMemoryCache();
