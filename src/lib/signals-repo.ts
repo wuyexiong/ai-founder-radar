@@ -158,6 +158,7 @@ interface RawDailyOverviewRecord {
   estimatedReadMinutes: number;
   summaryNote: string;
   summaryTranslations?: SummaryTranslations | null;
+  updatedAt?: string;
 }
 
 export const ARCHIVE_DATES_LIMIT = 365;
@@ -1171,9 +1172,14 @@ interface D1DailyOverviewRow {
   estimated_read_minutes: number;
   summary_note: string;
   summary_translations_json: string;
+  updated_at?: string | null;
 }
 
 function mapD1OverviewRow(row: D1DailyOverviewRow): RawDailyOverviewRecord {
+  const updatedAt =
+    typeof row.updated_at === "string" && row.updated_at.trim()
+      ? row.updated_at.trim()
+      : undefined;
   return {
     dateKey: String(row.date_key),
     scannedCount: Number(row.scanned_count ?? 0),
@@ -1184,6 +1190,7 @@ function mapD1OverviewRow(row: D1DailyOverviewRow): RawDailyOverviewRecord {
       row.summary_translations_json,
       {}
     ),
+    ...(updatedAt ? { updatedAt } : {}),
   };
 }
 
@@ -1246,7 +1253,7 @@ export async function getLatestDailyOverviewWithStatus(
         try {
           const row = await d1.first<D1DailyOverviewRow>(
             `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
-                    summary_note, summary_translations_json
+                    summary_note, summary_translations_json, updated_at
              FROM daily_stats
              ORDER BY date_key DESC
              LIMIT 1`
@@ -1258,6 +1265,10 @@ export async function getLatestDailyOverviewWithStatus(
       }
       const { getLocalDataset } = await loadLocalFallbackModule();
       const fallback = getLocalDataset().overviews[0];
+      const fallbackUpdatedAt =
+        fallback?.updatedAt ||
+        getLocalDataset().items.find((it) => it.dateKey === fallback?.dateKey)
+          ?.publishedAt;
       return {
         raw: {
           dateKey: fallback?.dateKey ?? "2026-11-23",
@@ -1266,6 +1277,7 @@ export async function getLatestDailyOverviewWithStatus(
           estimatedReadMinutes: fallback?.estimatedReadMinutes ?? 5,
           summaryNote: fallback?.summaryNote ?? "",
           summaryTranslations: fallback?.summaryTranslations,
+          ...(fallbackUpdatedAt ? { updatedAt: fallbackUpdatedAt } : {}),
         },
         degraded: d1Configured,
       };
@@ -1287,6 +1299,7 @@ export async function getLatestDailyOverviewWithStatus(
         locale,
         raw.selectedCount
       ),
+      ...(raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
     },
     degraded,
   };
@@ -1439,6 +1452,9 @@ async function buildLocalRadarFallbackPayload(
     ? selectWeeklyRevenueLeaders(localRecords, activeDate, locale)
     : undefined;
 
+  const fallbackUpdatedAt =
+    rawOverview?.updatedAt || dayRecs[0]?.publishedAt || undefined;
+
   return {
     locale,
     storageMode: "local-fallback",
@@ -1456,6 +1472,7 @@ async function buildLocalRadarFallbackPayload(
         locale,
         rawOverview?.selectedCount ?? items.length
       ),
+      ...(fallbackUpdatedAt ? { updatedAt: fallbackUpdatedAt } : {}),
     },
     items,
     ...(weeklyRevenueLeaders ? { weeklyRevenueLeaders } : {}),
@@ -1493,7 +1510,7 @@ export async function resolveDailyArchivePayload(
       }> = [
         {
           sql: `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
-                       summary_note, summary_translations_json
+                       summary_note, summary_translations_json, updated_at
                 FROM daily_stats
                 WHERE date_key = ?1
                 LIMIT 1`,
@@ -1594,6 +1611,9 @@ export async function resolveDailyArchivePayload(
               locale,
               mappedOverview.selectedCount
             ),
+            ...(mappedOverview.updatedAt
+              ? { updatedAt: mappedOverview.updatedAt }
+              : {}),
           },
           items,
           tools: dict.sidebar.tools,
@@ -1652,7 +1672,7 @@ export async function getRadarPayload(
     try {
       const datesRes = await d1.query<D1DailyOverviewRow>(
         `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
-                summary_note, summary_translations_json
+                summary_note, summary_translations_json, updated_at
          FROM daily_stats
          ORDER BY date_key DESC
          LIMIT ?1`,
@@ -1776,6 +1796,9 @@ export async function getRadarPayload(
               locale,
               activeOverview.selectedCount
             ),
+            ...(activeOverview.updatedAt
+              ? { updatedAt: activeOverview.updatedAt }
+              : {}),
           },
           items: mappedItems,
           ...(weeklyRevenueLeaders ? { weeklyRevenueLeaders } : {}),
@@ -1813,6 +1836,7 @@ export function buildHubPayloadFromMatchedRecords(params: {
   description: string;
   matchedRecords: RawSignalRecord[];
   totalCorpusCount?: number;
+  overviewUpdatedAt?: string;
 }): RadarPagePayload {
   const {
     locale,
@@ -1861,6 +1885,9 @@ export function buildHubPayloadFromMatchedRecords(params: {
       selectedCount: items.length,
       estimatedReadMinutes: Math.max(2, Math.ceil(items.length / 3.5)),
       summaryNote: description,
+      ...(params.overviewUpdatedAt
+        ? { updatedAt: params.overviewUpdatedAt }
+        : {}),
     },
     items,
     tools: dict.sidebar.tools,
@@ -1896,7 +1923,7 @@ export async function getTopicHubPayload(
         Record<string, unknown>
       >([
         {
-          sql: `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
+          sql: `SELECT date_key, updated_at FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
           params: [ARCHIVE_DATES_LIMIT],
         },
         {
@@ -1918,6 +1945,9 @@ export async function getTopicHubPayload(
       const availableDates = (datesRes?.results ?? []).map((r) =>
         String((r as { date_key: string }).date_key)
       );
+      const latestUpdatedAt = (
+        datesRes?.results?.[0] as { updated_at?: string | null } | undefined
+      )?.updated_at;
       const hubDirectory =
         parseD1HubStatsRows(
           (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
@@ -1938,6 +1968,10 @@ export async function getTopicHubPayload(
         h1: copy.h1,
         description: copy.description,
         matchedRecords,
+        overviewUpdatedAt:
+          typeof latestUpdatedAt === "string" && latestUpdatedAt.trim()
+            ? latestUpdatedAt.trim()
+            : undefined,
       });
     } catch {
       // Fall through to local dataset
@@ -1946,11 +1980,14 @@ export async function getTopicHubPayload(
 
   const { getLocalDataset, getLocalRawRecords: loadRecords } =
     await loadLocalFallbackModule();
+  const localDataset = getLocalDataset();
   const localRecs = loadRecords();
+  const fallbackUpdatedAt =
+    localDataset.overviews[0]?.updatedAt || localRecs[0]?.publishedAt;
   return buildHubPayloadFromMatchedRecords({
     locale,
     storageMode: "local-fallback",
-    availableDates: getLocalDataset().overviews.map((o) => o.dateKey),
+    availableDates: localDataset.overviews.map((o) => o.dateKey),
     hubDirectory: aggregateHubDirectoryFromLocalRecords(localRecs),
     kind: "topic",
     slug,
@@ -1959,6 +1996,7 @@ export async function getTopicHubPayload(
     h1: copy.h1,
     description: copy.description,
     matchedRecords: localRecs.filter((r) => r.topics.includes(slug)),
+    overviewUpdatedAt: fallbackUpdatedAt,
   });
 }
 
@@ -1977,7 +2015,7 @@ export async function getSourceHubPayload(
         Record<string, unknown>
       >([
         {
-          sql: `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
+          sql: `SELECT date_key, updated_at FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
           params: [ARCHIVE_DATES_LIMIT],
         },
         {
@@ -1998,6 +2036,9 @@ export async function getSourceHubPayload(
       const availableDates = (datesRes?.results ?? []).map((r) =>
         String((r as { date_key: string }).date_key)
       );
+      const latestUpdatedAt = (
+        datesRes?.results?.[0] as { updated_at?: string | null } | undefined
+      )?.updated_at;
       const hubDirectory =
         parseD1HubStatsRows(
           (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
@@ -2018,6 +2059,10 @@ export async function getSourceHubPayload(
         h1: copy.h1,
         description: copy.description,
         matchedRecords,
+        overviewUpdatedAt:
+          typeof latestUpdatedAt === "string" && latestUpdatedAt.trim()
+            ? latestUpdatedAt.trim()
+            : undefined,
       });
     } catch {
       // Fall through to local dataset
@@ -2026,11 +2071,14 @@ export async function getSourceHubPayload(
 
   const { getLocalDataset, getLocalRawRecords: loadRecords } =
     await loadLocalFallbackModule();
+  const localDataset = getLocalDataset();
   const localRecs = loadRecords();
+  const fallbackUpdatedAt =
+    localDataset.overviews[0]?.updatedAt || localRecs[0]?.publishedAt;
   return buildHubPayloadFromMatchedRecords({
     locale,
     storageMode: "local-fallback",
-    availableDates: getLocalDataset().overviews.map((o) => o.dateKey),
+    availableDates: localDataset.overviews.map((o) => o.dateKey),
     hubDirectory: aggregateHubDirectoryFromLocalRecords(localRecs),
     kind: "source",
     slug: platform,
@@ -2039,6 +2087,7 @@ export async function getSourceHubPayload(
     h1: copy.h1,
     description: copy.description,
     matchedRecords: localRecs.filter((r) => r.sourcePlatform === platform),
+    overviewUpdatedAt: fallbackUpdatedAt,
   });
 }
 

@@ -143,7 +143,7 @@ export async function pullSnapshotFromD1(
   const [dailyRes, hubsRes] = await d1.batch<Record<string, unknown>>([
     {
       sql: `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
-                   summary_note, summary_translations_json
+                   summary_note, summary_translations_json, updated_at
             FROM daily_stats
             ORDER BY date_key DESC
             LIMIT ?1`,
@@ -482,6 +482,9 @@ export async function pullSnapshotFromD1(
         String(latestRow.summary_translations_json ?? "{}"),
         {}
       ),
+      ...(typeof latestRow.updated_at === "string" && latestRow.updated_at.trim()
+        ? { updatedAt: latestRow.updated_at.trim() }
+        : {}),
     },
     hubDirectory,
     homeItemIds,

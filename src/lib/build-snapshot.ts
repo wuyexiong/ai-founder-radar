@@ -85,6 +85,7 @@ export interface BuildSnapshotOverviewRaw {
   estimatedReadMinutes: number;
   summaryNote: string;
   summaryTranslations?: SummaryTranslations | null;
+  updatedAt?: string;
 }
 
 export interface BuildSnapshotData {
@@ -250,6 +251,9 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
     }
   }
 
+  const fallbackUpdatedAt =
+    rawOverview.updatedAt || homeBalanced[0]?.publishedAt || undefined;
+
   return {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -263,6 +267,7 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
       estimatedReadMinutes: rawOverview.estimatedReadMinutes,
       summaryNote: rawOverview.summaryNote,
       summaryTranslations: rawOverview.summaryTranslations,
+      ...(fallbackUpdatedAt ? { updatedAt: fallbackUpdatedAt } : {}),
     },
     hubDirectory: {
       topics: topicStats,
@@ -347,6 +352,7 @@ export function getSnapshotHomePayload(locale: Locale): RadarPagePayload {
         locale,
         snap.overview.selectedCount
       ),
+      ...(snap.overview.updatedAt ? { updatedAt: snap.overview.updatedAt } : {}),
     },
     items: homeRaw.map((r) => resolveLocalizedSignal(r, locale)),
     weeklyRevenueLeaders: weeklyRaw.map((r) =>
@@ -390,6 +396,7 @@ export function getSnapshotTopicHubPayload(
     description: copy.description,
     matchedRecords,
     totalCorpusCount: stat?.count,
+    overviewUpdatedAt: snap.overview.updatedAt,
   });
 }
 
@@ -429,6 +436,7 @@ export function getSnapshotSourceHubPayload(
     description: copy.description,
     matchedRecords,
     totalCorpusCount: stat?.count,
+    overviewUpdatedAt: snap.overview.updatedAt,
   });
 }
 
@@ -567,6 +575,7 @@ export function getSnapshotRecentFeedData(
         locale,
         snap.overview.selectedCount
       ),
+      ...(snap.overview.updatedAt ? { updatedAt: snap.overview.updatedAt } : {}),
     },
     items: recentRaw.map((r) => resolveLocalizedSignal(r, locale)),
   };

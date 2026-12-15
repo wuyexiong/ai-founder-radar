@@ -27,7 +27,10 @@ import {
   type RadarPagePayload,
   trimRadarPayloadForClient,
 } from "@/lib/signals-repo";
-import { cn } from "@/lib/utils";
+import {
+  buildSyncDisplayMeta,
+  SYNC_TIME_HYDRATE_SCRIPT,
+} from "@/lib/sync-time";
 
 interface Props {
   payload: RadarPagePayload;
@@ -82,7 +85,14 @@ const hubTableRows = hub
   : [];
 
 const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
-const showStorageBadge = storageMode === "d1" || isDev;
+const syncFallbackDate = hub ? (latestDate ?? activeDate) : activeDate;
+const syncDisplay = buildSyncDisplayMeta({
+  updatedAt: overview.updatedAt,
+  fallbackDateKey: syncFallbackDate,
+  locale,
+});
+const showRelativeSyncAge = !isArchiveRoute && Boolean(syncDisplay.iso);
+const showDevLocalBadge = storageMode !== "d1" && isDev;
 ---
 
 <BaseLayout locale={locale} seo={seo} jsonLd={jsonLd} env={env}>
@@ -171,24 +181,56 @@ const showStorageBadge = storageMode === "d1" || isDev;
           )
         }
 
-        {
-          showStorageBadge && (
-            <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] tabular-nums">
+          <span
+            data-sync-updated-pill="true"
+            title={syncDisplay.tooltip}
+            class="inline-flex items-center gap-1.5 rounded-md border border-emerald-200/80 bg-emerald-50/80 px-2 py-0.5 font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              class="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            <span class="font-semibold">{dict.overview.lastUpdatedLabel}</span>
+            <time
+              datetime={syncDisplay.iso ?? syncFallbackDate}
+              data-afr-sync-time={syncDisplay.iso ?? undefined}
+              data-afr-sync-locale={syncDisplay.iso ? locale : undefined}
+              data-afr-show-relative={showRelativeSyncAge ? "1" : "0"}
+              class="font-mono text-[11px]"
+            >
+              {syncDisplay.ssrText}
+            </time>
+            {showRelativeSyncAge && (
               <span
-                class={cn(
-                  "rounded px-2 py-0.5 text-[11px] font-medium",
-                  storageMode === "d1"
-                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
-                    : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-                )}
-              >
-                {storageMode === "d1"
-                  ? dict.overview.storageCloud
-                  : dict.overview.storageLocal}
-              </span>
-            </div>
-          )
-        }
+                data-afr-sync-rel="true"
+                class="hidden text-[11px] font-normal text-emerald-700/85 dark:text-emerald-300/85"
+              />
+            )}
+          </span>
+          <span
+            data-sync-cadence="true"
+            title={syncDisplay.tooltip}
+            class="text-[11px] text-slate-500 dark:text-slate-400"
+          >
+            {syncDisplay.cadenceLabel}
+          </span>
+          {showDevLocalBadge && (
+            <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+              {dict.overview.storageLocal}
+            </span>
+          )}
+        </div>
       </div>
     </div>
 
@@ -298,6 +340,7 @@ const showStorageBadge = storageMode === "d1" || isDev;
     </main>
 
     {showBackToTop && <BackToTopButton locale={locale} />}
+    {syncDisplay.iso && <script is:inline set:html={SYNC_TIME_HYDRATE_SCRIPT} />}
 
     <LazyFeedbackModal
       client:idle

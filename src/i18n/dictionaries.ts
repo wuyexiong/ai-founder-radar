@@ -23,6 +23,7 @@ export interface Dictionary {
     jumpToDate: string;
     backToLatestDate: string;
     archiveCount: (count: number) => string;
+    dailyScheduleNote: string;
     searchDesktop: string;
     searchMobile: string;
     saved: string;
@@ -37,6 +38,7 @@ export interface Dictionary {
     headingSrOnly: (date: string) => string;
     scannedSummary: (scanned: number, selected: number) => string;
     estReadTime: (mins: number) => string;
+    lastUpdatedLabel: string;
     storageCloud: string;
     storageLocal: string;
     editorialPrefix: string;
@@ -252,6 +254,7 @@ const EN_DICT: Dictionary = {
     jumpToDate: "Browse archive dates",
     backToLatestDate: "Jump to Latest",
     archiveCount: (count) => `${count} archived issues`,
+    dailyScheduleNote: "Auto-updated daily at 23:30 PT",
     searchDesktop: "Search niches, MRR, pain points... (⌘K)",
     searchMobile: "Search niches, MRR, pain points...",
     saved: "Saved",
@@ -268,6 +271,7 @@ const EN_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `Scanned ${scanned} raw posts · Curated ${selected} high-signal cards`,
     estReadTime: (mins) => `~${mins} min read`,
+    lastUpdatedLabel: "Last updated",
     storageCloud: "● Live Edge D1",
     storageLocal: "● Local Demo Mode (Configure .env.local for Cloud DB)",
     editorialPrefix: "Daily Pulse: ",
@@ -597,6 +601,7 @@ const ZH_DICT: Dictionary = {
     jumpToDate: "展开历史归档日期选择",
     backToLatestDate: "回到最新一期",
     archiveCount: (count) => `共收录 ${count} 期`,
+    dailyScheduleNote: "每日 14:30/15:30 自动更新（23:30 PT）",
     searchDesktop: "搜赛道、MRR、痛点... (⌘K)",
     searchMobile: "搜赛道、MRR、痛点关键词...",
     saved: "收藏",
@@ -613,6 +618,7 @@ const ZH_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `已扫描 ${scanned} 条海外一手信号 · 精选 ${selected} 条商业卡片`,
     estReadTime: (mins) => `预计 ${mins} 分钟刷完`,
+    lastUpdatedLabel: "最后更新",
     storageCloud: "● 云端 D1 实时库",
     storageLocal: "● 本地精选样本模式（配好 .env.local 自动切云端）",
     editorialPrefix: "今日风向速览：",
@@ -934,6 +940,7 @@ const ZH_TW_DICT: Dictionary = {
     jumpToDate: "展開歷史歸檔日期選擇",
     backToLatestDate: "回到最新一期",
     archiveCount: (count) => `共收錄 ${count} 期`,
+    dailyScheduleNote: "每日 14:30/15:30 自動更新（23:30 PT）",
     searchDesktop: "搜賽道、MRR、痛點... (⌘K)",
     searchMobile: "搜賽道、MRR、痛點關鍵字...",
     saved: "收藏",
@@ -950,6 +957,7 @@ const ZH_TW_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `已掃描 ${scanned} 則海外一手信號 · 精選 ${selected} 則商業卡片`,
     estReadTime: (mins) => `預計 ${mins} 分鐘讀完`,
+    lastUpdatedLabel: "最後更新",
     storageCloud: "● 雲端 D1 即時資料庫",
     storageLocal: "● 本機精選樣本模式（設定 .env.local 自動切換雲端）",
     editorialPrefix: "今日風向速覽：",
@@ -1271,6 +1279,7 @@ const JA_DICT: Dictionary = {
     jumpToDate: "アーカイブ日付を選択",
     backToLatestDate: "最新号へ戻る",
     archiveCount: (count) => `全 ${count} 号`,
+    dailyScheduleNote: "毎日 15:30/16:30 JST 自動更新（23:30 PT）",
     searchDesktop: "領域・MRR・課題を検索... (⌘K)",
     searchMobile: "領域・MRR・課題キーワードを検索...",
     saved: "保存済み",
@@ -1287,6 +1296,7 @@ const JA_DICT: Dictionary = {
     scannedSummary: (scanned, selected) =>
       `海外一次情報 ${scanned} 件をスキャン · ${selected} 件の厳選ビジネスカード`,
     estReadTime: (mins) => `約 ${mins} 分で読了`,
+    lastUpdatedLabel: "最終更新",
     storageCloud: "● クラウド D1 稼働中",
     storageLocal: "● ローカル厳選サンプル（.env.local 設定でクラウド接続）",
     editorialPrefix: "本日のトレンド総括：",

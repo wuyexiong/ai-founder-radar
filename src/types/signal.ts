@@ -90,6 +90,8 @@ export interface DailyOverview {
   estimatedReadMinutes: number;
   summaryNote: string;
   summaryTranslations?: SummaryTranslations;
+  /** UTC ISO-8601 timestamp when this daily issue's signals/summary last updated in D1 (`daily_stats.updated_at`). */
+  updatedAt?: string;
 }
 
 export interface IndieToolItem {

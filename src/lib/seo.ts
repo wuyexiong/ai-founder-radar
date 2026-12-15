@@ -246,6 +246,7 @@ export function buildRadarJsonLd({
           : dict.meta.siteTitle,
         description: overview.summaryNote || dict.meta.siteDescription,
         datePublished: dateKey,
+        ...(overview.updatedAt ? { dateModified: overview.updatedAt } : {}),
         inLanguage: HREFLANG_MAP[locale],
         isPartOf: { "@id": `${siteUrl}/#website` },
         mainEntity: {

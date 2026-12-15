@@ -54,6 +54,7 @@ export interface HeaderIslandCopy {
   backToLatestDate: string;
   archiveCountOne: string;
   archiveCountManyTpl: string;
+  dailyScheduleNote: string;
   searchDesktop: string;
   saved: string;
   toggleTheme: string;
@@ -237,6 +238,7 @@ export function buildHeaderIslandCopy(locale: Locale): HeaderIslandCopy {
     archiveCountManyTpl: dict.header
       .archiveCount(SENTINEL_A)
       .replaceAll(String(SENTINEL_A), "{0}"),
+    dailyScheduleNote: dict.header.dailyScheduleNote,
     searchDesktop: dict.header.searchDesktop,
     saved: dict.header.saved,
     toggleTheme: dict.header.toggleTheme,

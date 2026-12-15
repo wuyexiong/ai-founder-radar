@@ -451,20 +451,25 @@ export function HeaderControls({
               !datePickerOpen && "hidden"
             )}
           >
-            <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-100 pb-2 text-xs dark:border-slate-800">
-              <span className="font-semibold text-slate-600 tabular-nums dark:text-slate-300">
-                {availableDates.length === 1
-                  ? copy.archiveCountOne
-                  : formatTpl(copy.archiveCountManyTpl, availableDates.length)}
-              </span>
-              {latestDate && activeDate !== latestDate && (
-                <a
-                  href={`/${locale}`}
-                  className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
-                >
-                  {copy.backToLatestDate}
-                </a>
-              )}
+            <div className="mb-2.5 border-b border-slate-100 pb-2 text-xs dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-600 tabular-nums dark:text-slate-300">
+                  {availableDates.length === 1
+                    ? copy.archiveCountOne
+                    : formatTpl(copy.archiveCountManyTpl, availableDates.length)}
+                </span>
+                {latestDate && activeDate !== latestDate && (
+                  <a
+                    href={`/${locale}`}
+                    className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+                  >
+                    {copy.backToLatestDate}
+                  </a>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                {copy.dailyScheduleNote}
+              </p>
             </div>
 
             <div className="thin-scrollbar max-h-64 space-y-3 overflow-y-auto pr-1">
