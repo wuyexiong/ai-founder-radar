@@ -1555,7 +1555,8 @@ async function main() {
       process.env.SKIP_DOSSIER_SYNC?.trim().toLowerCase() === "true" ||
       process.env.SKIP_DOSSIER_SYNC?.trim() === "1";
     if (!skipDossierSync && newlyDistilledDossierContexts.length > 0) {
-      const dossierCandidates = [...newlyDistilledDossierContexts]
+      const dossierCandidates = newlyDistilledDossierContexts
+        .filter((c) => c.item.score >= 7.5)
         .sort((a, b) => b.item.score - a.item.score)
         .slice(0, 25);
       const generatedDossiers: SignalDossierRecord[] = [];
