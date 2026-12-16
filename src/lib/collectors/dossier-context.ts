@@ -123,6 +123,9 @@ async function readResponseTextLimited(
       total += chunk.byteLength;
       text += decoder.decode(chunk, { stream: total < maxBytes });
     }
+  } catch {
+    // Mid-stream abort/timeout (e.g. AbortSignal.timeout firing after headers arrived):
+    // gracefully return any partial text already decoded instead of throwing.
   } finally {
     await reader.cancel().catch(() => undefined);
   }
@@ -333,39 +336,43 @@ export async function fetchOfflineDossierEvidence(
     if (!candidateProductUrl) {
       return { observedTechStack: [], contextSnippet: "" };
     }
-    const res = await fetchSafeWithRedirects(
-      candidateProductUrl,
-      { Accept: "text/html,application/xhtml+xml" },
-      4500
-    );
-    if (!res || !res.ok) {
-      await res?.body?.cancel().catch(() => undefined);
-      return { observedTechStack: [], contextSnippet: "" };
-    }
-    const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
-    if (
-      ctype &&
-      !ctype.includes("text/html") &&
-      !ctype.includes("application/xhtml+xml")
-    ) {
-      await res.body?.cancel().catch(() => undefined);
-      return { observedTechStack: [], contextSnippet: "" };
-    }
-
-    const html = await readResponseTextLimited(res, 64_000);
-    const detected: string[] = [];
-    for (const rule of FINGERPRINT_RULES) {
-      const hitHeader = rule.headerCheck ? rule.headerCheck(res.headers) : false;
-      const hitHtml = rule.htmlPattern ? rule.htmlPattern.test(html) : false;
-      if (hitHeader || hitHtml) {
-        detected.push(rule.label);
+    try {
+      const res = await fetchSafeWithRedirects(
+        candidateProductUrl,
+        { Accept: "text/html,application/xhtml+xml" },
+        4500
+      );
+      if (!res || !res.ok) {
+        await res?.body?.cancel().catch(() => undefined);
+        return { observedTechStack: [], contextSnippet: "" };
       }
-    }
+      const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (
+        ctype &&
+        !ctype.includes("text/html") &&
+        !ctype.includes("application/xhtml+xml")
+      ) {
+        await res.body?.cancel().catch(() => undefined);
+        return { observedTechStack: [], contextSnippet: "" };
+      }
 
-    return {
-      observedTechStack: Array.from(new Set(detected)).slice(0, 6),
-      contextSnippet: extractBodyTextHighlights(html),
-    };
+      const html = await readResponseTextLimited(res, 64_000);
+      const detected: string[] = [];
+      for (const rule of FINGERPRINT_RULES) {
+        const hitHeader = rule.headerCheck ? rule.headerCheck(res.headers) : false;
+        const hitHtml = rule.htmlPattern ? rule.htmlPattern.test(html) : false;
+        if (hitHeader || hitHtml) {
+          detected.push(rule.label);
+        }
+      }
+
+      return {
+        observedTechStack: Array.from(new Set(detected)).slice(0, 6),
+        contextSnippet: extractBodyTextHighlights(html),
+      };
+    } catch {
+      return { observedTechStack: [], contextSnippet: "" };
+    }
   })();
 
   const [ghEv, webEv] = await Promise.all([ghPromise, webPromise]);
