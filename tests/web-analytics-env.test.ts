@@ -3,9 +3,21 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import { h } from "preact";
+import { renderToString } from "preact-render-to-string";
+import { BoardFilterIsland } from "../src/components/islands/BoardFilterIsland";
+import {
+  createBindingD1Executor,
+  type D1DatabaseLike,
+  type D1PreparedStatementLike,
+  isReadOnlySql,
+} from "../src/db/d1";
 import { LOCALES } from "../src/i18n/config";
+import { buildBoardIslandCopy } from "../src/i18n/island-copy";
 import { getPrivacyDocCopy } from "../src/i18n/static-docs";
+import { collectWebDeployStaticPurgePaths } from "../src/lib/revalidate";
 import { mergeAstroServerEnvLayers } from "../src/lib/runtime-env";
+import type { ClientSignalItem } from "../src/types/signal";
 
 describe("Cloudflare Web Analytics env resolution & privacy disclosure", () => {
   it("ignores blank process.env and cfEnv values so .env.production tokens are preserved", () => {
@@ -114,6 +126,152 @@ describe("Cloudflare Web Analytics env resolution & privacy disclosure", () => {
     assert.ok(
       headerRuleCount <= 100,
       `public/_headers header lines (${headerRuleCount}) must stay within Cloudflare's 100-rule cap`
+    );
+  });
+
+  it("routes read-only D1 queries/batches through first-unconstrained Sessions API when preferReadReplica is enabled and keeps writes on primary", async () => {
+    assert.equal(isReadOnlySql("SELECT * FROM signal_items LIMIT 1"), true);
+    assert.equal(isReadOnlySql("-- comment\n  WITH cte AS (SELECT 1) SELECT * FROM cte"), true);
+    assert.equal(isReadOnlySql("INSERT INTO user_feedback VALUES (1)"), false);
+    assert.equal(isReadOnlySql("UPDATE daily_stats SET updated_at = ?1"), false);
+    assert.equal(isReadOnlySql("DELETE FROM signal_fts WHERE rowid = ?1"), false);
+    assert.equal(isReadOnlySql("WITH cte AS (SELECT 1) DELETE FROM t"), false);
+
+    const calls: string[] = [];
+    const makeStmt = (tag: string, sql: string): D1PreparedStatementLike => ({
+      bind() {
+        return this;
+      },
+      async all<T>() {
+        calls.push(`${tag}:all:${sql.slice(0, 12)}`);
+        return { results: [] as T[], success: true };
+      },
+      async first<T>() {
+        calls.push(`${tag}:first:${sql.slice(0, 12)}`);
+        return null as T | null;
+      },
+      async run() {
+        calls.push(`${tag}:run:${sql.slice(0, 12)}`);
+        return { results: [], success: true };
+      },
+    });
+
+    const mockBinding: D1DatabaseLike = {
+      prepare: (sql) => makeStmt("primary", sql),
+      async batch<T>(stmts: D1PreparedStatementLike[]) {
+        calls.push(`primary:batch:${stmts.length}`);
+        return stmts.map(() => ({ results: [] as T[], success: true }));
+      },
+      withSession(constraint?: string) {
+        calls.push(`withSession:${constraint ?? ""}`);
+        return {
+          prepare: (sql) => makeStmt("replica", sql),
+          async batch<T>(stmts: D1PreparedStatementLike[]) {
+            calls.push(`replica:batch:${stmts.length}`);
+            return stmts.map(() => ({ results: [] as T[], success: true }));
+          },
+        };
+      },
+    };
+
+    const readExec = createBindingD1Executor(mockBinding, {
+      preferReadReplica: true,
+    });
+    await readExec.query("SELECT 1");
+    await readExec.first("SELECT 2");
+    await readExec.batch([{ sql: "SELECT 3" }, { sql: "SELECT 4" }]);
+    await readExec.run("INSERT INTO t VALUES (1)");
+    await readExec.batch([{ sql: "SELECT 5" }, { sql: "UPDATE t SET a = 1" }]);
+
+    assert.deepEqual(calls, [
+      "withSession:first-unconstrained",
+      "replica:all:SELECT 1",
+      "replica:first:SELECT 2",
+      "replica:batch:2",
+      "primary:run:INSERT INTO ",
+      "primary:batch:2",
+    ]);
+
+    calls.length = 0;
+    const primaryExec = createBindingD1Executor(mockBinding);
+    await primaryExec.query("SELECT 1");
+    assert.deepEqual(calls, ["primary:all:SELECT 1"]);
+  });
+
+  it("lazy-loads Astro server entrypoint in worker/index.ts and renders slimmed homepage BoardFilterIsland with deferred static JSON sentinel", () => {
+    const workerIdx = readFileSync(
+      resolve(process.cwd(), "src/worker/index.ts"),
+      "utf8"
+    );
+    assert.equal(
+      workerIdx.includes('import astroServer from "@astrojs/cloudflare/entrypoints/server"'),
+      false,
+      "src/worker/index.ts must lazy-load @astrojs/cloudflare/entrypoints/server"
+    );
+    assert.ok(
+      workerIdx.includes('import("@astrojs/cloudflare/entrypoints/server")'),
+      "src/worker/index.ts must dynamically import Astro server entrypoint on cache miss"
+    );
+
+    const staticPurge = collectWebDeployStaticPurgePaths();
+    for (const loc of LOCALES) {
+      assert.ok(
+        staticPurge.includes(`/${loc}/home-signals.json`),
+        `collectWebDeployStaticPurgePaths must include /${loc}/home-signals.json`
+      );
+    }
+
+    const sampleItem: ClientSignalItem = {
+      id: "sig-defer-test-1",
+      slug: "acme-saas-10k-mrr-sig-defer-test-1",
+      dateKey: "2026-12-16",
+      title: "Acme SaaS reaches $10k MRR",
+      titleOrig: "Acme SaaS reaches $10k MRR",
+      category: "revenue",
+      whatItIs: "Automated invoicing SaaS for agencies.",
+      businessSignal: "$10k MRR verified via Stripe.",
+      indieTakeaway: "Target agencies with recurring retainer billing.",
+      metricsBadge: "$10k MRR",
+      metricType: "revenue",
+      tags: ["#MicroSaaS"],
+      topics: ["micro-saas"],
+      score: 9.1,
+      isTopPick: true,
+      sourcePlatform: "trustmrr",
+      sourceSublabel: "TrustMRR",
+      sourceUrl: "https://trustmrr.com/startup/acme",
+    };
+
+    const html = renderToString(
+      h(BoardFilterIsland, {
+        locale: "en",
+        activeDate: "2026-12-16",
+        latestDate: "2026-12-16",
+        items: [sampleItem],
+        deferredItemsUrl: "/en/home-signals.json?d=2026-12-16",
+        deferredRemainingCount: 45,
+        initialTabCounts: {
+          top: 35,
+          all: 60,
+          revenue: 18,
+          launch: 20,
+          pain_point: 12,
+          ai_trend: 10,
+        },
+        copy: buildBoardIslandCopy("en"),
+        siteUrl: "https://radar.aibuildon.com",
+      })
+    );
+    assert.ok(html.includes(">35</span>"), "displays full Top Picks count before JSON loads");
+    assert.ok(html.includes(">60</span>"), "displays full All count before JSON loads");
+    assert.ok(
+      html.includes("45"),
+      "renders deferred remainder load button with remaining count"
+    );
+    assert.equal(
+      /[\u3040-\u30ff\u4e00-\u9fff]/.test(html),
+      false,
+      "English BoardFilterIsland with deferred sentinel must contain zero CJK characters"
     );
   });
 });

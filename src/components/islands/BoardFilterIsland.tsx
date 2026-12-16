@@ -96,6 +96,11 @@ function triggerBrowserDownload(
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export type BoardTabCounts = Record<
+  "top" | "all" | "revenue" | "launch" | "pain_point" | "ai_trend",
+  number
+>;
+
 export interface BoardFilterIslandProps {
   locale: Locale;
   activeDate: string;
@@ -105,6 +110,9 @@ export interface BoardFilterIslandProps {
   hubSlug?: string;
   items: ClientSignalItem[];
   extraLinkItems?: ClientSignalItem[];
+  deferredItemsUrl?: string;
+  deferredRemainingCount?: number;
+  initialTabCounts?: BoardTabCounts;
   copy: BoardIslandCopy;
   turnstileSiteKey?: string;
   siteUrl?: string;
@@ -117,8 +125,11 @@ export function BoardFilterIsland({
   isArchiveRoute = false,
   hubKind,
   hubSlug,
-  items,
+  items: initialItems,
   extraLinkItems = [],
+  deferredItemsUrl,
+  deferredRemainingCount = 0,
+  initialTabCounts,
   copy,
   turnstileSiteKey,
   siteUrl,
@@ -188,9 +199,27 @@ export function BoardFilterIsland({
     message: string;
   } | null>(null);
   const [viewStateReady, setViewStateReady] = useState(false);
+  const [extraItems, setExtraItems] = useState<ClientSignalItem[]>([]);
+  const [deferredLoaded, setDeferredLoaded] = useState(!deferredItemsUrl);
+  const [deferredLoading, setDeferredLoading] = useState(false);
+
+  const items = useMemo(() => {
+    if (extraItems.length === 0) return initialItems;
+    const seen = new Set(initialItems.map((it) => it.id));
+    const merged = [...initialItems];
+    for (const it of extraItems) {
+      if (!seen.has(it.id)) {
+        seen.add(it.id);
+        merged.push(it);
+      }
+    }
+    return merged;
+  }, [initialItems, extraItems]);
 
   const mobileSearchRef = useRef<HTMLInputElement>(null);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const deferredSentinelRef = useRef<HTMLDivElement>(null);
+  const deferredFetchStartedRef = useRef(false);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -209,6 +238,38 @@ export function BoardFilterIsland({
     );
   };
 
+  const ensureDeferredItemsLoaded = () => {
+    if (
+      !deferredItemsUrl ||
+      deferredLoaded ||
+      deferredFetchStartedRef.current ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    deferredFetchStartedRef.current = true;
+    setDeferredLoading(true);
+    void fetch(deferredItemsUrl, { method: "GET" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw: unknown) => {
+        const data = raw as { items?: ClientSignalItem[] } | null;
+        if (Array.isArray(data?.items)) {
+          setExtraItems(data.items);
+          setDeferredLoaded(true);
+        } else {
+          deferredFetchStartedRef.current = false;
+        }
+      })
+      .catch(() => {
+        deferredFetchStartedRef.current = false;
+      })
+      .finally(() => {
+        setDeferredLoading(false);
+      });
+  };
+  const ensureDeferredRef = useRef(ensureDeferredItemsLoaded);
+  ensureDeferredRef.current = ensureDeferredItemsLoaded;
+
   // Restore saved filter/scroll context upon Island hydration
   useIsomorphicLayoutEffect(() => {
     if (typeof window === "undefined") return;
@@ -220,7 +281,7 @@ export function BoardFilterIsland({
       hash: window.location.hash,
       historyState: window.history.state,
       defaultTab,
-      items,
+      items: initialItems,
     });
     viewIdRef.current = resolved.viewId;
 
@@ -243,9 +304,65 @@ export function BoardFilterIsland({
         pendingFocusIdRef.current = resolved.focusSignalId;
         restoringScrollLockRef.current = true;
       }
+      if (
+        resolved.activeTab !== defaultTab ||
+        resolved.activePlatform !== null ||
+        resolved.activeTag !== null ||
+        resolved.searchQuery.trim().length > 0 ||
+        (resolved.restoreScrollY !== null && resolved.restoreScrollY > 400) ||
+        (resolved.focusSignalId &&
+          !initialItems.some((it) => it.id === resolved.focusSignalId))
+      ) {
+        ensureDeferredRef.current();
+      }
     }
     setViewStateReady(true);
-  }, [routeKey, defaultTab, items]);
+  }, [routeKey, defaultTab, initialItems]);
+
+  // Auto-load deferred homepage signals when user switches filters/tabs or scrolls near the sentinel
+  useEffect(() => {
+    if (!deferredItemsUrl || deferredLoaded) return;
+    if (
+      activeTab !== defaultTab ||
+      activePlatform !== null ||
+      activeTag !== null ||
+      searchQuery.trim().length > 0
+    ) {
+      ensureDeferredRef.current();
+    }
+  }, [
+    deferredItemsUrl,
+    deferredLoaded,
+    activeTab,
+    defaultTab,
+    activePlatform,
+    activeTag,
+    searchQuery,
+  ]);
+
+  useEffect(() => {
+    if (
+      !deferredItemsUrl ||
+      deferredLoaded ||
+      typeof window === "undefined" ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+    const sentinel = deferredSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          ensureDeferredRef.current();
+        }
+      },
+      { rootMargin: "600px 0px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [deferredItemsUrl, deferredLoaded]);
 
   // Load saved items from localStorage
   useEffect(() => {
@@ -712,7 +829,12 @@ export function BoardFilterIsland({
       if (!targetId) return;
 
       const matched = items.find((it) => it.id === targetId);
-      if (!matched) return;
+      if (!matched) {
+        if (deferredItemsUrl && !deferredLoaded) {
+          ensureDeferredRef.current();
+        }
+        return;
+      }
 
       if (!isHubPage && !isArchiveRoute && !matched.isTopPick) {
         setActiveTab("all");
@@ -1060,12 +1182,16 @@ export function BoardFilterIsland({
       <div className="no-scrollbar sticky top-14 z-30 -mx-4 mb-2.5 flex items-center gap-1.5 overflow-x-auto bg-[#F8FAFC]/95 px-4 py-2 backdrop-blur-sm sm:mx-0 sm:px-0 dark:bg-[#090D16]/95">
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
-          const count =
+          const liveCount =
             tab.id === "top"
               ? items.filter((i) => i.isTopPick).length
               : tab.id === "all"
                 ? items.length
                 : items.filter((i) => i.category === tab.id).length;
+          const count =
+            !deferredLoaded && initialTabCounts && tab.id in initialTabCounts
+              ? initialTabCounts[tab.id as keyof BoardTabCounts]
+              : liveCount;
 
           return (
             <button
@@ -1411,6 +1537,31 @@ export function BoardFilterIsland({
           )}
         </div>
       ) : null}
+
+      {/* Deferred homepage remainder auto-load sentinel (loads remaining static JSON on scroll/click) */}
+      {deferredItemsUrl && !deferredLoaded && deferredRemainingCount > 0 && (
+        <div
+          ref={deferredSentinelRef}
+          className="mt-5 rounded-xl border border-slate-200/85 bg-white p-4 text-center dark:border-slate-800 dark:bg-[#111827]"
+        >
+          <button
+            type="button"
+            disabled={deferredLoading}
+            onClick={() => ensureDeferredItemsLoaded()}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:opacity-60 cursor-pointer dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+          >
+            {deferredLoading && (
+              <Loader2 class="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+            )}
+            <span>
+              {formatTpl(copy.moreTodayHeadingTpl, deferredRemainingCount)}
+            </span>
+          </button>
+          <p className="mt-1.5 text-[11.5px] text-slate-500 dark:text-slate-400">
+            {copy.moreTodaySubnote}
+          </p>
+        </div>
+      )}
 
       {/* Home default Top Picks view: SSR-visible remaining daily signals (6.3–8.4) */}
       {remainingDailyItems.length > 0 && (

@@ -170,6 +170,7 @@ export const WORKER_DAILY_DISPLAY_ITEMS_LIMIT = 60;
 export const WORKER_DAILY_SCAN_ITEMS_LIMIT = 140;
 export const SITEMAP_SIGNALS_LIMIT = 5000;
 export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
+export const HOME_INITIAL_SSR_LIMIT = 15;
 
 const CORPUS_MEMORY_TTL_MS = 60_000;
 const CORPUS_META_MEMORY_TTL_MS = 10 * 60_000;
@@ -258,7 +259,7 @@ export async function getCorpusRuntimeSnapshot(
 
 function getEffectiveD1(ctx?: RepoQueryContext): D1Executor | null {
   if (ctx?.d1 !== undefined) return ctx.d1;
-  return resolveD1Executor(ctx?.env);
+  return resolveD1Executor(ctx?.env, { preferReadReplica: true });
 }
 
 function isD1Ready(ctx?: RepoQueryContext): boolean {

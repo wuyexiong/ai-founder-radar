@@ -20,9 +20,6 @@
   "triggers": {
     "crons": ["30 6,7,8,9 * * *"]
   },
-  "placement": {
-    "mode": "smart"
-  },
   "d1_databases": [
     {
       "binding": "DB",

@@ -56,7 +56,205 @@ async function fetchWithTimeout(
 // 1. TrustMRR（Stripe / Polar / RevenueCat 实名验证的公开真实 MRR 榜与新上架项目）
 // ============================================================================
 const TRUSTMRR_ANONYMOUS_SLUG =
-  /(anonymous|hidden[\s-]business|private[\s-]enterprise|stealth[\s-]venture|^https:\/\/trustmrr\.com\/startup\/startup-[a-f0-9]+)/i;
+  /(anonymous|hidden[\s-]business|private[\s-]enterprise|stealth[\s-](?:venture|company)|^https:\/\/trustmrr\.com\/startup\/startup-[a-f0-9]+)/i;
+
+const TRUSTMRR_EXCLUDED_EXT_HOST =
+  /(^|\.)(trustmrr\.com|x\.com|twitter\.com|stripe\.com|polar\.sh|revenuecat\.com|linkedin\.com|youtube\.com|facebook\.com|instagram\.com)$/i;
+
+function formatCompactUsd(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return "";
+  if (amount >= 1_000_000) {
+    const m = amount / 1_000_000;
+    return `$${m >= 10 ? m.toFixed(1).replace(/\.0$/, "") : m.toFixed(2).replace(/\.?0+$/, "")}M`;
+  }
+  if (amount >= 1_000) {
+    const k = amount / 1_000;
+    return `$${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return `$${Math.round(amount)}`;
+}
+
+function decodeBasicHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+interface TrustMrrJsonLdStartup {
+  url: string;
+  name: string;
+  description: string;
+  category?: string;
+  revenue30d: number;
+  mrr: number;
+  askingPrice: number;
+  multiple: number;
+  profitMargin: number;
+  isForSale: boolean;
+}
+
+export function parseTrustMrrJsonLdFromHtml(
+  html: string
+): TrustMrrJsonLdStartup[] {
+  const results: TrustMrrJsonLdStartup[] = [];
+  const seen = new Set<string>();
+  const scriptRegex =
+    /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+
+  for (const match of html.matchAll(scriptRegex)) {
+    const rawJson = match[1]?.trim();
+    if (!rawJson) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      continue;
+    }
+
+    const rootNodes = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === "object" &&
+          Array.isArray((parsed as { "@graph"?: unknown[] })["@graph"])
+        ? (parsed as { "@graph": unknown[] })["@graph"]
+        : [parsed];
+
+    for (const node of rootNodes) {
+      if (!node || typeof node !== "object") continue;
+      const rec = node as Record<string, unknown>;
+      const list = rec.itemListElement;
+      if (!Array.isArray(list)) continue;
+      const isCatalog = rec["@type"] === "OfferCatalog";
+
+      for (const entry of list) {
+        if (!entry || typeof entry !== "object") continue;
+        const entryRec = entry as Record<string, unknown>;
+        const itemObj =
+          entryRec.item && typeof entryRec.item === "object"
+            ? (entryRec.item as Record<string, unknown>)
+            : entryRec;
+        const rawUrl = String(itemObj.url ?? entryRec.url ?? "").trim();
+        if (!/^https:\/\/trustmrr\.com\/startup\/[a-z0-9_-]+$/i.test(rawUrl)) {
+          continue;
+        }
+        if (seen.has(rawUrl)) continue;
+
+        const name = String(itemObj.name ?? "").replace(/\s+/g, " ").trim();
+        if (!name || name.length < 2) continue;
+        const description = String(itemObj.description ?? "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const category =
+          typeof itemObj.category === "string"
+            ? itemObj.category.trim()
+            : undefined;
+
+        let revenue30d = 0;
+        let mrr = 0;
+        let multiple = 0;
+        let profitMargin = 0;
+        const props = itemObj.additionalProperty;
+        if (Array.isArray(props)) {
+          for (const prop of props) {
+            if (!prop || typeof prop !== "object") continue;
+            const p = prop as Record<string, unknown>;
+            const pName = String(p.name ?? "").toLowerCase();
+            const pVal = Number(p.value);
+            if (!Number.isFinite(pVal)) continue;
+            if (pName.includes("verified revenue")) {
+              revenue30d = Math.max(revenue30d, pVal);
+            } else if (
+              pName === "mrr" ||
+              pName.includes("monthly recurring revenue")
+            ) {
+              mrr = Math.max(mrr, pVal);
+            } else if (pName.includes("multiple")) {
+              multiple = pVal;
+            } else if (pName.includes("profit margin")) {
+              profitMargin = pVal;
+            }
+          }
+        }
+
+        const offers =
+          itemObj.offers && typeof itemObj.offers === "object"
+            ? (itemObj.offers as Record<string, unknown>)
+            : null;
+        const askingPrice = offers ? Number(offers.price ?? 0) : 0;
+
+        seen.add(rawUrl);
+        results.push({
+          url: rawUrl,
+          name,
+          description,
+          category,
+          revenue30d,
+          mrr,
+          askingPrice: Number.isFinite(askingPrice) ? askingPrice : 0,
+          multiple,
+          profitMargin,
+          isForSale: isCatalog || askingPrice > 0,
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+export function parseTrustMrrStartupDetailHtml(html: string): {
+  productUrl?: string;
+  metaDescription?: string;
+  mrrLabel?: string;
+} {
+  let productUrl: string | undefined;
+  const scriptRegex =
+    /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  for (const match of html.matchAll(scriptRegex)) {
+    const rawJson = match[1]?.trim();
+    if (!rawJson) continue;
+    try {
+      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      const nodes = Array.isArray(parsed["@graph"])
+        ? (parsed["@graph"] as Array<Record<string, unknown>>)
+        : [parsed];
+      for (const node of nodes) {
+        if (node?.["@type"] === "Organization" && typeof node.url === "string") {
+          const candidate = node.url.trim();
+          if (
+            isSafeHttpsUrl(candidate) &&
+            !TRUSTMRR_EXCLUDED_EXT_HOST.test(new URL(candidate).hostname)
+          ) {
+            productUrl = candidate;
+            break;
+          }
+        }
+      }
+      if (productUrl) break;
+    } catch {
+      // ignore invalid JSON-LD block
+    }
+  }
+
+  const rawMeta =
+    html.match(
+      /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i
+    )?.[1] ??
+    html.match(
+      /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i
+    )?.[1];
+  const metaDescription = rawMeta
+    ? decodeBasicHtmlEntities(rawMeta).replace(/\s+/g, " ").trim()
+    : undefined;
+  const mrrLabel = metaDescription?.match(
+    /(\$[\d,.]+[kKmM]?)\s+MRR\b/i
+  )?.[1];
+
+  return { productUrl, metaDescription, mrrLabel };
+}
 
 function parseDollarValue(str?: string): number {
   if (!str) return 0;
@@ -82,7 +280,11 @@ export async function fetchTrustMrr(
     ]);
 
     const candidates: Array<
-      RawFetchedItem & { rankScore: number; slugUrl: string }
+      RawFetchedItem & {
+        rankScore: number;
+        slugUrl: string;
+        fromDirectHtml?: boolean;
+      }
     > = [];
     const seenUrls = new Set<string>();
 
@@ -198,14 +400,118 @@ export async function fetchTrustMrr(
       parseSaleCardsFromMarkdown(acquireMd);
     }
 
+    // Fallback: when r.jina.ai times out / rate-limits / returns 0 cards, fetch TrustMRR SSR HTML directly
+    // and extract official schema.org JSON-LD (`OfferCatalog` + `ItemList`) without touching Jina.
+    if (candidates.length === 0) {
+      const [directAcquireRes, directHomeRes] = await Promise.all([
+        fetchWithTimeout("https://trustmrr.com/acquire", {}, 12_000).catch(
+          () => null
+        ),
+        fetchWithTimeout("https://trustmrr.com/", {}, 12_000).catch(() => null),
+      ]);
+
+      const directEntries: TrustMrrJsonLdStartup[] = [];
+      for (const directRes of [directAcquireRes, directHomeRes]) {
+        if (!directRes || !directRes.ok) continue;
+        const html = await directRes.text().catch(() => "");
+        if (!html) continue;
+        directEntries.push(...parseTrustMrrJsonLdFromHtml(html));
+      }
+      addScannedCountFromExternal(directEntries.length);
+
+      for (const entry of directEntries) {
+        if (!isSafeHttpsUrl(entry.url)) continue;
+        if (seenUrls.has(entry.url) || excludeUrls?.has(entry.url)) continue;
+        if (
+          TRUSTMRR_ANONYMOUS_SLUG.test(entry.url) ||
+          TRUSTMRR_ANONYMOUS_SLUG.test(entry.name)
+        ) {
+          continue;
+        }
+        const effectiveRev = Math.max(entry.revenue30d, entry.mrr);
+        if (effectiveRev > 0 && effectiveRev < 150) continue;
+        seenUrls.add(entry.url);
+
+        const revLabel = formatCompactUsd(entry.revenue30d);
+        const mrrLabel = formatCompactUsd(entry.mrr);
+        const priceLabel = formatCompactUsd(entry.askingPrice);
+        const multLabel =
+          entry.multiple > 0 ? `${entry.multiple.toFixed(1)}x` : "";
+        const metricParts = [
+          mrrLabel
+            ? `MRR ${mrrLabel}`
+            : revLabel
+              ? `验证营收 ${revLabel}`
+              : "",
+          priceLabel ? `叫价 ${priceLabel}` : "",
+          multLabel ? `(${multLabel})` : "",
+        ].filter(Boolean);
+
+        const descSnippet = entry.description
+          ? truncateAtWordBoundary(entry.description, 320)
+          : entry.name;
+        const marginNote =
+          entry.profitMargin > 0 ? ` · ${Math.round(entry.profitMargin)}% profit margin` : "";
+
+        candidates.push({
+          title: entry.name,
+          summary: `TrustMRR Stripe/Payment-verified startup${entry.category ? ` (${entry.category})` : ""}: ${descSnippet}${marginNote}`,
+          url: entry.url,
+          sourcePlatform: "trustmrr",
+          sourceSublabel: entry.isForSale
+            ? "TrustMRR 待售榜"
+            : "TrustMRR 实名榜",
+          rawMetric: metricParts.slice(0, 2).join(" · ") || "Stripe 实名验证",
+          publishedAt: new Date().toISOString(),
+          launchMeta: {
+            discussionUrl: entry.url,
+          },
+          rankScore:
+            (effectiveRev > 0
+              ? Math.min(90, Math.log10(effectiveRev + 10) * 18)
+              : 36) + (entry.isForSale ? 6 : 0),
+          slugUrl: entry.url,
+          fromDirectHtml: true,
+        });
+      }
+    }
+
     const picked = candidates
       .sort((a, b) => b.rankScore - a.rankScore)
       .slice(0, limit);
 
-    // 经由全局 Jina 并发节流池拉取详情页，避免触发 r.jina.ai 20 RPM 限流
+    // 经由全局 Jina 并发节流池拉取详情页；若为直连兜底或 Jina 失败，则直接解析详情页 JSON-LD 补齐官网与 MRR
     await Promise.all(
       picked.map(async (item) => {
         try {
+          if (item.fromDirectHtml) {
+            const directDetail = await fetchWithTimeout(
+              item.slugUrl,
+              {},
+              9_000
+            ).catch(() => null);
+            if (!directDetail || !directDetail.ok) return;
+            const detailHtml = await directDetail.text().catch(() => "");
+            if (!detailHtml) return;
+            const parsed = parseTrustMrrStartupDetailHtml(detailHtml);
+            if (parsed.productUrl) {
+              item.launchMeta = {
+                ...item.launchMeta,
+                productUrl: parsed.productUrl,
+                discussionUrl: item.slugUrl,
+              };
+            }
+            if (parsed.mrrLabel && !/\bMRR\s*\$/i.test(item.rawMetric)) {
+              item.rawMetric = `MRR ${parsed.mrrLabel} · ${item.rawMetric}`
+                .slice(0, 26)
+                .replace(/[\s·]+$/, "");
+            }
+            if (parsed.metaDescription && parsed.metaDescription.length > 40) {
+              item.summary = `${item.summary} | Startup Details: ${parsed.metaDescription.slice(0, 400)}`;
+            }
+            return;
+          }
+
           const dRes = await fetchViaJinaMarkdown(item.slugUrl, 9000);
           if (!dRes || !dRes.ok) return;
           const dMd = await dRes.text();
@@ -230,9 +536,7 @@ export async function fetchTrustMrr(
                 .find(
                   (u) =>
                     isSafeHttpsUrl(u) &&
-                    !/(^|\.)(trustmrr\.com|x\.com|twitter\.com|stripe\.com|polar\.sh|revenuecat\.com|linkedin\.com|youtube\.com|facebook\.com|instagram\.com)$/i.test(
-                      new URL(u).hostname
-                    )
+                    !TRUSTMRR_EXCLUDED_EXT_HOST.test(new URL(u).hostname)
                 );
               if (externalStartupSite) {
                 item.launchMeta = {
@@ -267,7 +571,9 @@ export async function fetchTrustMrr(
       })
     );
 
-    return picked.map(({ rankScore: _r, slugUrl: _s, ...rest }) => rest);
+    return picked.map(
+      ({ rankScore: _r, slugUrl: _s, fromDirectHtml: _d, ...rest }) => rest
+    );
   } catch (err) {
     console.warn("[Collector] TrustMRR fetch skipped:", err);
     return [];

@@ -32,11 +32,32 @@ export interface D1PreparedStatementLike {
   run(): Promise<D1QueryResult<Record<string, unknown>>>;
 }
 
+export interface D1DatabaseSessionLike {
+  prepare(query: string): D1PreparedStatementLike;
+  batch<T = Record<string, unknown>>(
+    statements: D1PreparedStatementLike[]
+  ): Promise<D1QueryResult<T>[]>;
+  getBookmark?(): string | null;
+}
+
 export interface D1DatabaseLike {
   prepare(query: string): D1PreparedStatementLike;
   batch<T = Record<string, unknown>>(
     statements: D1PreparedStatementLike[]
   ): Promise<D1QueryResult<T>[]>;
+  withSession?(
+    constraintOrBookmark?: "first-primary" | "first-unconstrained" | string
+  ): D1DatabaseSessionLike;
+}
+
+export interface BindingD1ExecutorOptions {
+  /**
+   * When true and the runtime D1 binding supports Sessions API (`withSession`),
+   * routes read-only SELECT queries and read-only batches through a
+   * `"first-unconstrained"` session so Cloudflare D1 Global Read Replication
+   * serves reads from the nearest edge replica while writes remain on primary.
+   */
+  preferReadReplica?: boolean;
 }
 
 export interface D1Executor {
@@ -170,13 +191,54 @@ export function isD1DatabaseBinding(value: unknown): value is D1DatabaseLike {
   );
 }
 
-export function createBindingD1Executor(binding: D1DatabaseLike): D1Executor {
+export function isReadOnlySql(sql: string): boolean {
+  const stripped = sql
+    .replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*/g, "")
+    .trimStart();
+  if (/^(?:SELECT|EXPLAIN)\b/i.test(stripped)) {
+    return true;
+  }
+  if (
+    /^WITH\b/i.test(stripped) &&
+    !/\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|REINDEX|ATTACH|DETACH|PRAGMA)\b/i.test(
+      stripped
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function createBindingD1Executor(
+  binding: D1DatabaseLike,
+  options?: BindingD1ExecutorOptions
+): D1Executor {
+  let readSession: D1DatabaseSessionLike | null | undefined;
+  const resolveTarget = (readOnly: boolean): D1DatabaseSessionLike => {
+    if (
+      !readOnly ||
+      !options?.preferReadReplica ||
+      typeof binding.withSession !== "function"
+    ) {
+      return binding;
+    }
+    if (readSession === undefined) {
+      try {
+        readSession = binding.withSession("first-unconstrained");
+      } catch {
+        readSession = null;
+      }
+    }
+    return readSession ?? binding;
+  };
+
   const buildStmt = (
+    target: D1DatabaseSessionLike,
     sql: string,
     params?: readonly D1ScalarParam[]
   ): D1PreparedStatementLike => {
     const normalized = normalizeD1Params(params);
-    const stmt = binding.prepare(sql);
+    const stmt = target.prepare(sql);
     return normalized.length > 0 ? stmt.bind(...normalized) : stmt;
   };
 
@@ -186,7 +248,8 @@ export function createBindingD1Executor(binding: D1DatabaseLike): D1Executor {
       sql: string,
       params?: readonly D1ScalarParam[]
     ): Promise<D1QueryResult<T>> {
-      const res = await buildStmt(sql, params).all<T>();
+      const target = resolveTarget(isReadOnlySql(sql));
+      const res = await buildStmt(target, sql, params).all<T>();
       return {
         results: Array.isArray(res?.results) ? res.results : [],
         success: res?.success !== false,
@@ -197,14 +260,15 @@ export function createBindingD1Executor(binding: D1DatabaseLike): D1Executor {
       sql: string,
       params?: readonly D1ScalarParam[]
     ): Promise<T | null> {
-      const row = await buildStmt(sql, params).first<T>();
+      const target = resolveTarget(isReadOnlySql(sql));
+      const row = await buildStmt(target, sql, params).first<T>();
       return row ?? null;
     },
     async run(
       sql: string,
       params?: readonly D1ScalarParam[]
     ): Promise<D1QueryResult<Record<string, unknown>>> {
-      const res = await buildStmt(sql, params).run();
+      const res = await buildStmt(binding, sql, params).run();
       return {
         results: Array.isArray(res?.results) ? res.results : [],
         success: res?.success !== false,
@@ -215,11 +279,13 @@ export function createBindingD1Executor(binding: D1DatabaseLike): D1Executor {
       statements: readonly D1StatementSpec[]
     ): Promise<D1QueryResult<T>[]> {
       if (statements.length === 0) return [];
+      const allReadOnly = statements.every((s) => isReadOnlySql(s.sql));
+      const target = resolveTarget(allReadOnly);
       const out: D1QueryResult<T>[] = [];
       for (let i = 0; i < statements.length; i += D1_MAX_BATCH_STATEMENTS) {
         const chunk = statements.slice(i, i + D1_MAX_BATCH_STATEMENTS);
-        const prepared = chunk.map((s) => buildStmt(s.sql, s.params));
-        const resList = await binding.batch<T>(prepared);
+        const prepared = chunk.map((s) => buildStmt(target, s.sql, s.params));
+        const resList = await target.batch<T>(prepared);
         for (const res of resList) {
           out.push({
             results: Array.isArray(res?.results) ? res.results : [],
@@ -396,13 +462,14 @@ export function hasD1Configured(
 }
 
 export function resolveD1Executor(
-  env?: Record<string, unknown> | null
+  env?: Record<string, unknown> | null,
+  options?: BindingD1ExecutorOptions
 ): D1Executor | null {
   if (testD1Override) {
     return testD1Override;
   }
   if (env && isD1DatabaseBinding(env.DB)) {
-    return createBindingD1Executor(env.DB);
+    return createBindingD1Executor(env.DB, options);
   }
   const accountId = resolveEnvString(env, "CLOUDFLARE_ACCOUNT_ID");
   const apiToken = resolveEnvString(env, "CLOUDFLARE_API_TOKEN");

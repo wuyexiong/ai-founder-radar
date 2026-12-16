@@ -69,7 +69,9 @@ async function queryWeeklyReportSummariesFromD1(
   ctx?: SitemapQueryContext
 ): Promise<SitemapWeeklyReportDescriptor[]> {
   const d1 =
-    ctx?.d1 !== undefined ? ctx.d1 : resolveD1Executor(ctx?.env);
+    ctx?.d1 !== undefined
+      ? ctx.d1
+      : resolveD1Executor(ctx?.env, { preferReadReplica: true });
   if (!d1 || (ctx?.d1 === undefined && !hasD1Configured(ctx?.env))) {
     return [];
   }

@@ -1,4 +1,3 @@
-import astroServer from "@astrojs/cloudflare/entrypoints/server";
 import {
   createRadarWorkerGateway,
   type ExecutionContextLike,
@@ -11,18 +10,31 @@ const IS_DEV = Boolean(
   (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
 );
 
+interface AstroServerEntry {
+  fetch(
+    req: Request,
+    workerEnv: WorkerEnv,
+    execCtx: ExecutionContextLike
+  ): Promise<Response>;
+}
+
+let astroServerPromise: Promise<AstroServerEntry> | null = null;
+
+function loadAstroServer(): Promise<AstroServerEntry> {
+  if (!astroServerPromise) {
+    astroServerPromise = import("@astrojs/cloudflare/entrypoints/server").then(
+      (mod) => mod.default as unknown as AstroServerEntry
+    );
+  }
+  return astroServerPromise;
+}
+
 const gateway = createRadarWorkerGateway({
   isDev: IS_DEV,
-  fallbackFetch: (request, env, ctx) =>
-    (
-      astroServer as unknown as {
-        fetch(
-          req: Request,
-          workerEnv: WorkerEnv,
-          execCtx: ExecutionContextLike
-        ): Promise<Response>;
-      }
-    ).fetch(request, env, ctx),
+  fallbackFetch: async (request, env, ctx) => {
+    const astroServer = await loadAstroServer();
+    return astroServer.fetch(request, env, ctx);
+  },
 });
 
 export default {

@@ -161,6 +161,7 @@ export function collectWebDeployStaticPurgePaths(): string[] {
     paths.add(`/${loc}/llms.txt`);
     paths.add(`/${loc}/llms-full.txt`);
     paths.add(`/${loc}/feed.xml`);
+    paths.add(`/${loc}/home-signals.json`);
   }
   return Array.from(paths);
 }

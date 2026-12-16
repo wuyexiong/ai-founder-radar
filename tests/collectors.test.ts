@@ -972,6 +972,93 @@ describe("Collectors & Jina Throttling Pool", () => {
         mock.restore();
       }
     });
+
+    it("falls back to direct TrustMRR JSON-LD SSR HTML when r.jina.ai fails and enriches productUrl & MRR", async () => {
+      const acquireHtml = `<!doctype html><html><head><script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "OfferCatalog",
+            itemListElement: [
+              {
+                "@type": "ListItem",
+                position: 1,
+                url: "https://trustmrr.com/startup/hidden-business-90",
+                item: {
+                  "@type": "Product",
+                  name: "Stealth Company",
+                  url: "https://trustmrr.com/startup/hidden-business-90",
+                  description: "Anonymous listing",
+                  additionalProperty: [
+                    { name: "Verified revenue, last 30 days", value: 9000 },
+                  ],
+                },
+              },
+              {
+                "@type": "ListItem",
+                position: 2,
+                url: "https://trustmrr.com/startup/pdf-vault",
+                item: {
+                  "@type": "Product",
+                  name: "PDF Vault",
+                  url: "https://trustmrr.com/startup/pdf-vault",
+                  category: "Marketplace",
+                  description: "Done-for-you digital PDF business-in-a-box.",
+                  additionalProperty: [
+                    { name: "Verified revenue, last 30 days", value: 8769 },
+                    { name: "Revenue multiple", value: 0.62 },
+                    { name: "Profit margin, last 30 days", value: 95 },
+                  ],
+                  offers: { price: 65000, priceCurrency: "USD" },
+                },
+              },
+            ],
+          },
+        ],
+      })}</script></head><body></body></html>`;
+
+      const detailHtml = `<!doctype html><html><head>
+        <meta name="description" content="PDF Vault is a marketplace. $8,769/month in verified Stripe revenue. $2,322 MRR. 95% profit margin.">
+        <script type="application/ld+json">${JSON.stringify({
+          "@context": "https://schema.org",
+          "@graph": [
+            {
+              "@type": "Organization",
+              name: "PDF Vault",
+              url: "https://pdfvault.so/",
+            },
+          ],
+        })}</script>
+      </head><body></body></html>`;
+
+      const mock = installFetchMock((url) => {
+        if (url.startsWith("https://r.jina.ai/")) {
+          return textResponse("Service Unavailable", 503);
+        }
+        if (url === "https://trustmrr.com/acquire") {
+          return textResponse(acquireHtml, 200, "text/html");
+        }
+        if (url === "https://trustmrr.com/") {
+          return textResponse("<!doctype html><html></html>", 200, "text/html");
+        }
+        if (url === "https://trustmrr.com/startup/pdf-vault") {
+          return textResponse(detailHtml, 200, "text/html");
+        }
+        throw new Error(`Unexpected fallback TrustMRR URL: ${url}`);
+      });
+
+      try {
+        const items = await fetchTrustMrr(5);
+        assert.equal(items.length, 1);
+        assert.equal(items[0]!.url, "https://trustmrr.com/startup/pdf-vault");
+        assert.equal(items[0]!.title, "PDF Vault");
+        assert.equal(items[0]!.launchMeta?.productUrl, "https://pdfvault.so/");
+        assert.ok(items[0]!.rawMetric.startsWith("MRR $2,322"));
+        assert.ok(items[0]!.summary.includes("95% profit margin"));
+      } finally {
+        mock.restore();
+      }
+    });
   });
 
   describe("6. App Store (US / JP Top Grossing)", () => {

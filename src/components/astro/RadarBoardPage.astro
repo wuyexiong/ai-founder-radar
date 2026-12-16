@@ -24,6 +24,7 @@ import BaseLayout from "@/layouts/BaseLayout.astro";
 import { resolveTurnstileSiteKey } from "@/lib/runtime-env";
 import type { PageSeoMetadata } from "@/lib/seo";
 import {
+  HOME_INITIAL_SSR_LIMIT,
   type RadarPagePayload,
   trimRadarPayloadForClient,
 } from "@/lib/signals-repo";
@@ -74,6 +75,29 @@ const trimmed = trimRadarPayloadForClient(payload);
 const boardCopy = buildBoardIslandCopy(locale);
 const feedbackCopy = buildFeedbackIslandCopy(locale);
 const xShareCopy = buildXShareIslandCopy(locale);
+
+const shouldDeferHomeRemainder =
+  !isHubPage && !isArchiveRoute && trimmed.items.length > HOME_INITIAL_SSR_LIMIT;
+const initialBoardItems = shouldDeferHomeRemainder
+  ? trimmed.items.slice(0, HOME_INITIAL_SSR_LIMIT)
+  : trimmed.items;
+const deferredItemsUrl = shouldDeferHomeRemainder
+  ? `/${locale}/home-signals.json?d=${encodeURIComponent(activeDate)}`
+  : undefined;
+const deferredRemainingCount = shouldDeferHomeRemainder
+  ? trimmed.items.length - HOME_INITIAL_SSR_LIMIT
+  : 0;
+const initialTabCounts = shouldDeferHomeRemainder
+  ? {
+      top: trimmed.items.filter((i) => i.isTopPick).length,
+      all: trimmed.items.length,
+      revenue: trimmed.items.filter((i) => i.category === "revenue").length,
+      launch: trimmed.items.filter((i) => i.category === "launch").length,
+      pain_point: trimmed.items.filter((i) => i.category === "pain_point")
+        .length,
+      ai_trend: trimmed.items.filter((i) => i.category === "ai_trend").length,
+    }
+  : undefined;
 
 const hubTableRows = hub
   ? [...items]
@@ -311,7 +335,10 @@ const showDevLocalBadge = storageMode !== "d1" && isDev;
             isArchiveRoute={isArchiveRoute}
             hubKind={hub?.kind}
             hubSlug={hub?.slug}
-            items={trimmed.items}
+            items={initialBoardItems}
+            deferredItemsUrl={deferredItemsUrl}
+            deferredRemainingCount={deferredRemainingCount}
+            initialTabCounts={initialTabCounts}
             copy={boardCopy}
             turnstileSiteKey={turnstileSiteKey}
             siteUrl={siteUrl}

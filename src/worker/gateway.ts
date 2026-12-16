@@ -466,7 +466,8 @@ function resolveOuterFastRejectOrRedirect(
   if (
     secondSegment === "feed.xml" ||
     secondSegment === "llms.txt" ||
-    secondSegment === "llms-full.txt"
+    secondSegment === "llms-full.txt" ||
+    secondSegment === "home-signals.json"
   ) {
     if (segments.length !== 2) {
       return fastNotFoundResponse(isHead);
