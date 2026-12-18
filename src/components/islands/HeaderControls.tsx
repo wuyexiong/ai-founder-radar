@@ -516,6 +516,7 @@ export function HeaderControls({
       ) : resolvedCenterBackHref && centerBackLabel ? (
         <a
           href={resolvedCenterBackHref}
+          data-header-center-back="true"
           onClick={variant === "detail" ? handleCenterBackClick : undefined}
           className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-blue-600 sm:inline-flex dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
         >

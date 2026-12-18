@@ -4,6 +4,7 @@ import { Mail } from "lucide-preact";
 import type { Locale } from "@/i18n/config";
 import type { NewsletterIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
+import type { NewsletterCadence } from "@/lib/newsletter";
 import { cn } from "@/lib/utils";
 import { TurnstileField } from "./TurnstileField";
 
@@ -29,13 +30,16 @@ export function NewsletterCard({
   copy,
   locale,
   placement = "sidebar",
+  defaultCadence = "weekly",
   turnstileSiteKey,
 }: {
   copy: NewsletterIslandCopy;
   locale: Locale;
   placement?: NewsletterPlacement;
+  defaultCadence?: NewsletterCadence;
   turnstileSiteKey?: string;
 }) {
+  const [cadence, setCadence] = useState<NewsletterCadence>(defaultCadence);
   const [emailInput, setEmailInput] = useState("");
   const [honeypot, setHoneypot] = useState("");
   const [turnstileActivated, setTurnstileActivated] = useState(false);
@@ -93,6 +97,7 @@ export function NewsletterCard({
         body: JSON.stringify({
           email: trimmed,
           locale,
+          cadence,
           website: honeypot,
           ...(effectiveToken ? { turnstileToken: effectiveToken } : {}),
         }),
@@ -117,6 +122,7 @@ export function NewsletterCard({
         trackRadarEvent("newsletter_submit", {
           locale,
           placement,
+          cadence,
           result: nextStatus,
         });
       } else if (res.status === 429 || data?.code === "RATE_LIMITED") {
@@ -124,6 +130,7 @@ export function NewsletterCard({
         trackRadarEvent("newsletter_submit", {
           locale,
           placement,
+          cadence,
           result: "rate_limited",
         });
       } else if (data?.code === "DB_NOT_CONFIGURED") {
@@ -135,6 +142,7 @@ export function NewsletterCard({
         trackRadarEvent("newsletter_submit", {
           locale,
           placement,
+          cadence,
           result: "error",
         });
       }
@@ -145,6 +153,7 @@ export function NewsletterCard({
       trackRadarEvent("newsletter_submit", {
         locale,
         placement,
+        cadence,
         result: "error",
       });
     }
@@ -156,8 +165,15 @@ export function NewsletterCard({
     status === "subscribed" ||
     status === "already";
 
+  const activeTitle =
+    cadence === "weekly" ? copy.newsletterWeeklyTitle : copy.newsletterTitle;
+  const activeDesc =
+    cadence === "weekly" ? copy.newsletterWeeklyDesc : copy.newsletterDesc;
+
   return (
     <div
+      data-newsletter-card={placement}
+      data-newsletter-cadence={cadence}
       className={cn(
         "border",
         placement === "detail"
@@ -166,7 +182,7 @@ export function NewsletterCard({
             ? "rounded-2xl border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-[#111827]"
             : placement === "inline"
               ? "rounded-xl border-blue-200/90 bg-gradient-to-br from-blue-50/70 to-white p-4 dark:border-blue-500/30 dark:from-blue-950/25 dark:to-[#111827]"
-              : "rounded-xl border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]"
+              : "rounded-xl border-blue-200/80 bg-gradient-to-br from-blue-50/50 via-white to-white p-4 shadow-2xs dark:border-blue-500/30 dark:from-blue-950/20 dark:via-[#111827] dark:to-[#111827]"
       )}
     >
       <div
@@ -184,7 +200,7 @@ export function NewsletterCard({
             )}
           >
             <Mail class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-            <span>{copy.newsletterTitle}</span>
+            <span>{activeTitle}</span>
           </h2>
           <p
             className={cn(
@@ -194,9 +210,51 @@ export function NewsletterCard({
                 : "mb-2.5"
             )}
           >
-            {copy.newsletterDesc}
+            {activeDesc}
           </p>
         </div>
+
+        {!isCompletedState && placement !== "detail" && (
+          <div
+            role="radiogroup"
+            aria-label="Newsletter cadence"
+            className="mb-2.5 grid grid-cols-2 gap-1 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-900/80"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={cadence === "weekly"}
+              data-cadence-option="weekly"
+              onClick={() => setCadence("weekly")}
+              className={cn(
+                "flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                cadence === "weekly"
+                  ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              )}
+            >
+              <span>{copy.newsletterWeeklyLabel}</span>
+              <span className="rounded bg-emerald-100 px-1 py-0.2 text-[9.5px] font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                {copy.newsletterWeeklyBadge}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={cadence === "daily"}
+              data-cadence-option="daily"
+              onClick={() => setCadence("daily")}
+              className={cn(
+                "flex items-center justify-center rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                cadence === "daily"
+                  ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              )}
+            >
+              <span>{copy.newsletterDailyLabel}</span>
+            </button>
+          </div>
+        )}
 
         {isCompletedState ? (
           <div
@@ -236,6 +294,47 @@ export function NewsletterCard({
               placement === "detail" && "sm:w-80 sm:shrink-0"
             )}
           >
+            {placement === "detail" && (
+              <div
+                role="radiogroup"
+                aria-label="Newsletter cadence"
+                className="mb-1.5 grid grid-cols-2 gap-1 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-900/80"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={cadence === "weekly"}
+                  data-cadence-option="weekly"
+                  onClick={() => setCadence("weekly")}
+                  className={cn(
+                    "flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                    cadence === "weekly"
+                      ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-800 dark:text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  )}
+                >
+                  <span>{copy.newsletterWeeklyLabel}</span>
+                  <span className="rounded bg-emerald-100 px-1 py-0.2 text-[9.5px] font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                    {copy.newsletterWeeklyBadge}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={cadence === "daily"}
+                  data-cadence-option="daily"
+                  onClick={() => setCadence("daily")}
+                  className={cn(
+                    "flex items-center justify-center rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                    cadence === "daily"
+                      ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-800 dark:text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  )}
+                >
+                  <span>{copy.newsletterDailyLabel}</span>
+                </button>
+              </div>
+            )}
             <input
               type="text"
               name="website"

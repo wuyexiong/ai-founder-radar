@@ -304,8 +304,20 @@ describe("Package A Growth Engine: RSS 2.0, llms.txt, Analytics, UTM & Preact Ne
             turnstileSiteKey: "0x4AAAAAAGbYBCXwwwyyjXoo",
           })
         );
-        assert.ok(subHtml.includes("5-Minute Daily Indie Digest"));
+        assert.ok(subHtml.includes("Weekly Verified $MRR Digest"));
+        assert.ok(subHtml.includes("Daily Top 5"));
         assert.equal(/[\u4e00-\u9fff\u3040-\u30ff]/.test(subHtml), false);
+
+        const dailyHtml = renderToString(
+          h(NewsletterCard, {
+            copy: buildNewsletterIslandCopy("en"),
+            locale: "en",
+            placement,
+            defaultCadence: "daily",
+            turnstileSiteKey: "0x4AAAAAAGbYBCXwwwyyjXoo",
+          })
+        );
+        assert.ok(dailyHtml.includes("5-Minute Daily Indie Digest"));
       }
       assert.ok(RECENT_CORPUS_CACHE_LIMIT <= 400);
     });

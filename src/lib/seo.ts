@@ -32,6 +32,22 @@ import type {
   SignalItem,
 } from "@/types/signal";
 
+export const INDEXABLE_SIGNAL_MIN_SCORE = 8.0;
+
+/**
+ * Quality gate for Google/Bing indexation & Sitemap inclusion:
+ * - Any signal backed by a deep LLM commercial dossier (`dossier.source === "llm"`) is always indexed;
+ * - Otherwise, only high-conviction signals (`score >= 8.0`) are indexed, while thinner Layer-A
+ *   daily items (`6.3–7.99`) render `noindex, follow` to preserve crawl budget and topical authority.
+ */
+export function isIndexableSignalDetail(
+  item: { score: number },
+  dossier?: { source?: string } | null
+): boolean {
+  if (dossier?.source === "llm") return true;
+  return Number.isFinite(item.score) && item.score >= INDEXABLE_SIGNAL_MIN_SCORE;
+}
+
 export interface PageSeoMetadata {
   metadataBase: URL;
   title: string;
@@ -638,7 +654,7 @@ export function buildSignalDetailMetadata({
       ...buildTwitterAttribution(env),
     },
     robots: {
-      index: true,
+      index: isIndexableSignalDetail(item, dossier),
       follow: true,
     },
     ...resolveGoogleVerification(env),

@@ -70,6 +70,11 @@ export interface HeaderIslandCopy {
 export interface NewsletterIslandCopy {
   newsletterTitle: string;
   newsletterDesc: string;
+  newsletterWeeklyTitle: string;
+  newsletterWeeklyDesc: string;
+  newsletterWeeklyLabel: string;
+  newsletterWeeklyBadge: string;
+  newsletterDailyLabel: string;
   newsletterSuccess: string;
   newsletterCheckInbox: string;
   newsletterPendingMailer: string;
@@ -259,6 +264,11 @@ export function buildNewsletterIslandCopy(
   return {
     newsletterTitle: s.newsletterTitle,
     newsletterDesc: s.newsletterDesc,
+    newsletterWeeklyTitle: s.newsletterWeeklyTitle,
+    newsletterWeeklyDesc: s.newsletterWeeklyDesc,
+    newsletterWeeklyLabel: s.newsletterWeeklyLabel,
+    newsletterWeeklyBadge: s.newsletterWeeklyBadge,
+    newsletterDailyLabel: s.newsletterDailyLabel,
     newsletterSuccess: s.newsletterSuccess,
     newsletterCheckInbox: s.newsletterCheckInbox,
     newsletterPendingMailer: s.newsletterPendingMailer,

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 48" width="220" height="48" role="img" aria-label="Featured on AI Founder Radar">
+  <defs>
+    <linearGradient id="afr-badge-light-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F8FAFC"/>
+    </linearGradient>
+    <linearGradient id="afr-badge-light-icon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#ECFDF5"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.75" y="0.75" width="218.5" height="46.5" rx="11" fill="url(#afr-badge-light-bg)" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="9" y="8" width="32" height="32" rx="8.5" fill="url(#afr-badge-light-icon)" stroke="#6EE7B7" stroke-width="1.25"/>
+  <g transform="translate(14.2 13.2) scale(0.9)">
+    <path fill="#064E3B" d="M10.4849 13.5151L15.133 18.1632C15.5289 18.5591 15.7513 19.0961 15.7513 19.656C15.7513 20.3394 15.4206 20.9805 14.8637 21.3766C13.3774 22.4327 11.5993 23.0001 9.776 23.0001C8.3374 23.0001 6.9207 22.6467 5.6506 21.971C2.7875 20.4461 0.999 17.4661 1 14.2222C1 12.3996 1.5673 10.6222 2.6232 9.1367C3.0193 8.5796 3.6605 8.2487 4.344 8.2487C4.9038 8.2487 5.4407 8.471 5.8366 8.8668L10.4849 13.5151Z"/>
+    <path stroke="#2563EB" fill="none" stroke-linecap="round" stroke-width="2.2" d="M9.7778 14.2222L12.5 11.5"/>
+    <path stroke="#10B981" fill="none" stroke-linecap="round" stroke-width="2.1" d="M13.1111 6.4444C15.5657 6.4444 17.5556 8.4343 17.5556 10.8889M13.1111 2C18.0203 2 22 5.9797 22 10.8889"/>
+  </g>
+  <text x="51" y="19.5" fill="#059669" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="9.2" font-weight="700" letter-spacing="0.9">FEATURED ON</text>
+  <text x="51" y="35.5" fill="#0F172A" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="14" font-weight="700" letter-spacing="-0.2">AI Founder Radar</text>
+  <circle cx="204" cy="14" r="3" fill="#10B981"/>
+</svg>

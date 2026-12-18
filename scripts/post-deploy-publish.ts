@@ -266,7 +266,7 @@ export async function runPostDeployPublish(
         const slugRes = await d1.query<{ seo_slug: string }>(
           `SELECT seo_slug
            FROM signal_items
-           WHERE score >= 6.3 AND seo_slug != ''
+           WHERE score >= 8.0 AND seo_slug != ''
            ORDER BY date_key DESC, score DESC
            LIMIT 25`
         );
@@ -398,7 +398,7 @@ export async function runPostDeployPublish(
         await d1.first<{ cnt: number }>(
           `SELECT COUNT(*) AS cnt
            FROM signal_items
-           WHERE score >= 6.3 AND seo_slug != ''`
+           WHERE score >= 8.0 AND seo_slug != ''`
         )
       )?.cnt ?? 0
     );

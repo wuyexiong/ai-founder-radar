@@ -1,21 +1,37 @@
 import type { TargetedSubmitEvent } from "preact";
-import { useState } from "preact/hooks";
-import { CheckCircle2, Loader2, Send } from "lucide-preact";
+import { useMemo, useState } from "preact/hooks";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Send,
+  Sparkles,
+} from "lucide-preact";
 import type { Locale } from "@/i18n/config";
 import type { SubmitFormCopy } from "@/i18n/static-docs";
 import { trackRadarEvent } from "@/lib/analytics";
+import { copyTextToClipboard } from "@/lib/clipboard";
+import {
+  type BadgeThemeVariant,
+  buildFeaturedBadgeSnippets,
+} from "@/lib/submissions";
+import { cn } from "@/lib/utils";
 import { normalizeTurnstileSiteKey, TurnstileField } from "./TurnstileField";
 
 export interface SubmitProductFormProps {
   locale: Locale;
   copy: SubmitFormCopy;
   turnstileSiteKey?: string;
+  siteUrl?: string;
 }
 
 export function SubmitProductForm({
   locale,
   copy,
   turnstileSiteKey: rawSiteKey,
+  siteUrl = "https://radar.aibuildon.com",
 }: SubmitProductFormProps) {
   const turnstileSiteKey = normalizeTurnstileSiteKey(rawSiteKey);
 
@@ -23,26 +39,63 @@ export function SubmitProductForm({
   const [productUrl, setProductUrl] = useState("");
   const [tagline, setTagline] = useState("");
   const [metricsProof, setMetricsProof] = useState("");
+  const [badgeUrl, setBadgeUrl] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [honeypot, setHoneypot] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
 
+  const [badgeTheme, setBadgeTheme] = useState<BadgeThemeVariant>("dark");
+  const [badgeFormat, setBadgeFormat] = useState<"html" | "markdown">("html");
+  const [badgeCopied, setBadgeCopied] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [submittedFastTrack, setSubmittedFastTrack] = useState(false);
+  const [submittedProductName, setSubmittedProductName] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const badgeSnippets = useMemo(
+    () =>
+      buildFeaturedBadgeSnippets({
+        siteUrl,
+        locale,
+        theme: badgeTheme,
+      }),
+    [siteUrl, locale, badgeTheme]
+  );
+
+  const activeSnippet =
+    badgeFormat === "html" ? badgeSnippets.html : badgeSnippets.markdown;
+
+  const handleCopyBadge = async (placement: "form" | "success") => {
+    const ok = await copyTextToClipboard(activeSnippet);
+    if (ok) {
+      setBadgeCopied(true);
+      setTimeout(() => setBadgeCopied(false), 2000);
+      trackRadarEvent("submit_badge_copy", {
+        locale,
+        format: badgeFormat,
+        theme: badgeTheme,
+        placement,
+      });
+    }
+  };
 
   const resetForm = () => {
     setProductName("");
     setProductUrl("");
     setTagline("");
     setMetricsProof("");
+    setBadgeUrl("");
     setContactEmail("");
     setHoneypot("");
     setTurnstileToken("");
     setTurnstileResetNonce((n) => n + 1);
     setErrorMsg(null);
     setSubmitted(false);
+    setSubmittedFastTrack(false);
+    setSubmittedProductName("");
   };
 
   const handleSubmit = async (e: TargetedSubmitEvent<HTMLFormElement>) => {
@@ -54,6 +107,7 @@ export function SubmitProductForm({
     const trimmedUrl = productUrl.trim();
     const trimmedTagline = tagline.trim();
     const trimmedEmail = contactEmail.trim();
+    const trimmedBadgeUrl = badgeUrl.trim();
 
     if (trimmedName.length < 2 || trimmedName.length > 120) {
       setErrorMsg(copy.errName);
@@ -65,6 +119,13 @@ export function SubmitProductForm({
     }
     if (trimmedTagline.length < 8 || trimmedTagline.length > 280) {
       setErrorMsg(copy.errTagline);
+      return;
+    }
+    if (
+      trimmedBadgeUrl &&
+      !/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmedBadgeUrl)
+    ) {
+      setErrorMsg(copy.errBadgeUrl);
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
@@ -82,6 +143,7 @@ export function SubmitProductForm({
           productUrl: trimmedUrl,
           tagline: trimmedTagline,
           metricsProof: metricsProof.trim(),
+          ...(trimmedBadgeUrl ? { badgeUrl: trimmedBadgeUrl } : {}),
           contactEmail: trimmedEmail,
           locale,
           website: honeypot,
@@ -92,10 +154,17 @@ export function SubmitProductForm({
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         code?: string;
+        fastTrack?: boolean;
       } | null;
 
       if (res.ok && data?.ok) {
-        trackRadarEvent("product_submission", { locale, tier: "free" });
+        const fastTrack = Boolean(data.fastTrack || trimmedBadgeUrl);
+        trackRadarEvent("product_submission", {
+          locale,
+          tier: fastTrack ? "badge_fast_track" : "free",
+        });
+        setSubmittedFastTrack(fastTrack);
+        setSubmittedProductName(trimmedName);
         setSubmitted(true);
         return;
       }
@@ -109,6 +178,9 @@ export function SubmitProductForm({
           break;
         case "INVALID_TAGLINE":
           setErrorMsg(copy.errTagline);
+          break;
+        case "INVALID_BADGE_URL":
+          setErrorMsg(copy.errBadgeUrl);
           break;
         case "INVALID_EMAIL":
           setErrorMsg(copy.errEmail);
@@ -136,23 +208,170 @@ export function SubmitProductForm({
     }
   };
 
-  if (submitted) {
-    return (
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 text-center dark:border-emerald-500/30 dark:bg-emerald-950/25">
-        <CheckCircle2 class="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-400" />
-        <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-white">
-          {copy.successTitle}
-        </h3>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-          {copy.successDesc}
+  const renderBadgeWidget = (placement: "form" | "success") => (
+    <div className="rounded-xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/75 via-white to-white p-3.5 dark:border-emerald-500/30 dark:from-emerald-950/25 dark:via-slate-900/70 dark:to-slate-900/70">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10px] font-bold tracking-wide text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+          <Sparkles class="h-3 w-3" />
+          <span>{copy.badgeBoxBadge}</span>
+        </span>
+        <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[10.5px] font-semibold dark:border-slate-700 dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => setBadgeTheme("dark")}
+            className={cn(
+              "rounded px-2 py-0.5 transition-colors cursor-pointer",
+              badgeTheme === "dark"
+                ? "bg-slate-900 text-white dark:bg-slate-700"
+                : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+            )}
+          >
+            {copy.badgeThemeDark}
+          </button>
+          <button
+            type="button"
+            onClick={() => setBadgeTheme("light")}
+            className={cn(
+              "rounded px-2 py-0.5 transition-colors cursor-pointer",
+              badgeTheme === "light"
+                ? "bg-slate-900 text-white dark:bg-slate-700"
+                : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+            )}
+          >
+            {copy.badgeThemeLight}
+          </button>
+        </div>
+      </div>
+
+      {placement === "form" ? (
+        <>
+          <h3 className="mt-2 text-xs font-bold text-slate-900 dark:text-white">
+            {copy.badgeBoxTitle}
+          </h3>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+            {copy.badgeBoxDesc}
+          </p>
+        </>
+      ) : (
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+          {copy.successBadgePrompt}
         </p>
+      )}
+
+      <div className="mt-2.5 flex items-center justify-center rounded-lg border border-slate-200/80 bg-slate-100/70 px-3 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+        <img
+          src={`/badges/featured-${badgeTheme}.svg`}
+          alt="Featured on AI Founder Radar"
+          width={220}
+          height={48}
+          loading="lazy"
+          className="h-12 w-[220px]"
+        />
+      </div>
+
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[10.5px] font-semibold dark:border-slate-700 dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => setBadgeFormat("html")}
+            className={cn(
+              "rounded px-2 py-0.5 transition-colors cursor-pointer",
+              badgeFormat === "html"
+                ? "bg-blue-600 text-white"
+                : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+            )}
+          >
+            {copy.badgeTabHtml}
+          </button>
+          <button
+            type="button"
+            onClick={() => setBadgeFormat("markdown")}
+            className={cn(
+              "rounded px-2 py-0.5 transition-colors cursor-pointer",
+              badgeFormat === "markdown"
+                ? "bg-blue-600 text-white"
+                : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+            )}
+          >
+            {copy.badgeTabMarkdown}
+          </button>
+        </div>
+
         <button
           type="button"
-          onClick={resetForm}
-          className="mt-4 inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          data-copy-badge-btn="true"
+          onClick={() => handleCopyBadge(placement)}
+          className="inline-flex h-7 items-center gap-1 rounded-md bg-slate-900 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-600 cursor-pointer dark:bg-emerald-600 dark:hover:bg-emerald-500"
         >
-          {copy.submitAnotherBtn}
+          {badgeCopied ? (
+            <>
+              <Check class="h-3 w-3" />
+              <span>{copy.badgeCopiedBtn}</span>
+            </>
+          ) : (
+            <>
+              <Copy class="h-3 w-3" />
+              <span>{copy.badgeCopyBtn}</span>
+            </>
+          )}
         </button>
+      </div>
+
+      <pre className="mt-2 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-950 p-2 font-mono text-[10.5px] leading-relaxed text-emerald-300 dark:border-slate-800">
+        <code>{activeSnippet}</code>
+      </pre>
+    </div>
+  );
+
+  if (submitted) {
+    const shareText =
+      locale === "zh"
+        ? `刚把 ${submittedProductName} 提交到 AI Founder Radar（全球 Micro-SaaS 真实营收与新品雷达）！🚀 ${badgeSnippets.targetUrl}`
+        : locale === "zh-TW"
+          ? `剛把 ${submittedProductName} 提交到 AI Founder Radar（全球 Micro-SaaS 真實營收與新品雷達）！🚀 ${badgeSnippets.targetUrl}`
+          : locale === "ja"
+            ? `${submittedProductName} を AI Founder Radar に掲載申請しました！🚀 ${badgeSnippets.targetUrl}`
+            : `Just submitted ${submittedProductName} to AI Founder Radar — tracking verified Micro-SaaS MRR & solo launches! 🚀 ${badgeSnippets.targetUrl}`;
+    const xIntentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}`;
+
+    return (
+      <div className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 dark:border-emerald-500/30 dark:bg-emerald-950/25">
+        <div className="text-center">
+          <CheckCircle2 class="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+          <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-white">
+            {copy.successTitle}
+          </h3>
+          {submittedFastTrack && (
+            <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+              <Sparkles class="h-3 w-3" />
+              <span>{copy.successFastTrackTag}</span>
+            </span>
+          )}
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {copy.successDesc}
+          </p>
+        </div>
+
+        {!submittedFastTrack && renderBadgeWidget("success")}
+
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          <a
+            href={xIntentUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-600 dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
+            <span>{copy.successShareXCta}</span>
+            <ExternalLink class="h-3.5 w-3.5" />
+          </a>
+          <button
+            type="button"
+            onClick={resetForm}
+            className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            {copy.submitAnotherBtn}
+          </button>
+        </div>
       </div>
     );
   }
@@ -248,6 +467,31 @@ export function SubmitProductForm({
           placeholder={copy.metricsProofPlaceholder}
           className="block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         />
+      </div>
+
+      {/* Badge Backlink Fast-Track Exchange */}
+      {renderBadgeWidget("form")}
+
+      <div>
+        <label
+          htmlFor="submit-badge-url"
+          className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+        >
+          {copy.badgeUrlLabel}
+        </label>
+        <input
+          id="submit-badge-url"
+          name="badgeUrl"
+          type="url"
+          maxLength={500}
+          value={badgeUrl}
+          onInput={(e) => setBadgeUrl(e.currentTarget.value)}
+          placeholder={copy.badgeUrlPlaceholder}
+          className="block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        />
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          {copy.badgeUrlHint}
+        </p>
       </div>
 
       <div>

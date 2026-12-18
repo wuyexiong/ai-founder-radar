@@ -71,16 +71,32 @@ export interface SubmitFormCopy {
   metricsProofPlaceholder: string;
   contactEmailLabel: string;
   contactEmailPlaceholder: string;
+  badgeBoxBadge: string;
+  badgeBoxTitle: string;
+  badgeBoxDesc: string;
+  badgeThemeDark: string;
+  badgeThemeLight: string;
+  badgeTabHtml: string;
+  badgeTabMarkdown: string;
+  badgeCopyBtn: string;
+  badgeCopiedBtn: string;
+  badgeUrlLabel: string;
+  badgeUrlPlaceholder: string;
+  badgeUrlHint: string;
   submitBtn: string;
   submittingBtn: string;
   privacyNote: string;
   successTitle: string;
   successDesc: string;
+  successFastTrackTag: string;
+  successBadgePrompt: string;
+  successShareXCta: string;
   submitAnotherBtn: string;
   errName: string;
   errUrl: string;
   errTagline: string;
   errEmail: string;
+  errBadgeUrl: string;
   errRateLimited: string;
   errTurnstile: string;
   errLocalDemo: string;
@@ -111,6 +127,11 @@ export interface SubmitDocCopy {
   featured: SubmitFeaturedCopy;
   guidelinesHeading: string;
   guidelines: string[];
+  communityHeading: string;
+  communitySubnote: string;
+  communityFeaturedTag: string;
+  communityVerifiedBadgeTag: string;
+  communityVisitCta: string;
   aboutCta: string;
   exploreCta: string;
 }
@@ -838,6 +859,20 @@ const EN_SUBMIT: SubmitDocCopy = {
       "e.g. $4.2k MRR via Stripe, 1,200 paying users, or TrustMRR / App Store link",
     contactEmailLabel: "Founder Contact Email",
     contactEmailPlaceholder: "founder@yourproduct.com",
+    badgeBoxBadge: "24H FREE FAST-TRACK · DOFOLLOW",
+    badgeBoxTitle: "Embed Badge to Skip the Queue (Free)",
+    badgeBoxDesc:
+      "Add our lightweight SVG badge to your homepage footer or launch page to unlock 24-hour priority review and a permanent dofollow backlink upon approval.",
+    badgeThemeDark: "Dark",
+    badgeThemeLight: "Light",
+    badgeTabHtml: "HTML",
+    badgeTabMarkdown: "Markdown",
+    badgeCopyBtn: "Copy Embed",
+    badgeCopiedBtn: "Copied!",
+    badgeUrlLabel: "Page URL Where You Placed the Badge (Optional)",
+    badgeUrlPlaceholder: "https://yourproduct.com (where the badge is live)",
+    badgeUrlHint:
+      "Optional. Leave blank for the standard weekly queue, or paste your badge URL for 24h Fast-Track.",
     submitBtn: "Submit for Free Review",
     submittingBtn: "Submitting…",
     privacyNote:
@@ -845,11 +880,17 @@ const EN_SUBMIT: SubmitDocCopy = {
     successTitle: "Submission Received!",
     successDesc:
       "Thanks for sharing your product. It has entered our editorial screening queue across all 4 languages.",
+    successFastTrackTag: "24h Badge Fast-Track Activated",
+    successBadgePrompt:
+      "Want faster review & a dofollow backlink? Add our badge to your site footer:",
+    successShareXCta: "Share Submission on X ↗",
     submitAnotherBtn: "Submit Another Product",
     errName: "Please enter a valid product name (2–120 characters).",
     errUrl: "Please enter a valid public https:// or http:// website URL.",
     errTagline: "Please describe your product positioning in 8–280 characters.",
     errEmail: "Please enter a valid contact email address.",
+    errBadgeUrl:
+      "Please enter a valid public https:// or http:// URL where the badge is placed.",
     errRateLimited:
       "Too many submissions from this network recently. Please try again later.",
     errTurnstile: "Please complete the human verification challenge and retry.",
@@ -883,6 +924,12 @@ const EN_SUBMIT: SubmitDocCopy = {
     "Actionable value for solo founders, SMB buyers, developers, or creators (no vague hype wrappers).",
     "Transparent metrics (Stripe/Polar/RevenueCat MRR, paying users, or real launch traction) significantly improve selection odds.",
   ],
+  communityHeading: "Recently Featured Community Launches",
+  communitySubnote:
+    "Founder-submitted products vetted by our editorial team across global niches.",
+  communityFeaturedTag: "Featured",
+  communityVerifiedBadgeTag: "Badge Partner",
+  communityVisitCta: "Visit Product ↗",
   aboutCta: "← Read Scoring Methodology",
   exploreCta: "Browse Today's Live Signals →",
 };
@@ -912,16 +959,35 @@ const ZH_SUBMIT: SubmitDocCopy = {
       "例如：Stripe 验证 $4.2k MRR、1,200 付费用户，或附 TrustMRR / App Store 链接",
     contactEmailLabel: "创始人联系邮箱",
     contactEmailPlaceholder: "founder@yourproduct.com",
+    badgeBoxBadge: "24h 免费极速通道 · Dofollow 外链",
+    badgeBoxTitle: "挂上官方徽章，免费免排队优先审核",
+    badgeBoxDesc:
+      "在你的产品官网页脚或发布页嵌入下方轻量 SVG 徽章，审核通过后享 24 小时优先评测 + 永久 Dofollow 外链展示位。",
+    badgeThemeDark: "深色",
+    badgeThemeLight: "浅色",
+    badgeTabHtml: "HTML 代码",
+    badgeTabMarkdown: "Markdown",
+    badgeCopyBtn: "复制徽章代码",
+    badgeCopiedBtn: "已复制！",
+    badgeUrlLabel: "放置徽章的页面 URL（选填）",
+    badgeUrlPlaceholder: "https://yourproduct.com（填写已挂徽章的页面地址）",
+    badgeUrlHint:
+      "选填：留空走常规免费排期；填写已挂徽章页面链接即可解锁 24h 极速审核通道。",
     submitBtn: "免费提交产品",
     submittingBtn: "提交中…",
     privacyNote: "邮箱仅用于编辑部收录跟进，绝不公开展示或向第三方出售。",
     successTitle: "已收到你的产品提交！",
     successDesc: "感谢自荐，你的产品已进入四语种商业信号编辑部候选队列。",
+    successFastTrackTag: "已进入 24h 徽章极速审核通道",
+    successBadgePrompt:
+      "想加速过审并拿 Dofollow 外链？现在就把轻量徽章贴到官网页脚：",
+    successShareXCta: "在 X 上同步宣传这次提交 ↗",
     submitAnotherBtn: "继续提交其他产品",
     errName: "请填写有效的产品名称（2–120 字）。",
     errUrl: "请填写合法的公网 https:// 或 http:// 产品官网地址。",
     errTagline: "请填写 8–280 字的一句话定位描述。",
     errEmail: "请填写有效的联系邮箱地址。",
+    errBadgeUrl: "请填写合法的公网 https:// 或 http:// 徽章所在页面地址。",
     errRateLimited: "当前网络提交过于频繁，请 10 分钟后再试。",
     errTurnstile: "请先完成人机校验后重新提交。",
     errLocalDemo:
@@ -954,6 +1020,11 @@ const ZH_SUBMIT: SubmitDocCopy = {
     "解决细分人群真实刚需（开发者、电商卖家、创作者或中小企业），拒绝空洞套壳。",
     "附带可核验的增长数据（Stripe/Polar MRR、付费用户数或真实榜单表现）可大幅提升入选率。",
   ],
+  communityHeading: "近期社区精选收录",
+  communitySubnote: "由独立开发者自荐并通过编辑部审核的全球出海产品。",
+  communityFeaturedTag: "精选推荐",
+  communityVerifiedBadgeTag: "徽章互换伙伴",
+  communityVisitCta: "访问官网 ↗",
   aboutCta: "← 查看评分筛选标准",
   exploreCta: "浏览今日最新商业信号 →",
 };
@@ -983,16 +1054,35 @@ const ZH_TW_SUBMIT: SubmitDocCopy = {
       "例如：Stripe 驗證 $4.2k MRR、1,200 付費用戶，或附 TrustMRR / App Store 連結",
     contactEmailLabel: "創辦人聯絡信箱",
     contactEmailPlaceholder: "founder@yourproduct.com",
+    badgeBoxBadge: "24h 免費極速通道 · Dofollow 外鏈",
+    badgeBoxTitle: "掛上官方徽章，免費免排隊優先審核",
+    badgeBoxDesc:
+      "在你的產品官網頁尾或發佈頁嵌入下方輕量 SVG 徽章，審核通過後享 24 小時優先評測 + 永久 Dofollow 外鏈展示位。",
+    badgeThemeDark: "深色",
+    badgeThemeLight: "淺色",
+    badgeTabHtml: "HTML 程式碼",
+    badgeTabMarkdown: "Markdown",
+    badgeCopyBtn: "複製徽章程式碼",
+    badgeCopiedBtn: "已複製！",
+    badgeUrlLabel: "放置徽章的頁面 URL（選填）",
+    badgeUrlPlaceholder: "https://yourproduct.com（填寫已掛徽章的頁面網址）",
+    badgeUrlHint:
+      "選填：留空走常規免費排期；填寫已掛徽章頁面連結即可解鎖 24h 極速審核通道。",
     submitBtn: "免費提交產品",
     submittingBtn: "提交中…",
     privacyNote: "信箱僅用於編輯部聯繫跟進，絕不公開顯示或出售給第三方。",
     successTitle: "已收到你的產品提交！",
     successDesc: "感謝自薦，你的產品已進入四語系商業信號編輯部候選佇列。",
+    successFastTrackTag: "已進入 24h 徽章極速審核通道",
+    successBadgePrompt:
+      "想加速過審並取得 Dofollow 外鏈？現在就把輕量徽章貼到官網頁尾：",
+    successShareXCta: "在 X 上同步宣傳這次提交 ↗",
     submitAnotherBtn: "繼續提交其他產品",
     errName: "請填寫有效的產品名稱（2–120 字）。",
     errUrl: "請填寫合法的公開 https:// 或 http:// 產品官網網址。",
     errTagline: "請填寫 8–280 字的一句話定位描述。",
     errEmail: "請填寫有效的聯絡信箱地址。",
+    errBadgeUrl: "請填寫合法的公開 https:// 或 http:// 徽章所在頁面網址。",
     errRateLimited: "目前網路提交過於頻繁，請 10 分鐘後再試。",
     errTurnstile: "請先完成人機驗證後再重新提交。",
     errLocalDemo:
@@ -1025,6 +1115,11 @@ const ZH_TW_SUBMIT: SubmitDocCopy = {
     "解決細分客群真實剛需（開發者、電商賣家、創作者或中小企業），不收錄空洞套殼。",
     "提供可核驗的成長數據（Stripe/Polar MRR、付費用戶數或暢銷榜表現）可大幅提高入選率。",
   ],
+  communityHeading: "近期社群精選收錄",
+  communitySubnote: "由獨立開發者自薦並通過編輯部審核的全球出海產品。",
+  communityFeaturedTag: "精選推薦",
+  communityVerifiedBadgeTag: "徽章互換夥伴",
+  communityVisitCta: "造訪官網 ↗",
   aboutCta: "← 檢視評分篩選標準",
   exploreCta: "瀏覽今日最新商業信號 →",
 };
@@ -1054,6 +1149,20 @@ const JA_SUBMIT: SubmitDocCopy = {
       "例: Stripe認証 $4.2k MRR、有料ユーザー1,200名、または TrustMRR / App Store URL",
     contactEmailLabel: "連絡先メールアドレス",
     contactEmailPlaceholder: "founder@yourproduct.com",
+    badgeBoxBadge: "24時間無料優先審査・Dofollowリンク",
+    badgeBoxTitle: "公式バッジ掲載で無料ファストトラック",
+    badgeBoxDesc:
+      "公式サイトのフッター等に軽量SVGバッジを設置すると、24時間以内の優先審査と採択後の恒久Dofollowバックリンクが無料解放されます。",
+    badgeThemeDark: "ダーク",
+    badgeThemeLight: "ライト",
+    badgeTabHtml: "HTML",
+    badgeTabMarkdown: "Markdown",
+    badgeCopyBtn: "コードをコピー",
+    badgeCopiedBtn: "コピーしました！",
+    badgeUrlLabel: "バッジ設置ページの URL（任意）",
+    badgeUrlPlaceholder: "https://yourproduct.com（バッジを設置したページ）",
+    badgeUrlHint:
+      "任意：空欄の場合は通常の週次審査、設置URLを入力すると24時間優先審査へ進みます。",
     submitBtn: "無料で掲載申請する",
     submittingBtn: "送信中…",
     privacyNote:
@@ -1061,11 +1170,17 @@ const JA_SUBMIT: SubmitDocCopy = {
     successTitle: "申請を受け付けました！",
     successDesc:
       "ご投稿ありがとうございます。4言語対応の編集部審査キューへ登録されました。",
+    successFastTrackTag: "24時間バッジ優先審査が有効化されました",
+    successBadgePrompt:
+      "優先審査とDofollowリンクをご希望の場合は、フッターにバッジを設置してください：",
+    successShareXCta: "X で掲載申請をシェアする ↗",
     submitAnotherBtn: "別のプロダクトを申請する",
     errName: "有効なプロダクト名（2〜120文字）を入力してください。",
     errUrl: "公開されている https:// または http:// のURLを入力してください。",
     errTagline: "一言ピッチは8〜280文字で入力してください。",
     errEmail: "有効なメールアドレスを入力してください。",
+    errBadgeUrl:
+      "バッジ設置先の公開 https:// または http:// URL を入力してください。",
     errRateLimited:
       "短時間に送信が集中しています。しばらくしてから再度お試しください。",
     errTurnstile: "ボット対策認証を完了してから再度送信してください。",
@@ -1099,6 +1214,12 @@ const JA_SUBMIT: SubmitDocCopy = {
     "個人開発者・SMB・クリエイターの具体的な実務課題を解決していること。",
     "検証可能な売上指標（Stripe/Polar MRR、有料ユーザー数、ランキング実績）があると採択率が大幅に高まります。",
   ],
+  communityHeading: "最近掲載されたコミュニティ製品",
+  communitySubnote:
+    "ファウンダーから申請され編集部審査を通過した注目プロダクト一覧です。",
+  communityFeaturedTag: "注目",
+  communityVerifiedBadgeTag: "バッジ掲載パートナー",
+  communityVisitCta: "公式サイトを見る ↗",
   aboutCta: "← 採点・審査基準を読む",
   exploreCta: "本日の最新シグナルを見る →",
 };

@@ -35,6 +35,7 @@ export interface SeedSubscriberInput {
   id: string;
   email: string;
   locale: string;
+  cadence?: string;
   status: string;
   unsubscribeToken: string;
   confirmToken?: string | null;
@@ -50,6 +51,7 @@ export interface SubscriberViewRow {
   id: string;
   email: string;
   locale: string;
+  cadence: string;
   status: string;
   unsubscribeToken: string;
   confirmToken: string | null;
@@ -129,6 +131,7 @@ function mapSubscriberRow(raw: Record<string, unknown>): SubscriberViewRow {
     id: String(raw.id),
     email: String(raw.email),
     locale: String(raw.locale),
+    cadence: typeof raw.cadence === "string" ? raw.cadence : "daily",
     status: String(raw.status),
     unsubscribeToken: String(raw.unsubscribe_token),
     confirmToken:
@@ -306,14 +309,15 @@ export function createTestD1(
         const nowIso = new Date().toISOString();
         await rawExecutor.run(
           `INSERT INTO newsletter_subscribers (
-             id, email, locale, status, unsubscribe_token, confirm_token,
+             id, email, locale, cadence, status, unsubscribe_token, confirm_token,
              confirm_sent_at, confirmed_at, signup_ip_hash, last_sent_date,
              created_at, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
           [
             r.id,
             r.email.toLowerCase(),
             r.locale,
+            r.cadence ?? "daily",
             r.status,
             r.unsubscribeToken,
             r.confirmToken ?? null,

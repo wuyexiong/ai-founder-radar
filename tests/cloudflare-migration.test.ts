@@ -705,7 +705,10 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
     const parsedMeta = parseCorpusRuntimeSnapshot(metaRow.payload_json);
     assert.ok(parsedMeta);
     assert.equal(parsedMeta.corpusSize, scores.length);
-    assert.equal(parsedMeta.sitemapShardSummary.totalCount, scores.length);
+    assert.equal(
+      parsedMeta.sitemapShardSummary.totalCount,
+      scores.filter((s) => s >= 8.0).length
+    );
     assert.deepEqual(parsedMeta.sitemapShardSummary.shardDates, ["2026-12-06"]);
 
     for (const s of scores) {
@@ -742,10 +745,11 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
     }
 
     // 3. Verify getIndexableSignalShardSummary hits corpus_meta (1 PK row, zero window-function CTE!)
+    const indexableCount = scores.filter((s) => s >= 8.0).length;
     testD1.resetStats();
     const shardSum = await getIndexableSignalShardSummary(1000);
     assert.deepEqual(shardSum, {
-      totalCount: scores.length,
+      totalCount: indexableCount,
       shardDates: ["2026-12-06"],
     });
     for (const sql of testD1.stats.sqlLog) {
@@ -760,8 +764,8 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
     testD1.resetStats();
     const customShardSum = await getIndexableSignalShardSummary(4);
     assert.ok(customShardSum);
-    assert.equal(customShardSum.totalCount, scores.length);
-    assert.equal(customShardSum.shardDates.length, 3);
+    assert.equal(customShardSum.totalCount, indexableCount);
+    assert.equal(customShardSum.shardDates.length, Math.ceil(indexableCount / 4));
     for (const sql of testD1.stats.sqlLog) {
       assert.equal(/row_number\(\)|OVER\s*\(/i.test(sql), false);
     }

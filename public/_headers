@@ -18,6 +18,10 @@
 /icon.svg
   Cache-Control: public, max-age=86400, s-maxage=2592000
 
+/badges/*
+  Cache-Control: public, max-age=86400, s-maxage=2592000
+  Access-Control-Allow-Origin: *
+
 /en
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
 

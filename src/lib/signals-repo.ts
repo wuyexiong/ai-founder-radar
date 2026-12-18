@@ -16,7 +16,14 @@ import {
   estimateFallbackScorePercentile,
   parseCorpusRuntimeSnapshot,
 } from "@/lib/corpus-meta";
-import { buildSafeFts5MatchQuery } from "@/lib/fts";
+import {
+  buildRelaxedFts5MatchQuery,
+  buildSafeFts5MatchQuery,
+} from "@/lib/fts";
+import {
+  INDEXABLE_SIGNAL_MIN_SCORE,
+  isIndexableSignalDetail,
+} from "@/lib/seo";
 import { localizeSourceSublabel } from "@/lib/localize-sublabel";
 import { createBoundedIpRateLimiter } from "@/lib/rate-limit";
 import {
@@ -169,6 +176,7 @@ export const HUB_DISPLAY_ITEMS_LIMIT = 60;
 export const WORKER_DAILY_DISPLAY_ITEMS_LIMIT = 60;
 export const WORKER_DAILY_SCAN_ITEMS_LIMIT = 140;
 export const SITEMAP_SIGNALS_LIMIT = 5000;
+export { INDEXABLE_SIGNAL_MIN_SCORE, isIndexableSignalDetail };
 export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
 export const HOME_INITIAL_SSR_LIMIT = 15;
 
@@ -2244,37 +2252,52 @@ export async function searchSignalsCorpus(
     try {
       const selectCols = buildNarrowSignalSelectSql(params.locale, "s");
       const candidateCap = category || platform ? 500 : 300;
-      const filterClauses: string[] = [];
-      const bindParams: D1ScalarParam[] = [ftsMatch, candidateCap];
+      const executeFtsSearch = async (
+        matchExpr: string,
+        sortByRelevanceFirst: boolean
+      ) => {
+        const paramsList: D1ScalarParam[] = [matchExpr, candidateCap];
+        const whereParts: string[] = [];
+        if (category) {
+          paramsList.push(category);
+          whereParts.push(`s.category = ?${paramsList.length}`);
+        }
+        if (platform) {
+          paramsList.push(platform);
+          whereParts.push(`s.source_platform = ?${paramsList.length}`);
+        }
+        paramsList.push(limit);
+        const limitPlaceholder = `?${paramsList.length}`;
+        const whereClause =
+          whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
+        const orderByClause = sortByRelevanceFirst
+          ? "ORDER BY f.rank_bm25 ASC, s.score DESC, s.date_key DESC"
+          : "ORDER BY s.score DESC, s.date_key DESC";
 
-      if (category) {
-        bindParams.push(category);
-        filterClauses.push(`s.category = ?${bindParams.length}`);
-      }
-      if (platform) {
-        bindParams.push(platform);
-        filterClauses.push(`s.source_platform = ?${bindParams.length}`);
-      }
-      bindParams.push(limit);
-      const limitParam = `?${bindParams.length}`;
-      const filterWhereSql =
-        filterClauses.length > 0 ? `WHERE ${filterClauses.join(" AND ")}` : "";
+        return d1.query<NarrowD1SignalRow>(
+          `SELECT ${selectCols}
+           FROM (
+             SELECT rowid, bm25(signal_fts) AS rank_bm25
+             FROM signal_fts
+             WHERE signal_fts MATCH ?1
+             ORDER BY bm25(signal_fts)
+             LIMIT ?2
+           ) f
+           CROSS JOIN signal_items s ON s.rowid = f.rowid
+           ${whereClause}
+           ${orderByClause}
+           LIMIT ${limitPlaceholder}`,
+          paramsList
+        );
+      };
 
-      const sqlRes = await d1.query<NarrowD1SignalRow>(
-        `SELECT ${selectCols}
-         FROM (
-           SELECT rowid
-           FROM signal_fts
-           WHERE signal_fts MATCH ?1
-           ORDER BY bm25(signal_fts)
-           LIMIT ?2
-         ) f
-         CROSS JOIN signal_items s ON s.rowid = f.rowid
-         ${filterWhereSql}
-         ORDER BY s.score DESC, s.date_key DESC
-         LIMIT ${limitParam}`,
-        bindParams
-      );
+      let sqlRes = await executeFtsSearch(ftsMatch, false);
+      if (sqlRes.results.length === 0) {
+        const relaxedMatch = buildRelaxedFts5MatchQuery(normalizedQuery);
+        if (relaxedMatch && relaxedMatch !== ftsMatch) {
+          sqlRes = await executeFtsSearch(relaxedMatch, true);
+        }
+      }
 
       const items = sqlRes.results.map((row) =>
         resolveLocalizedSignal(
@@ -2383,7 +2406,10 @@ async function getLocalIndexableSignalEntries(
   const capped = Math.max(1, Math.min(SITEMAP_SIGNALS_LIMIT, Math.floor(limit)));
   const { getLocalRawRecords: loadRecords } = await loadLocalFallbackModule();
   return loadRecords()
-    .filter((rec) => isValidSignalId(rec.id) && rec.score >= 6.3)
+    .filter(
+      (rec) =>
+        isValidSignalId(rec.id) && rec.score >= INDEXABLE_SIGNAL_MIN_SCORE
+    )
     .slice(0, capped)
     .map((rec) => ({
       id: rec.id,
@@ -2433,7 +2459,7 @@ export async function getIndexableSignalShardSummaryWithStatus(
         const res = await d1.query<{ date_key: string }>(
           `SELECT date_key
            FROM signal_items
-           WHERE score >= 6.3 AND seo_slug != ''
+           WHERE score >= 8.0 AND seo_slug != ''
            ORDER BY date_key DESC, score DESC
            LIMIT ?1`,
           [SITEMAP_SIGNALS_LIMIT]
@@ -2493,7 +2519,7 @@ export async function getIndexableSignalEntriesSliceWithStatus(
           }>(
             `SELECT id, seo_slug, date_key, score
              FROM signal_items
-             WHERE score >= 6.3 AND seo_slug != ''
+             WHERE score >= 8.0 AND seo_slug != ''
              ORDER BY date_key DESC, score DESC
              LIMIT ?1 OFFSET ?2`,
             [safeLimit, safeOffset]

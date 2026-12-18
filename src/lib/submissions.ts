@@ -8,6 +8,9 @@ export const SUBMISSION_URL_MAX = 500;
 export const SUBMISSION_TAGLINE_MIN = 8;
 export const SUBMISSION_TAGLINE_MAX = 280;
 export const SUBMISSION_PROOF_MAX = 400;
+export const SUBMISSION_BADGE_URL_MAX = 500;
+
+export type BadgeThemeVariant = "dark" | "light";
 
 export const SUBMISSION_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const MAX_SUBMISSIONS_PER_WINDOW = 5;
@@ -110,6 +113,66 @@ export function sanitizeSubmissionMetricsProof(
     return { ok: false };
   }
   return { ok: true, value: cleaned };
+}
+
+export function sanitizeSubmissionBadgeUrl(
+  raw: unknown
+): { ok: true; value: string } | { ok: false } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: "" };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false };
+  }
+  const trimmed = raw.replace(/[\r\n\0\t]/g, "").trim();
+  if (!trimmed) {
+    return { ok: true, value: "" };
+  }
+  if (trimmed.length > SUBMISSION_BADGE_URL_MAX) {
+    return { ok: false };
+  }
+  const safe = sanitizeSubmissionUrl(trimmed);
+  if (!safe) {
+    return { ok: false };
+  }
+  return { ok: true, value: safe };
+}
+
+export interface FeaturedBadgeSnippets {
+  imageUrl: string;
+  targetUrl: string;
+  html: string;
+  markdown: string;
+}
+
+/**
+ * Generates clean, zero-JS copyable HTML & Markdown embed snippets for the
+ * "Featured on AI Founder Radar" founder backlink exchange badge.
+ */
+export function buildFeaturedBadgeSnippets(params: {
+  siteUrl?: string;
+  locale?: string;
+  theme?: BadgeThemeVariant;
+}): FeaturedBadgeSnippets {
+  const origin = (params.siteUrl?.trim() || "https://radar.aibuildon.com").replace(
+    /\/+$/,
+    ""
+  );
+  const loc =
+    params.locale && ["en", "zh", "zh-TW", "ja"].includes(params.locale)
+      ? params.locale
+      : "en";
+  const variant: BadgeThemeVariant = params.theme === "light" ? "light" : "dark";
+  const imageUrl = `${origin}/badges/featured-${variant}.svg`;
+  const targetUrl = `${origin}/${loc}?utm_source=featured_badge`;
+  const alt = "Featured on AI Founder Radar";
+
+  return {
+    imageUrl,
+    targetUrl,
+    html: `<a href="${targetUrl}" target="_blank" rel="noopener"><img src="${imageUrl}" alt="${alt}" width="220" height="48" /></a>`,
+    markdown: `[![${alt}](${imageUrl})](${targetUrl})`,
+  };
 }
 
 /**

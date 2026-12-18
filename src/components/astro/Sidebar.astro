@@ -43,7 +43,17 @@ const topThreeItems = [...items]
   <div
     class="thin-scrollbar space-y-3.5 lg:sticky lg:top-[72px] lg:max-h-[calc(100vh-88px)] lg:overflow-y-auto lg:pr-0.5"
   >
-    {/* Module 1: Top 3 Quick Locate */}
+    {/* Module 1 (Above the Fold): Weekly / Daily Digest Subscribe Island */}
+    <NewsletterCard
+      client:visible
+      copy={newsletterCopy}
+      locale={locale}
+      placement="sidebar"
+      defaultCadence="weekly"
+      turnstileSiteKey={turnstileSiteKey}
+    />
+
+    {/* Module 2: Top 3 Quick Locate */}
     {
       topThreeItems.length > 0 && (
         <div class="rounded-xl border border-slate-200/90 bg-white p-4 dark:border-slate-800 dark:bg-[#111827]">
@@ -245,14 +255,5 @@ const topThreeItems = [...items]
         }
       </div>
     </div>
-
-    {/* Module 3: Daily Digest Subscribe Island */}
-    <NewsletterCard
-      client:visible
-      copy={newsletterCopy}
-      locale={locale}
-      placement="sidebar"
-      turnstileSiteKey={turnstileSiteKey}
-    />
   </div>
 </aside>

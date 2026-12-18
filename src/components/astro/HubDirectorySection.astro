@@ -32,8 +32,9 @@ const activeSources = includeSources ? (hubDirectory?.sources ?? []) : [];
 {
   (activeTopics.length > 0 || activeSources.length > 0) && (
     <section
+      id="hub-directory"
       aria-label="Programmatic SEO Topic and Source Hubs"
-      class={`${marginTopClass} rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-[#111827]`}
+      class={`${marginTopClass} scroll-mt-20 rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-[#111827]`}
     >
       {activeTopics.length > 0 && (
         <div>

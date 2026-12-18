@@ -4,7 +4,9 @@ import { pathToFileURL } from "node:url";
 import { config } from "dotenv";
 import type { D1Executor, D1StatementSpec } from "../src/db/d1";
 import { resolveCliD1Executor } from "../src/db/d1-cli";
+import { isValidLocale } from "../src/i18n/config";
 import {
+  type ApprovedSubmissionSnapshotItem,
   BUILD_SNAPSHOT_PATH,
   buildFallbackSnapshotFromLocalDataset,
   type BuildSnapshotData,
@@ -233,7 +235,7 @@ export async function pullSnapshotFromD1(
     {
       sql: `SELECT id, seo_slug, date_key, score
             FROM signal_items
-            WHERE score >= 6.3 AND seo_slug != ''
+            WHERE score >= 8.0 AND seo_slug != ''
             ORDER BY date_key DESC, score DESC
             LIMIT ?1`,
       params: [SITEMAP_SIGNALS_LIMIT],
@@ -546,6 +548,56 @@ export async function pullSnapshotFromD1(
     }
   }
 
+  // Pull up to 12 approved/featured community product submissions for static /submit showcase (0 Worker CPU / 0 D1 runtime reads)
+  let approvedSubmissions: ApprovedSubmissionSnapshotItem[] = [];
+  try {
+    let subRows: Array<Record<string, unknown>> = [];
+    try {
+      const subRes = await d1.query<Record<string, unknown>>(
+        `SELECT id, product_name, product_url, tagline, metrics_proof, badge_url, locale, status, created_at
+         FROM product_submissions
+         WHERE status IN ('approved', 'featured')
+         ORDER BY CASE WHEN status = 'featured' THEN 0 ELSE 1 END, created_at DESC
+         LIMIT 12`
+      );
+      subRows = subRes.results;
+    } catch (subErr) {
+      const msg = subErr instanceof Error ? subErr.message : String(subErr);
+      if (/no such column:\s*badge_url/i.test(msg)) {
+        const subRes = await d1.query<Record<string, unknown>>(
+          `SELECT id, product_name, product_url, tagline, metrics_proof, locale, status, created_at
+           FROM product_submissions
+           WHERE status IN ('approved', 'featured')
+           ORDER BY CASE WHEN status = 'featured' THEN 0 ELSE 1 END, created_at DESC
+           LIMIT 12`
+        );
+        subRows = subRes.results;
+      } else {
+        throw subErr;
+      }
+    }
+    approvedSubmissions = subRows
+      .filter((r) => Boolean(r.id && r.product_name && r.product_url))
+      .map((r) => {
+        const rawLoc = String(r.locale ?? "en");
+        const status = r.status === "featured" ? "featured" : "approved";
+        return {
+          id: String(r.id),
+          productName: String(r.product_name),
+          productUrl: String(r.product_url),
+          tagline: String(r.tagline ?? ""),
+          metricsProof: String(r.metrics_proof ?? ""),
+          locale: isValidLocale(rawLoc) ? rawLoc : "en",
+          status,
+          hasBadge:
+            typeof r.badge_url === "string" && r.badge_url.trim().length > 0,
+          createdAt: String(r.created_at ?? ""),
+        };
+      });
+  } catch {
+    approvedSubmissions = [];
+  }
+
   return {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -576,6 +628,7 @@ export async function pullSnapshotFromD1(
     weeklyReports,
     inProgressWeek,
     ...(Object.keys(dossierMetaById).length > 0 ? { dossierMetaById } : {}),
+    ...(approvedSubmissions.length > 0 ? { approvedSubmissions } : {}),
     signalsById,
   };
 }

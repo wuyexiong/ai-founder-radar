@@ -443,7 +443,7 @@ export async function refreshCorpusRuntimeSnapshot(
     {
       sql: `SELECT date_key
             FROM signal_items
-            WHERE score >= 6.3 AND seo_slug != ''
+            WHERE score >= 8.0 AND seo_slug != ''
             ORDER BY date_key DESC, score DESC
             LIMIT ?1`,
       params: [sitemapLimit],

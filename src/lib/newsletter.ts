@@ -26,6 +26,51 @@ export const CONFIRM_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 export const SUBSCRIBE_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW = 6;
 
+export type NewsletterCadence = "daily" | "weekly";
+
+export function normalizeNewsletterCadence(
+  raw: unknown,
+  fallback: NewsletterCadence = "daily"
+): NewsletterCadence {
+  if (typeof raw !== "string") return fallback;
+  const lowered = raw.trim().toLowerCase();
+  if (lowered === "weekly") return "weekly";
+  if (lowered === "daily") return "daily";
+  return fallback;
+}
+
+/**
+ * Determines whether a subscriber should receive a digest for `dateKey` (`YYYY-MM-DD`).
+ * - `daily`: sent on any day where `lastSentDate !== dateKey`.
+ * - `weekly`: sent at most once every 6 days, targeting Mondays (UTC day 1) or catching up
+ *   when `>= 7` days have elapsed since the previous weekly issue.
+ */
+export function shouldSendDigestToSubscriber(params: {
+  cadence?: string | null;
+  dateKey: string;
+  lastSentDate?: string | null;
+}): boolean {
+  const { dateKey, lastSentDate } = params;
+  if (lastSentDate && lastSentDate === dateKey) return false;
+
+  const cadence = normalizeNewsletterCadence(params.cadence, "daily");
+  if (cadence === "daily") return true;
+
+  const targetMs = Date.parse(`${dateKey}T00:00:00Z`);
+  if (Number.isNaN(targetMs)) return false;
+
+  if (lastSentDate && /^\d{4}-\d{2}-\d{2}$/.test(lastSentDate)) {
+    const lastMs = Date.parse(`${lastSentDate}T00:00:00Z`);
+    if (!Number.isNaN(lastMs)) {
+      const daysSinceLast = Math.floor((targetMs - lastMs) / 86_400_000);
+      if (daysSinceLast < 6) return false;
+      if (daysSinceLast >= 7) return true;
+    }
+  }
+
+  return new Date(targetMs).getUTCDay() === 1;
+}
+
 const subscribeIpLimiter = createBoundedIpRateLimiter({
   windowMs: SUBSCRIBE_RATE_WINDOW_MS,
   maxRequests: SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
@@ -295,9 +340,63 @@ const CONFIRM_EMAIL_COPY: Record<
   },
 };
 
+const CONFIRM_EMAIL_WEEKLY_COPY: Record<
+  Locale,
+  {
+    subject: string;
+    heading: string;
+    intro: string;
+    cta: string;
+    ignoreNote: string;
+    unsubText: string;
+  }
+> = {
+  en: {
+    subject: "Confirm your Weekly $MRR Digest — AI Founder Radar",
+    heading: "Confirm your email to activate the Weekly $MRR Digest",
+    intro:
+      "Click the button below within 48 hours to confirm your email. Every Monday we'll send one concise digest featuring the verified Micro-SaaS MRR leaderboard and top solo-founder teardowns.",
+    cta: "Confirm Weekly Subscription →",
+    ignoreNote:
+      "If you did not request this subscription, simply ignore this email — you will never receive further messages without confirming.",
+    unsubText: "One-click unsubscribe",
+  },
+  zh: {
+    subject: "请确认订阅 AI Founder Radar — 每周已验证 $MRR 营收周榜",
+    heading: "点击下方按钮，激活每周营收精选周报",
+    intro:
+      "收到你的周报订阅请求。请在 48 小时内点击下方按钮确认邮箱归属——每周一仅发一封，为你汇总当周已验证 $MRR 榜单与高分深度商业拆解。",
+    cta: "确认激活每周周榜订阅 →",
+    ignoreNote:
+      "如果这不是你本人的操作，请直接忽略此邮件——未点击确认前我们绝不会向你发送任何邮件。",
+    unsubText: "一键退订",
+  },
+  "zh-TW": {
+    subject: "請確認訂閱 AI Founder Radar — 每週已驗證 $MRR 營收週榜",
+    heading: "點擊下方按鈕，啟用每週營收精選週報",
+    intro:
+      "收到你的週報訂閱請求。請於 48 小時內點擊下方按鈕確認信箱歸屬——每週一僅寄一封，為你彙整當週已驗證 $MRR 榜單與高分深度商業拆解。",
+    cta: "確認啟用每週週榜訂閱 →",
+    ignoreNote:
+      "若非你本人操作，請直接忽略此信件——未點擊確認前我們絕不會向你發送任何信件。",
+    unsubText: "取消訂閱",
+  },
+  ja: {
+    subject: "【要確認】AI Founder Radar 週次リアルMRRまとめの購読確認",
+    heading: "下のボタンをクリックして週次MRRまとめを有効化してください",
+    intro:
+      "週次ダイジェストの購読リクエストを受け付けました。48時間以内に下のボタンでメールアドレスを確認すると、毎週月曜日に検証済みリアルMRRランキングと厳選ケースをお届けします。",
+    cta: "週次購読を確認して有効化する →",
+    ignoreNote:
+      "お心当たりがない場合はこのまま破棄してください。確認リンクをクリックしない限りメールは配信されません。",
+    unsubText: "配信停止",
+  },
+};
+
 export async function sendConfirmationEmail(params: {
   email: string;
   locale: Locale;
+  cadence?: NewsletterCadence;
   confirmToken: string;
   unsubscribeToken: string;
   env?: Record<string, unknown> | null;
@@ -305,7 +404,10 @@ export async function sendConfirmationEmail(params: {
 }): Promise<boolean> {
   if (!hasResendConfigured(params.env)) return false;
 
-  const copy = CONFIRM_EMAIL_COPY[params.locale] ?? CONFIRM_EMAIL_COPY.en;
+  const cadence = normalizeNewsletterCadence(params.cadence, "daily");
+  const copyTable =
+    cadence === "weekly" ? CONFIRM_EMAIL_WEEKLY_COPY : CONFIRM_EMAIL_COPY;
+  const copy = copyTable[params.locale] ?? copyTable.en;
   const confirmUrl = buildConfirmUrl(params.confirmToken, params.env);
   const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken, params.env);
 
@@ -656,6 +758,7 @@ interface ActiveSubscriberRow {
   id: string;
   email: string;
   locale: string;
+  cadence?: string | null;
   unsubscribe_token: string;
   last_sent_date: string | null;
   created_at: string;
@@ -700,14 +803,35 @@ export async function sendDailyNewsletterDigests(params: {
     return;
   }
 
-  const activeRes = await d1.query<ActiveSubscriberRow>(
-    `SELECT id, email, locale, unsubscribe_token, last_sent_date, created_at
-     FROM newsletter_subscribers
-     WHERE status = 'active'
-       AND (last_sent_date IS NULL OR last_sent_date != ?1)`,
-    [dateKey]
+  let activeRes: { results: ActiveSubscriberRow[] };
+  try {
+    activeRes = await d1.query<ActiveSubscriberRow>(
+      `SELECT id, email, locale, cadence, unsubscribe_token, last_sent_date, created_at
+       FROM newsletter_subscribers
+       WHERE status = 'active'
+         AND (last_sent_date IS NULL OR last_sent_date != ?1)`,
+      [dateKey]
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such column:\s*cadence/i.test(msg)) {
+      throw err;
+    }
+    activeRes = await d1.query<ActiveSubscriberRow>(
+      `SELECT id, email, locale, unsubscribe_token, last_sent_date, created_at
+       FROM newsletter_subscribers
+       WHERE status = 'active'
+         AND (last_sent_date IS NULL OR last_sent_date != ?1)`,
+      [dateKey]
+    );
+  }
+  const unsent = activeRes.results.filter((sub) =>
+    shouldSendDigestToSubscriber({
+      cadence: sub.cadence,
+      dateKey,
+      lastSentDate: sub.last_sent_date,
+    })
   );
-  const unsent = activeRes.results;
 
   if (unsent.length === 0) {
     console.log(

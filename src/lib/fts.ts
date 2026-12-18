@@ -154,18 +154,11 @@ function wrapFtsPhrase(token: string, usePrefix: boolean): string {
   return usePrefix ? `"${escaped}"*` : `"${escaped}"`;
 }
 
-/**
- * Builds a syntax-error-proof SQLite FTS5 `MATCH` expression:
- * - Returns `null` when the cleaned input yields 0 meaningful tokens (e.g. `"$$"`, `"... "`),
- *   allowing callers to short-circuit and return `[]` with 0 DB queries;
- * - Uses exact matching on 2-char CJK bigrams (avoiding pointless FTS5 prefix range scans) and
- *   on standalone 2-char ASCII terms like `"ai"` / `"go"` (preventing ~80%-corpus wildcard
- *   blowups), while preserving prefix `*` for `>= 3`-char Latin/symbol terms, 1-char CJK
- *   fallbacks (`"股"*`), and CJK-adjacent ASCII prefixes (`"A股"` -> `"a"* "股"*`, `"3D打印"` -> `"3d"* "打印"`).
- */
-export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
+function extractFtsTokens(
+  rawQuery: string
+): Array<{ value: string; prefix: boolean }> {
   const trimmed = rawQuery.trim();
-  if (!trimmed) return null;
+  if (!trimmed) return [];
 
   const seen = new Set<string>();
   const tokens: Array<{ value: string; prefix: boolean }> = [];
@@ -206,9 +199,38 @@ export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
     if (tokens.length >= MAX_FTS_QUERY_TOKENS) break;
   }
 
+  return tokens;
+}
+
+/**
+ * Builds a syntax-error-proof SQLite FTS5 `MATCH` expression (strict AND):
+ * - Returns `null` when the cleaned input yields 0 meaningful tokens (e.g. `"$$"`, `"... "`),
+ *   allowing callers to short-circuit and return `[]` with 0 DB queries;
+ * - Uses exact matching on 2-char CJK bigrams (avoiding pointless FTS5 prefix range scans) and
+ *   on standalone 2-char ASCII terms like `"ai"` / `"go"` (preventing ~80%-corpus wildcard
+ *   blowups), while preserving prefix `*` for `>= 3`-char Latin/symbol terms, 1-char CJK
+ *   fallbacks (`"股"*`), and CJK-adjacent ASCII prefixes (`"A股"` -> `"a"* "股"*`, `"3D打印"` -> `"3d"* "打印"`).
+ */
+export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
+  const tokens = extractFtsTokens(rawQuery);
   if (tokens.length === 0) {
     return null;
   }
 
   return tokens.map((t) => wrapFtsPhrase(t.value, t.prefix)).join(" ");
+}
+
+/**
+ * Relaxed OR fallback expression for multi-token / natural-language CJK queries whose
+ * cross-word bigrams fail strict AND matching (ranked by FTS5 BM25 relevance so records
+ * matching the highest number of tokens still surface first).
+ * Returns `null` when fewer than 2 tokens exist (identical to strict query).
+ */
+export function buildRelaxedFts5MatchQuery(rawQuery: string): string | null {
+  const tokens = extractFtsTokens(rawQuery);
+  if (tokens.length < 2) {
+    return null;
+  }
+
+  return tokens.map((t) => wrapFtsPhrase(t.value, t.prefix)).join(" OR ");
 }

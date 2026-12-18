@@ -76,6 +76,7 @@ const ALLOWED_OUTER_FIRST_SEGMENTS = new Set([
   "opengraph-image",
   "icon",
   "icon.svg",
+  "badges",
   "apple-icon",
   "apple-icon.png",
   "og-card-default.png",

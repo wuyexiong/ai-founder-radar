@@ -33,6 +33,9 @@ export interface Dictionary {
     themeDark: string;
     switchLang: string;
     languageMenuTitle: string;
+    navWeeklyMrr: string;
+    navTopics: string;
+    navSubmit: string;
   };
   overview: {
     headingSrOnly: (date: string) => string;
@@ -152,6 +155,11 @@ export interface Dictionary {
     tools: IndieToolItem[];
     newsletterTitle: string;
     newsletterDesc: string;
+    newsletterWeeklyTitle: string;
+    newsletterWeeklyDesc: string;
+    newsletterWeeklyLabel: string;
+    newsletterWeeklyBadge: string;
+    newsletterDailyLabel: string;
     newsletterSuccess: string;
     newsletterCheckInbox: string;
     newsletterPendingMailer: string;
@@ -264,6 +272,9 @@ const EN_DICT: Dictionary = {
     themeDark: "Dark",
     switchLang: "Switch language",
     languageMenuTitle: "Language",
+    navWeeklyMrr: "Weekly MRR",
+    navTopics: "Topics",
+    navSubmit: "Submit",
   },
   overview: {
     headingSrOnly: (date) =>
@@ -476,7 +487,13 @@ const EN_DICT: Dictionary = {
     newsletterTitle: "5-Minute Daily Indie Digest",
     newsletterDesc:
       "Get the top 5 verified Micro-SaaS launches & MRR breakdowns right after each daily 23:30 PT sync.",
-    newsletterSuccess: "✓ Subscribed! You're on the daily founder digest list.",
+    newsletterWeeklyTitle: "Weekly Verified $MRR Digest",
+    newsletterWeeklyDesc:
+      "Every Monday: verified Micro-SaaS MRR leaderboard & top solo teardowns. 1 email/week, zero noise.",
+    newsletterWeeklyLabel: "Weekly MRR",
+    newsletterWeeklyBadge: "Best",
+    newsletterDailyLabel: "Daily Top 5",
+    newsletterSuccess: "✓ Subscribed! You're on the founder digest list.",
     newsletterCheckInbox:
       "📬 Almost there! Click the confirmation link sent to your inbox to activate your daily digest.",
     newsletterPendingMailer:
@@ -611,6 +628,9 @@ const ZH_DICT: Dictionary = {
     themeDark: "深色",
     switchLang: "切换语言",
     languageMenuTitle: "语言",
+    navWeeklyMrr: "营收周报",
+    navTopics: "赛道库",
+    navSubmit: "提交产品",
   },
   overview: {
     headingSrOnly: (date) =>
@@ -820,7 +840,13 @@ const ZH_DICT: Dictionary = {
     newsletterTitle: "订阅每日 5 分钟出海搞钱日报",
     newsletterDesc:
       "每天美西 23:30（北京时间 14:30/15:30）收官更新后，推送当日完整 Top 5 海外新产品与 MRR 案例。",
-    newsletterSuccess: "✓ 订阅成功！你的邮箱已加入每日精选推送名单。",
+    newsletterWeeklyTitle: "订阅每周已验证 $MRR 营收周榜",
+    newsletterWeeklyDesc:
+      "每周一精选：全网已验证 $MRR 榜单与高分深度商业拆解，一周一封零打扰。",
+    newsletterWeeklyLabel: "每周营收榜",
+    newsletterWeeklyBadge: "推荐",
+    newsletterDailyLabel: "每日早报",
+    newsletterSuccess: "✓ 订阅成功！你的邮箱已加入精选推送名单。",
     newsletterCheckInbox:
       "📬 请前往邮箱点击确认链接完成激活（未确认前不会向你发送日报）。",
     newsletterPendingMailer:
@@ -950,6 +976,9 @@ const ZH_TW_DICT: Dictionary = {
     themeDark: "深色",
     switchLang: "切換語言",
     languageMenuTitle: "語言",
+    navWeeklyMrr: "營收週報",
+    navTopics: "賽道庫",
+    navSubmit: "提交產品",
   },
   overview: {
     headingSrOnly: (date) =>
@@ -1159,7 +1188,13 @@ const ZH_TW_DICT: Dictionary = {
     newsletterTitle: "訂閱每日 5 分鐘出海變現日報",
     newsletterDesc:
       "每天美西 23:30（台北時間 14:30/15:30）收官更新後，推送當日完整 Top 5 海外新產品與 MRR 案例。",
-    newsletterSuccess: "✓ 訂閱成功！你的信箱已加入每日精選推送名單。",
+    newsletterWeeklyTitle: "訂閱每週已驗證 $MRR 營收週榜",
+    newsletterWeeklyDesc:
+      "每週一精選：全網已驗證 $MRR 榜單與高分深度商業拆解，一週一封零打擾。",
+    newsletterWeeklyLabel: "每週營收榜",
+    newsletterWeeklyBadge: "推薦",
+    newsletterDailyLabel: "每日早報",
+    newsletterSuccess: "✓ 訂閱成功！你的信箱已加入精選推送名單。",
     newsletterCheckInbox:
       "📬 請前往信箱點擊確認連結完成啟用（未確認前不會向你發送電子報）。",
     newsletterPendingMailer:
@@ -1289,6 +1324,9 @@ const JA_DICT: Dictionary = {
     themeDark: "ダーク",
     switchLang: "言語を切り替え",
     languageMenuTitle: "言語",
+    navWeeklyMrr: "週間MRR",
+    navTopics: "領域一覧",
+    navSubmit: "製品掲載",
   },
   overview: {
     headingSrOnly: (date) =>
@@ -1498,7 +1536,13 @@ const JA_DICT: Dictionary = {
     newsletterTitle: "毎日5分の海外個人開発メルマガ",
     newsletterDesc:
       "毎日 23:30 PT（日本時間 15:30/16:30）の全量更新後に、厳選された海外Micro-SaaS事例＆MRRデータを5件お届けします。",
-    newsletterSuccess: "✓ 購読登録が完了しました！日刊ダイジェストの配信リストに追加されました。",
+    newsletterWeeklyTitle: "週次リアルMRR収益まとめ",
+    newsletterWeeklyDesc:
+      "毎週月曜配信：検証済みリアルMRRランキング＆個人開発ケース厳選。週1通・ノイズなし。",
+    newsletterWeeklyLabel: "週次MRR",
+    newsletterWeeklyBadge: "おすすめ",
+    newsletterDailyLabel: "毎日Top 5",
+    newsletterSuccess: "✓ 購読登録が完了しました！配信リストに追加されました。",
     newsletterCheckInbox:
       "📬 確認メールを送信しました。受信トレイ内の確認リンクをクリックして配信を有効化してください。",
     newsletterPendingMailer:

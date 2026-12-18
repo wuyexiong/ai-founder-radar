@@ -35,6 +35,7 @@ import {
   hasResendConfigured,
   MAX_DAILY_CONFIRM_EMAILS,
   normalizeAndValidateEmail,
+  normalizeNewsletterCadence,
   sendConfirmationEmail,
   SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
   SUBSCRIBE_RATE_WINDOW_MS,
@@ -60,6 +61,7 @@ import {
 import {
   checkSubmissionMemoryRateLimit,
   MAX_SUBMISSIONS_PER_WINDOW,
+  sanitizeSubmissionBadgeUrl,
   sanitizeSubmissionMetricsProof,
   sanitizeSubmissionName,
   sanitizeSubmissionTagline,
@@ -90,6 +92,7 @@ interface D1SubscriberRow {
   id: string;
   email: string;
   locale: string;
+  cadence?: string | null;
   status: string;
   unsubscribe_token: string;
   confirm_token: string | null;
@@ -461,6 +464,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       typeof payload.locale === "string" && isValidLocale(payload.locale)
         ? payload.locale
         : DEFAULT_LOCALE;
+    const cadence = normalizeNewsletterCadence(payload.cadence, "daily");
 
     const turnstileCheck = await verifyOptionalTurnstileToken({
       payload,
@@ -583,26 +587,67 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
             : existing.unsubscribe_token;
         const nextConfirmToken = generateRandomHexToken(24);
 
+        const runWithCadenceFallback = async <T>(
+          withCadence: () => Promise<T>,
+          withoutCadence: () => Promise<T>
+        ): Promise<T> => {
+          try {
+            return await withCadence();
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/no such column:\s*cadence/i.test(msg)) {
+              return withoutCadence();
+            }
+            throw err;
+          }
+        };
+
         if (!canSendConfirmNow) {
-          await d1.run(
-            `UPDATE newsletter_subscribers
-             SET status = 'pending',
-                 locale = ?1,
-                 unsubscribe_token = ?2,
-                 confirm_token = ?3,
-                 confirm_sent_at = NULL,
-                 confirmed_at = NULL,
-                 signup_ip_hash = ?4,
-                 updated_at = ?5
-             WHERE id = ?6`,
-            [
-              locale,
-              nextUnsubToken,
-              nextConfirmToken,
-              ipHash ?? existing.signup_ip_hash,
-              nowIso,
-              existing.id,
-            ]
+          await runWithCadenceFallback(
+            () =>
+              d1.run(
+                `UPDATE newsletter_subscribers
+                 SET status = 'pending',
+                     locale = ?1,
+                     cadence = ?2,
+                     unsubscribe_token = ?3,
+                     confirm_token = ?4,
+                     confirm_sent_at = NULL,
+                     confirmed_at = NULL,
+                     signup_ip_hash = ?5,
+                     updated_at = ?6
+                 WHERE id = ?7`,
+                [
+                  locale,
+                  cadence,
+                  nextUnsubToken,
+                  nextConfirmToken,
+                  ipHash ?? existing.signup_ip_hash,
+                  nowIso,
+                  existing.id,
+                ]
+              ),
+            () =>
+              d1.run(
+                `UPDATE newsletter_subscribers
+                 SET status = 'pending',
+                     locale = ?1,
+                     unsubscribe_token = ?2,
+                     confirm_token = ?3,
+                     confirm_sent_at = NULL,
+                     confirmed_at = NULL,
+                     signup_ip_hash = ?4,
+                     updated_at = ?5
+                 WHERE id = ?6`,
+                [
+                  locale,
+                  nextUnsubToken,
+                  nextConfirmToken,
+                  ipHash ?? existing.signup_ip_hash,
+                  nowIso,
+                  existing.id,
+                ]
+              )
           );
           return c.json(
             { ok: true, status: "pending_mailer" },
@@ -616,28 +661,57 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
         const cooldownCutoffIso = new Date(
           now.getTime() - CONFIRM_RESEND_COOLDOWN_MS
         ).toISOString();
-        const reserveRes = await d1.run(
-          `UPDATE newsletter_subscribers
-           SET status = 'pending',
-               locale = ?1,
-               unsubscribe_token = ?2,
-               confirm_token = ?3,
-               confirm_sent_at = ?4,
-               confirmed_at = NULL,
-               signup_ip_hash = ?5,
-               updated_at = ?4
-           WHERE id = ?6
-             AND status != 'active'
-             AND (confirm_sent_at IS NULL OR confirm_sent_at <= ?7)`,
-          [
-            locale,
-            nextUnsubToken,
-            nextConfirmToken,
-            nowIso,
-            ipHash ?? existing.signup_ip_hash,
-            existing.id,
-            cooldownCutoffIso,
-          ]
+        const reserveRes = await runWithCadenceFallback(
+          () =>
+            d1.run(
+              `UPDATE newsletter_subscribers
+               SET status = 'pending',
+                   locale = ?1,
+                   cadence = ?2,
+                   unsubscribe_token = ?3,
+                   confirm_token = ?4,
+                   confirm_sent_at = ?5,
+                   confirmed_at = NULL,
+                   signup_ip_hash = ?6,
+                   updated_at = ?5
+               WHERE id = ?7
+                 AND status != 'active'
+                 AND (confirm_sent_at IS NULL OR confirm_sent_at <= ?8)`,
+              [
+                locale,
+                cadence,
+                nextUnsubToken,
+                nextConfirmToken,
+                nowIso,
+                ipHash ?? existing.signup_ip_hash,
+                existing.id,
+                cooldownCutoffIso,
+              ]
+            ),
+          () =>
+            d1.run(
+              `UPDATE newsletter_subscribers
+               SET status = 'pending',
+                   locale = ?1,
+                   unsubscribe_token = ?2,
+                   confirm_token = ?3,
+                   confirm_sent_at = ?4,
+                   confirmed_at = NULL,
+                   signup_ip_hash = ?5,
+                   updated_at = ?4
+               WHERE id = ?6
+                 AND status != 'active'
+                 AND (confirm_sent_at IS NULL OR confirm_sent_at <= ?7)`,
+              [
+                locale,
+                nextUnsubToken,
+                nextConfirmToken,
+                nowIso,
+                ipHash ?? existing.signup_ip_hash,
+                existing.id,
+                cooldownCutoffIso,
+              ]
+            )
         );
         if ((reserveRes.meta?.changes ?? 0) === 0) {
           return c.json(
@@ -650,6 +724,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
         const sent = await sendConfirmationEmail({
           email,
           locale,
+          cadence,
           confirmToken: nextConfirmToken,
           unsubscribeToken: nextUnsubToken,
           env: c.env as unknown as Record<string, unknown>,
@@ -697,21 +772,56 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       const unsubscribeToken = generateRandomHexToken(24);
       const confirmToken = generateRandomHexToken(24);
 
+      const runInsertWithCadenceFallback = async <T>(
+        withCadence: () => Promise<T>,
+        withoutCadence: () => Promise<T>
+      ): Promise<T> => {
+        try {
+          return await withCadence();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/no such column:\s*cadence/i.test(msg)) {
+            return withoutCadence();
+          }
+          throw err;
+        }
+      };
+
       if (!canSendConfirmNow) {
-        await d1.run(
-          `INSERT OR IGNORE INTO newsletter_subscribers (
-             id, email, locale, status, unsubscribe_token, confirm_token,
-             confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
-           ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, NULL, NULL, ?6, ?7, ?7)`,
-          [
-            newSubId,
-            email,
-            locale,
-            unsubscribeToken,
-            confirmToken,
-            ipHash,
-            nowIso,
-          ]
+        await runInsertWithCadenceFallback(
+          () =>
+            d1.run(
+              `INSERT OR IGNORE INTO newsletter_subscribers (
+                 id, email, locale, cadence, status, unsubscribe_token, confirm_token,
+                 confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+               ) VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6, NULL, NULL, ?7, ?8, ?8)`,
+              [
+                newSubId,
+                email,
+                locale,
+                cadence,
+                unsubscribeToken,
+                confirmToken,
+                ipHash,
+                nowIso,
+              ]
+            ),
+          () =>
+            d1.run(
+              `INSERT OR IGNORE INTO newsletter_subscribers (
+                 id, email, locale, status, unsubscribe_token, confirm_token,
+                 confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+               ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, NULL, NULL, ?6, ?7, ?7)`,
+              [
+                newSubId,
+                email,
+                locale,
+                unsubscribeToken,
+                confirmToken,
+                ipHash,
+                nowIso,
+              ]
+            )
         );
         return c.json(
           { ok: true, status: "pending_mailer" },
@@ -721,20 +831,40 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       }
 
       // Atomically claim the unique email row BEFORE sending via Resend to prevent double-send races.
-      const insertReserve = await d1.run(
-        `INSERT OR IGNORE INTO newsletter_subscribers (
-           id, email, locale, status, unsubscribe_token, confirm_token,
-           confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, NULL, ?7, ?6, ?6)`,
-        [
-          newSubId,
-          email,
-          locale,
-          unsubscribeToken,
-          confirmToken,
-          nowIso,
-          ipHash,
-        ]
+      const insertReserve = await runInsertWithCadenceFallback(
+        () =>
+          d1.run(
+            `INSERT OR IGNORE INTO newsletter_subscribers (
+               id, email, locale, cadence, status, unsubscribe_token, confirm_token,
+               confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7, NULL, ?8, ?7, ?7)`,
+            [
+              newSubId,
+              email,
+              locale,
+              cadence,
+              unsubscribeToken,
+              confirmToken,
+              nowIso,
+              ipHash,
+            ]
+          ),
+        () =>
+          d1.run(
+            `INSERT OR IGNORE INTO newsletter_subscribers (
+               id, email, locale, status, unsubscribe_token, confirm_token,
+               confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, NULL, ?7, ?6, ?6)`,
+            [
+              newSubId,
+              email,
+              locale,
+              unsubscribeToken,
+              confirmToken,
+              nowIso,
+              ipHash,
+            ]
+          )
       );
       if ((insertReserve.meta?.changes ?? 0) === 0) {
         return c.json(
@@ -747,6 +877,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       const sent = await sendConfirmationEmail({
         email,
         locale,
+        cadence,
         confirmToken,
         unsubscribeToken,
         env: c.env as unknown as Record<string, unknown>,
@@ -1136,6 +1267,15 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       );
     }
 
+    const badgeUrlRes = sanitizeSubmissionBadgeUrl(payload.badgeUrl);
+    if (!badgeUrlRes.ok) {
+      return c.json(
+        { ok: false, code: "INVALID_BADGE_URL" },
+        400,
+        NO_STORE_HEADERS
+      );
+    }
+
     const contactEmail = normalizeAndValidateEmail(payload.contactEmail);
     if (!contactEmail) {
       return c.json(
@@ -1199,36 +1339,68 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       }
 
       const id = `subp_${crypto.randomUUID()}`;
-      await d1.run(
-        `INSERT INTO product_submissions (
-           id, product_name, product_url, tagline, metrics_proof,
-           contact_email, tier, locale, status, submitter_ip_hash, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'free', ?7, 'pending', ?8, ?9)`,
-        [
-          id,
-          productName,
-          productUrl,
-          tagline,
-          metricsProofRes.value,
-          contactEmail,
-          locale,
-          ipHash,
-          nowIso,
-        ]
-      );
+      const isBadgeFastTrack = badgeUrlRes.value.length > 0;
+      try {
+        await d1.run(
+          `INSERT INTO product_submissions (
+             id, product_name, product_url, tagline, metrics_proof,
+             badge_url, contact_email, tier, locale, status, submitter_ip_hash, created_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'free', ?8, 'pending', ?9, ?10)`,
+          [
+            id,
+            productName,
+            productUrl,
+            tagline,
+            metricsProofRes.value,
+            badgeUrlRes.value,
+            contactEmail,
+            locale,
+            ipHash,
+            nowIso,
+          ]
+        );
+      } catch (insertErr) {
+        const msg =
+          insertErr instanceof Error ? insertErr.message : String(insertErr);
+        if (!/no such column:\s*badge_url/i.test(msg)) {
+          throw insertErr;
+        }
+        await d1.run(
+          `INSERT INTO product_submissions (
+             id, product_name, product_url, tagline, metrics_proof,
+             contact_email, tier, locale, status, submitter_ip_hash, created_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'free', ?7, 'pending', ?8, ?9)`,
+          [
+            id,
+            productName,
+            productUrl,
+            tagline,
+            metricsProofRes.value,
+            contactEmail,
+            locale,
+            ipHash,
+            nowIso,
+          ]
+        );
+      }
 
       // Optional non-blocking Ops webhook notification (silently degrades on failure)
       const alertPromise = sendOpsAlert(
         {
           severity: "warning",
           source: "product-submission",
-          code: "NEW_PRODUCT_SUBMISSION",
-          title: `New Founder Submission: ${productName}`,
+          code: isBadgeFastTrack
+            ? "NEW_BADGE_FAST_TRACK_SUBMISSION"
+            : "NEW_PRODUCT_SUBMISSION",
+          title: isBadgeFastTrack
+            ? `[BADGE FAST-TRACK] New Submission: ${productName}`
+            : `New Founder Submission: ${productName}`,
           summary: tagline,
           details: {
             id,
             locale,
             productUrl,
+            badgeUrl: badgeUrlRes.value || "(none)",
             metricsProof: metricsProofRes.value || "(none)",
           },
           actionUrl: productUrl,
@@ -1250,7 +1422,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       }
 
       return c.json(
-        { ok: true, status: "submitted", id },
+        { ok: true, status: "submitted", id, fastTrack: isBadgeFastTrack },
         200,
         NO_STORE_HEADERS
       );

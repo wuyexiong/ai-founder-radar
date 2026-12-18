@@ -90,6 +90,18 @@ export interface BuildSnapshotOverviewRaw {
   updatedAt?: string;
 }
 
+export interface ApprovedSubmissionSnapshotItem {
+  id: string;
+  productName: string;
+  productUrl: string;
+  tagline: string;
+  metricsProof: string;
+  locale: Locale;
+  status: "approved" | "featured";
+  hasBadge: boolean;
+  createdAt: string;
+}
+
 export interface BuildSnapshotData {
   version: 1;
   generatedAt: string;
@@ -107,6 +119,7 @@ export interface BuildSnapshotData {
   weeklyReports?: StoredWeeklyRevenueReport[];
   inProgressWeek?: InProgressWeekSummary | null;
   dossierMetaById?: Record<string, LlmsDossierSummary>;
+  approvedSubmissions?: ApprovedSubmissionSnapshotItem[];
   signalsById: Record<string, RawSignalRecord>;
 }
 
@@ -227,7 +240,7 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
   }
 
   const indexableSignals: IndexableSignalEntry[] = localRecords
-    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 6.3)
+    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 8.0)
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
     .slice(0, SITEMAP_SIGNALS_LIMIT)
     .map((rec) => {
@@ -475,7 +488,7 @@ export function getSnapshotIndexableSignals(): IndexableSignalEntry[] {
     return snap.indexableSignals;
   }
   return Object.values(snap.signalsById)
-    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 6.3)
+    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 8.0)
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
     .slice(0, SITEMAP_SIGNALS_LIMIT)
     .map((rec) => ({
@@ -491,6 +504,26 @@ export function getSnapshotIndexableSignals(): IndexableSignalEntry[] {
       dateKey: rec.dateKey,
       score: rec.score,
     }));
+}
+
+export function getSnapshotApprovedSubmissions(
+  locale?: Locale
+): ApprovedSubmissionSnapshotItem[] {
+  const snap = loadBuildSnapshot();
+  const items = Array.isArray(snap.approvedSubmissions)
+    ? snap.approvedSubmissions
+    : [];
+  if (!locale) return items;
+  // Prioritize featured & matching-locale products first while keeping global launches visible
+  return [...items].sort((a, b) => {
+    const aFeat = a.status === "featured" ? 1 : 0;
+    const bFeat = b.status === "featured" ? 1 : 0;
+    if (bFeat !== aFeat) return bFeat - aFeat;
+    const aLoc = a.locale === locale ? 1 : 0;
+    const bLoc = b.locale === locale ? 1 : 0;
+    if (bLoc !== aLoc) return bLoc - aLoc;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
 }
 
 export function getSnapshotSitemapShards(): SitemapShardDescriptor[] {

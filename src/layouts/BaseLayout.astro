@@ -136,7 +136,7 @@ if (posthogKey && posthogScriptSrc) {
 
 const deferredAnalyticsHtml =
   deferredScriptInjections.length > 0
-    ? `(function(){try{${deferredAnalyticsParts.join("")}var loaded=false;function inject(src,co){var s=document.createElement("script");s.type="text/javascript";s.async=true;if(co)s.crossOrigin=co;s.src=src;document.head.appendChild(s);}function boot(){if(loaded)return;loaded=true;${deferredScriptInjections.join("")}}function schedule(){setTimeout(function(){if(typeof window.requestIdleCallback==="function"){window.requestIdleCallback(boot,{timeout:1800});}else{setTimeout(boot,600);}},0);}if(document.readyState==="complete"){schedule();}else{window.addEventListener("load",schedule,{once:true});}}catch(_){}})();`
+    ? `(function(){try{var h=location.hostname;if(h==="localhost"||h==="127.0.0.1"||h==="::1"||h==="[::1]"||localStorage.getItem("afr_ignore_analytics")==="1")return;${deferredAnalyticsParts.join("")}var loaded=false;function inject(src,co){var s=document.createElement("script");s.type="text/javascript";s.async=true;if(co)s.crossOrigin=co;s.src=src;document.head.appendChild(s);}function boot(){if(loaded)return;loaded=true;${deferredScriptInjections.join("")}}function schedule(){setTimeout(function(){if(typeof window.requestIdleCallback==="function"){window.requestIdleCallback(boot,{timeout:1800});}else{setTimeout(boot,600);}},0);}if(document.readyState==="complete"){schedule();}else{window.addEventListener("load",schedule,{once:true});}}catch(_){}})();`
     : null;
 ---
 

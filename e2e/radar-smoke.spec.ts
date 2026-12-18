@@ -503,10 +503,23 @@ test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => 
       await waitForIslandsHydrated(page);
 
       await expect(page.locator("h1").first()).toBeVisible();
-      const backLink = page.locator('header a[href^="/en"]').nth(1);
+      const backLink = page.locator('header a[data-header-center-back="true"]');
+      await expect(backLink).toBeVisible();
       await backLink.click();
       await page.waitForURL((u) => u.pathname === "/en" || u.pathname.startsWith("/en/daily/"));
       await waitForIslandsHydrated(page);
+
+      // 5d. Verify Header primary nav links (Weekly MRR, Topics, Submit) & Sidebar Newsletter weekly/daily cadence toggle
+      const headerNav = page.locator('header nav[data-header-primary-nav="true"]');
+      await expect(headerNav.locator('a[href="/en/reports/weekly-revenue"]')).toBeVisible();
+      await expect(headerNav.locator('a[href="/en#hub-directory"]')).toBeVisible();
+      await expect(headerNav.locator('a[href="/en/submit"]')).toBeVisible();
+
+      const sidebarNewsletter = page.locator('aside [data-newsletter-card="sidebar"]');
+      await expect(sidebarNewsletter).toBeVisible();
+      await expect(sidebarNewsletter).toHaveAttribute("data-newsletter-cadence", "weekly");
+      await sidebarNewsletter.locator('[data-cadence-option="daily"]').click();
+      await expect(sidebarNewsletter).toHaveAttribute("data-newsletter-cadence", "daily");
 
       audit.assertClean();
     } finally {
@@ -587,6 +600,8 @@ test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => 
         expect(res?.status(), `/${loc}/submit status`).toBe(200);
         await waitForIslandsHydrated(page);
         await expect(page.locator("#submit-product-name")).toBeVisible();
+        await expect(page.locator("#submit-badge-url")).toBeVisible();
+        await expect(page.locator('[data-copy-badge-btn="true"]')).toBeVisible();
 
         if (loc === "en") {
           const fullEnText = await page.evaluate(() => {
@@ -642,6 +657,13 @@ test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => 
     };
     expect(badUrlJson.ok).toBe(false);
     expect(badUrlJson.code).toBe("INVALID_PRODUCT_URL");
+
+    // Static SVG badges served directly by Workers Static Assets
+    for (const theme of ["dark", "light"] as const) {
+      const badgeRes = await request.get(`/badges/featured-${theme}.svg`);
+      expect(badgeRes.status(), `/badges/featured-${theme}.svg status`).toBe(200);
+      expect(badgeRes.headers()["content-type"]).toContain("image/svg+xml");
+    }
 
     const honeypotRes = await request.post("/api/submissions", {
       data: {
