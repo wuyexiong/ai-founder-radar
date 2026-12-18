@@ -127,12 +127,17 @@ async function attachOfflineAndConsoleAudit(
 }
 
 async function waitForIslandsHydrated(page: Page): Promise<void> {
-  // Wait for Preact `client:idle` islands (HeaderControls + BoardFilterIsland) to hydrate
+  // Wait for eager/idle Preact islands (HeaderControls, BoardFilterIsland, SubmitProductIsland, etc.)
+  // to hydrate. Lazy `client:visible` / `client:media` islands intentionally keep `ssr` until triggered.
   await page.waitForFunction(() => {
-    const islands = Array.from(document.querySelectorAll("astro-island"));
+    const eagerIslands = Array.from(
+      document.querySelectorAll(
+        'astro-island:not([client="visible"]):not([client="media"])'
+      )
+    );
     return (
-      islands.length > 0 &&
-      islands.every((el) => !el.hasAttribute("ssr"))
+      eagerIslands.length > 0 &&
+      eagerIslands.every((el) => !el.hasAttribute("ssr"))
     );
   });
 }
@@ -184,6 +189,19 @@ test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => 
               CJK_RE.test(chromeText),
               `/en UI chrome/metadata leaked CJK under ${timezoneId}: ${chromeText.slice(0, 200)}`
             ).toBe(false);
+
+            // Verify lazy `client:visible` islands (e.g. Sidebar NewsletterCard) hydrate cleanly once scrolled into view
+            if (timezoneId === "UTC") {
+              const visibleIslands = page.locator(
+                'astro-island[client="visible"]'
+              );
+              expect(
+                await visibleIslands.count(),
+                "/en renders at least one lazy client:visible island"
+              ).toBeGreaterThan(0);
+              await visibleIslands.first().scrollIntoViewIfNeeded();
+              await expect(visibleIslands.first()).not.toHaveAttribute("ssr");
+            }
           }
         }
 
