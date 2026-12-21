@@ -2404,11 +2404,15 @@ async function getLocalIndexableSignalEntries(
   limit: number
 ): Promise<IndexableSignalEntry[]> {
   const capped = Math.max(1, Math.min(SITEMAP_SIGNALS_LIMIT, Math.floor(limit)));
-  const { getLocalRawRecords: loadRecords } = await loadLocalFallbackModule();
+  const { getLocalDataset, getLocalRawRecords: loadRecords } =
+    await loadLocalFallbackModule();
+  const localDossiers = getLocalDataset().dossiers ?? {};
   return loadRecords()
     .filter(
       (rec) =>
-        isValidSignalId(rec.id) && rec.score >= INDEXABLE_SIGNAL_MIN_SCORE
+        isValidSignalId(rec.id) &&
+        (rec.score >= INDEXABLE_SIGNAL_MIN_SCORE ||
+          Boolean(localDossiers[rec.id]))
     )
     .slice(0, capped)
     .map((rec) => ({
@@ -2422,6 +2426,35 @@ async function getLocalIndexableSignalEntries(
       dateKey: rec.dateKey,
       score: rec.score,
     }));
+}
+
+async function querySubThresholdDossierEntriesFromD1(
+  d1: D1Executor
+): Promise<IndexableSignalEntry[]> {
+  try {
+    const res = await d1.query<{
+      id: string;
+      seo_slug: string;
+      date_key: string;
+      score: number;
+    }>(
+      `SELECT s.id, s.seo_slug, s.date_key, s.score
+       FROM signal_dossiers d
+       JOIN signal_items s ON s.id = d.signal_id
+       WHERE s.score < 8.0 AND s.seo_slug != ''`
+    );
+    return res.results
+      .filter((r) => isValidSignalId(r.id) && Boolean(r.seo_slug))
+      .map((r) => ({
+        id: String(r.id),
+        slug: String(r.seo_slug),
+        dateKey: String(r.date_key),
+        score: Number(r.score),
+      }));
+  } catch {
+    // Gracefully tolerate unmigrated DBs without `signal_dossiers`
+    return [];
+  }
 }
 
 /**
@@ -2456,17 +2489,40 @@ export async function getIndexableSignalShardSummaryWithStatus(
           };
         }
 
-        const res = await d1.query<{ date_key: string }>(
-          `SELECT date_key
-           FROM signal_items
-           WHERE score >= 8.0 AND seo_slug != ''
-           ORDER BY date_key DESC, score DESC
-           LIMIT ?1`,
-          [SITEMAP_SIGNALS_LIMIT]
-        );
+        const [res, sub8Dossiers] = await Promise.all([
+          d1.query<{ date_key: string; score: number }>(
+            `SELECT date_key, score
+             FROM signal_items
+             WHERE score >= 8.0 AND seo_slug != ''
+             ORDER BY date_key DESC, score DESC
+             LIMIT ?1`,
+            [SITEMAP_SIGNALS_LIMIT]
+          ),
+          querySubThresholdDossierEntriesFromD1(d1),
+        ]);
+
+        const mergedDates =
+          sub8Dossiers.length === 0
+            ? res.results.map((r) => String(r.date_key ?? ""))
+            : [
+                ...res.results.map((r) => ({
+                  dateKey: String(r.date_key ?? ""),
+                  score: Number(r.score ?? 8.0),
+                })),
+                ...sub8Dossiers.map((e) => ({
+                  dateKey: e.dateKey,
+                  score: e.score,
+                })),
+              ]
+                .sort(
+                  (a, b) =>
+                    b.dateKey.localeCompare(a.dateKey) || b.score - a.score
+                )
+                .slice(0, SITEMAP_SIGNALS_LIMIT)
+                .map((r) => r.dateKey);
 
         const built = buildSitemapShardSummaryFromDates(
-          res.results.map((r) => String(r.date_key ?? "")),
+          mergedDates,
           safeShardSize
         );
         return {
@@ -2511,6 +2567,36 @@ export async function getIndexableSignalEntriesSliceWithStatus(
       const entries = await runWithMemoryCache(
         `afr-sitemap-slice-d1:${safeOffset}:${safeLimit}`,
         async () => {
+          const sub8Dossiers = await querySubThresholdDossierEntriesFromD1(d1);
+          if (sub8Dossiers.length === 0) {
+            const res = await d1.query<{
+              id: string;
+              seo_slug: string;
+              date_key: string;
+              score: number;
+            }>(
+              `SELECT id, seo_slug, date_key, score
+               FROM signal_items
+               WHERE score >= 8.0 AND seo_slug != ''
+               ORDER BY date_key DESC, score DESC
+               LIMIT ?1 OFFSET ?2`,
+              [safeLimit, safeOffset]
+            );
+
+            return res.results
+              .filter((r) => isValidSignalId(r.id))
+              .map((r) => ({
+                id: String(r.id),
+                slug: String(r.seo_slug),
+                dateKey: String(r.date_key),
+                score: Number(r.score),
+              }));
+          }
+
+          const fetchCap = Math.min(
+            SITEMAP_SIGNALS_LIMIT,
+            safeOffset + safeLimit
+          );
           const res = await d1.query<{
             id: string;
             seo_slug: string;
@@ -2521,18 +2607,35 @@ export async function getIndexableSignalEntriesSliceWithStatus(
              FROM signal_items
              WHERE score >= 8.0 AND seo_slug != ''
              ORDER BY date_key DESC, score DESC
-             LIMIT ?1 OFFSET ?2`,
-            [safeLimit, safeOffset]
+             LIMIT ?1`,
+            [fetchCap]
           );
 
-          return res.results
-            .filter((r) => isValidSignalId(r.id))
-            .map((r) => ({
-              id: String(r.id),
+          const seen = new Set<string>();
+          const combined: IndexableSignalEntry[] = [];
+          for (const r of res.results) {
+            const id = String(r.id);
+            if (!isValidSignalId(id) || seen.has(id)) continue;
+            seen.add(id);
+            combined.push({
+              id,
               slug: String(r.seo_slug),
               dateKey: String(r.date_key),
               score: Number(r.score),
-            }));
+            });
+          }
+          for (const entry of sub8Dossiers) {
+            if (seen.has(entry.id)) continue;
+            seen.add(entry.id);
+            combined.push(entry);
+          }
+          combined.sort(
+            (a, b) =>
+              b.dateKey.localeCompare(a.dateKey) ||
+              b.score - a.score ||
+              a.id.localeCompare(b.id)
+          );
+          return combined.slice(safeOffset, safeOffset + safeLimit);
         },
         ctx
       );

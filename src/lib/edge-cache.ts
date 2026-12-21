@@ -333,11 +333,11 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
 }
 
 /**
- * Schema version bumped on Signal Detail 4-Vitals Ledger & `signal_dossiers` UI revamp (`v13`) so
- * stale 30-day `caches.default` entries for dynamic SSR pages (`daily/[date]`, `signal/[id]`,
- * `.md` twins) immediately cut over across all 300+ PoPs to the new borderless dossier layout.
+ * Schema version bumped to `v14` for 8.0 SEO pruning cutover, `nofollow` crawl-budget guards,
+ * and `ItemList` JSON-LD alignment so stale 30-day `caches.default` entries for dynamic SSR pages
+ * (`daily/[date]`, `signal/[id]`, `.md` twins) immediately cut over across all 300+ PoPs.
  */
-export const EDGE_CACHE_SCHEMA_VERSION = "13";
+export const EDGE_CACHE_SCHEMA_VERSION = "14";
 export const EDGE_CACHE_HOME_SCHEMA_VERSION = "12";
 
 const LOCALIZED_HOME_PATH_RE = /^\/([^/]+)$/;

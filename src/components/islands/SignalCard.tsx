@@ -13,6 +13,7 @@ import {
   buildSignalSeoSlug,
   cn,
   formatSignalShareBrief,
+  INDEXABLE_SIGNAL_MIN_SCORE,
   toSafeHttpUrl,
 } from "@/lib/utils";
 import type {
@@ -300,6 +301,9 @@ export function SignalCard({
           </span>
           <a
             href={detailHref}
+            rel={
+              item.score < INDEXABLE_SIGNAL_MIN_SCORE ? "nofollow" : undefined
+            }
             data-top-pick={isTopPick ? "true" : undefined}
             title={`${
               isTopPick
@@ -332,6 +336,9 @@ export function SignalCard({
         <h3 className="text-[16.5px] font-semibold leading-snug text-slate-900 dark:text-slate-50">
           <a
             href={detailHref}
+            rel={
+              item.score < INDEXABLE_SIGNAL_MIN_SCORE ? "nofollow" : undefined
+            }
             onClick={(e) => handleDetailLinkClick(e, "title")}
             className="transition-colors hover:text-blue-600 focus-visible:text-blue-600 dark:hover:text-blue-400 dark:focus-visible:text-blue-400"
           >

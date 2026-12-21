@@ -6,12 +6,23 @@ import { describe, it } from "node:test";
 import { h } from "preact";
 import { renderToString } from "preact-render-to-string";
 import { NewsletterCard } from "../src/components/islands/NewsletterCard";
+import { SignalCard } from "../src/components/islands/SignalCard";
+import { SignalDetailActions } from "../src/components/islands/SignalDetailActions";
 import { SubmitProductForm } from "../src/components/islands/SubmitProductForm";
 import { setD1ForTests } from "../src/db/d1";
-import type { D1SignalWriteRecord } from "../src/lib/d1-write-helpers";
+import {
+  buildSignalDossierUpsertStatement,
+  type D1SignalWriteRecord,
+  refreshCorpusRuntimeSnapshot,
+} from "../src/lib/d1-write-helpers";
+import { EDGE_CACHE_SCHEMA_VERSION } from "../src/lib/edge-cache";
 import { LOCALES } from "../src/i18n/config";
 import { getDictionary } from "../src/i18n/dictionaries";
-import { buildNewsletterIslandCopy } from "../src/i18n/island-copy";
+import {
+  buildCardIslandCopy,
+  buildDetailPrimaryActionsCopy,
+  buildNewsletterIslandCopy,
+} from "../src/i18n/island-copy";
 import { getSubmitDocCopy } from "../src/i18n/static-docs";
 import {
   buildRelaxedFts5MatchQuery,
@@ -23,7 +34,10 @@ import {
   sendDailyNewsletterDigests,
   shouldSendDigestToSubscriber,
 } from "../src/lib/newsletter";
+import { buildEdgeWarmupUrls, buildIndexNowUrlList } from "../src/lib/revalidate";
 import {
+  buildHubJsonLd,
+  buildRadarJsonLd,
   buildSignalDetailMetadata,
   INDEXABLE_SIGNAL_MIN_SCORE,
   isIndexableSignalDetail,
@@ -31,7 +45,9 @@ import {
 import {
   clearSignalsRepoMemoryCache,
   getIndexableSignalEntriesSliceWithStatus,
+  getIndexableSignalShardSummaryWithStatus,
   searchSignalsCorpus,
+  trimSignalDetailPayloadForClient,
 } from "../src/lib/signals-repo";
 import {
   buildFeaturedBadgeSnippets,
@@ -578,6 +594,285 @@ describe("Wave 5 High-ROI Growth Upgrades (Header Nav, Weekly Cadence, SEO Pruni
     } finally {
       resetOfflineTestGuard();
       resetSubmissionRateLimitForTests();
+    }
+  });
+
+  it("6. converges Plan A crawl budget: IndexNow >= 8.0, < 8.0 dossier Sitemap parity, ItemList filtering, nofollow guards & v14 cache bump", async () => {
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "14");
+
+    const testD1 = createTestD1();
+    try {
+      await testD1.seedSignals([
+        makeSampleD1Signal("sig-top-89", {
+          dateKey: "2026-12-20",
+          score: 8.9,
+          seoSlug: "top-product-sig-top-89",
+          sourceUrl: "https://example.com/top-89",
+        }),
+        makeSampleD1Signal("sig-dossier-76", {
+          dateKey: "2026-12-20",
+          score: 7.6,
+          seoSlug: "deep-dossier-product-sig-dossier-76",
+          sourceUrl: "https://example.com/dossier-76",
+        }),
+        makeSampleD1Signal("sig-thin-72", {
+          dateKey: "2026-12-20",
+          score: 7.2,
+          seoSlug: "thin-layer-a-sig-thin-72",
+          sourceUrl: "https://example.com/thin-72",
+        }),
+      ]);
+
+      // Attach an LLM commercial dossier to the 7.6 signal (matching `--min-score=7.5` dossier pipeline)
+      const emptyLocalized = {
+        profitabilityVerdict: "Profitable",
+        revenueAndPricing: "$4k MRR",
+        userScaleAndTraction: "600 users",
+        targetIcpAndTrigger: "Solo founders",
+        distributionPlaybook: "SEO",
+        techStackAnalysis: "Astro + D1",
+        replicationAngles: ["Vertical niche"],
+        risksAndRedFlags: ["Churn"],
+        validationChecklist: ["Ship landing page"],
+      };
+      const dossierStmt = buildSignalDossierUpsertStatement({
+        signalId: "sig-dossier-76",
+        zh: emptyLocalized,
+        "zh-TW": emptyLocalized,
+        en: emptyLocalized,
+        ja: emptyLocalized,
+        metrics: {
+          profitabilityStatus: "verified_profitable",
+          techStackConfirmed: ["Astro"],
+          techStackRecommended: ["Cloudflare D1"],
+          mvpWeeks: "2-4w",
+          scores: {
+            buildSpeed: 4,
+            grossMargin: 5,
+            distributionEase: 4,
+            moatStrength: 3,
+          },
+        },
+      });
+      await testD1.executor.run(dossierStmt.sql, dossierStmt.params);
+      const refreshedSnap = await refreshCorpusRuntimeSnapshot(testD1.executor);
+
+      // Sitemap count & slice include 8.9 AND 7.6 dossier-backed signal, while excluding 7.2 thin signal
+      assert.equal(refreshedSnap.sitemapShardSummary.totalCount, 2);
+
+      setD1ForTests(testD1.executor);
+      clearSignalsRepoMemoryCache();
+      const summaryRes = await getIndexableSignalShardSummaryWithStatus(1000);
+      assert.equal(summaryRes.summary?.totalCount, 2);
+
+      const sliceRes = await getIndexableSignalEntriesSliceWithStatus(0, 50);
+      assert.deepEqual(
+        sliceRes.entries.map((e) => e.id),
+        ["sig-top-89", "sig-dossier-76"]
+      );
+
+      // Metadata & JSON-LD ItemList convergence
+      const highSignal: SignalItem = {
+        id: "sig-top-89",
+        slug: "top-product-sig-top-89",
+        dateKey: "2026-12-20",
+        title: "Top Product",
+        titleZh: "高分产品",
+        titleOrig: "Top Product",
+        category: "revenue",
+        whatItIs: "High conviction SaaS.",
+        businessSignal: "$10k MRR.",
+        indieTakeaway: "Clear ROI.",
+        metricsBadge: "$10k MRR",
+        metricType: "revenue",
+        tags: ["SaaS"],
+        topics: ["micro-saas"],
+        score: 8.9,
+        isTopPick: true,
+        sourcePlatform: "trustmrr",
+        sourceSublabel: "TrustMRR",
+        sourceUrl: "https://example.com/top-89",
+        publishedAt: "2026-12-20T00:00:00.000Z",
+      };
+      const thinSignal: SignalItem = {
+        ...highSignal,
+        id: "sig-thin-72",
+        slug: "thin-layer-a-sig-thin-72",
+        title: "Thin Signal",
+        score: 7.2,
+        isTopPick: false,
+        sourcePlatform: "producthunt",
+      };
+
+      // IndexNow & Edge Warmup exclude < 8.0 non-dossier items
+      const idxUrls = buildIndexNowUrlList({
+        siteUrl: "https://radar.aibuildon.com",
+        dateKey: "2026-12-20",
+        items: [highSignal, thinSignal],
+        extraSignalSlugs: ["deep-dossier-product-sig-dossier-76"],
+      });
+      assert.ok(
+        idxUrls.some((u) => u.includes("top-product-sig-top-89"))
+      );
+      assert.ok(
+        idxUrls.some((u) =>
+          u.includes("deep-dossier-product-sig-dossier-76")
+        )
+      );
+      assert.equal(
+        idxUrls.some((u) => u.includes("thin-layer-a-sig-thin-72")),
+        false
+      );
+
+      const warmUrls = buildEdgeWarmupUrls({
+        siteUrl: "https://radar.aibuildon.com",
+        dateKey: "2026-12-20",
+        items: [highSignal, thinSignal],
+      });
+      assert.equal(
+        warmUrls.some((u) => u.includes("thin-layer-a-sig-thin-72.md")),
+        false
+      );
+
+      const thinDetailMeta = buildSignalDetailMetadata({
+        locale: "en",
+        item: thinSignal,
+      });
+      assert.equal(thinDetailMeta.robots.index, false);
+      assert.equal("text/markdown" in thinDetailMeta.alternates.types, false);
+
+      const highDetailMeta = buildSignalDetailMetadata({
+        locale: "en",
+        item: highSignal,
+      });
+      assert.equal(highDetailMeta.robots.index, true);
+      assert.ok(highDetailMeta.alternates.types["text/markdown"]?.endsWith(".md"));
+
+      const boardJsonLd = buildRadarJsonLd({
+        locale: "en",
+        dateKey: "2026-12-20",
+        isArchiveRoute: false,
+        overview: {
+          dateKey: "2026-12-20",
+          scannedCount: 20,
+          selectedCount: 2,
+          estimatedReadMinutes: 3,
+          summaryNote: "Summary",
+        },
+        items: [highSignal, thinSignal],
+      });
+      const boardList = (
+        boardJsonLd["@graph"][1] as {
+          mainEntity: {
+            numberOfItems: number;
+            itemListElement: Array<{ url: string }>;
+          };
+        }
+      ).mainEntity;
+      assert.equal(boardList.numberOfItems, 1);
+      assert.equal(
+        boardList.itemListElement.some((el) =>
+          el.url.includes("thin-layer-a-sig-thin-72")
+        ),
+        false
+      );
+
+      const hubJsonLd = buildHubJsonLd({
+        locale: "en",
+        kind: "topic",
+        slug: "micro-saas",
+        seoTitle: "Micro-SaaS",
+        h1: "Micro-SaaS",
+        description: "Desc",
+        breadcrumbLabel: "Micro-SaaS",
+        latestDateKey: "2026-12-20",
+        items: [highSignal, thinSignal],
+      });
+      const hubList = (
+        hubJsonLd["@graph"][2] as {
+          mainEntity: { numberOfItems: number };
+        }
+      ).mainEntity;
+      assert.equal(hubList.numberOfItems, 1);
+
+      // UI link nofollow guards on thin SignalCard & .md Twin buttons
+      const cardCopy = buildCardIslandCopy("en");
+      const thinClientPayload = trimSignalDetailPayloadForClient({
+        locale: "en",
+        storageMode: "d1",
+        item: thinSignal,
+        benchmark: {
+          corpusSize: 10,
+          peerCount: 3,
+          peerRevenueCount: 2,
+          peerAvgScore: 8.1,
+          higherOrEqualRank: 8,
+          topPercentile: 80,
+          primaryTopicSlug: "micro-saas",
+        },
+        relatedItems: [],
+        relatedScope: "topic",
+        primaryTopicSlug: "micro-saas",
+        tools: [],
+        hubDirectory: { topics: [], sources: [] },
+        latestDateKey: "2026-12-20",
+      });
+      const highClientPayload = trimSignalDetailPayloadForClient({
+        locale: "en",
+        storageMode: "d1",
+        item: highSignal,
+        benchmark: {
+          corpusSize: 10,
+          peerCount: 3,
+          peerRevenueCount: 2,
+          peerAvgScore: 8.1,
+          higherOrEqualRank: 1,
+          topPercentile: 10,
+          primaryTopicSlug: "micro-saas",
+        },
+        relatedItems: [],
+        relatedScope: "topic",
+        primaryTopicSlug: "micro-saas",
+        tools: [],
+        hubDirectory: { topics: [], sources: [] },
+        latestDateKey: "2026-12-20",
+      });
+
+      const thinCardHtml = renderToString(
+        h(SignalCard, {
+          item: thinClientPayload.item,
+          locale: "en",
+          copy: cardCopy,
+          isBookmarked: false,
+          onToggleBookmark: () => {},
+        })
+      );
+      assert.ok(thinCardHtml.includes('rel="nofollow"'));
+
+      const highCardHtml = renderToString(
+        h(SignalCard, {
+          item: highClientPayload.item,
+          locale: "en",
+          copy: cardCopy,
+          isBookmarked: false,
+          onToggleBookmark: () => {},
+        })
+      );
+      assert.equal(highCardHtml.includes('rel="nofollow"'), false);
+
+      const detailActionsHtml = renderToString(
+        h(SignalDetailActions, {
+          section: "actions",
+          locale: "en",
+          item: highClientPayload.item,
+          copy: buildDetailPrimaryActionsCopy("en"),
+          markdownTwinHref: "/en/signal/top-product-sig-top-89.md",
+        })
+      );
+      assert.ok(detailActionsHtml.includes('rel="nofollow noopener noreferrer"'));
+    } finally {
+      setD1ForTests(null);
+      clearSignalsRepoMemoryCache();
     }
   });
 });

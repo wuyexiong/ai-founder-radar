@@ -655,8 +655,8 @@ describe("SEO & GEO Post-Dossier Upgrade Suite", () => {
       assert.ok(robotsTxt.includes(`User-agent: ${bot}`), `Missing ${bot} in robots.txt`);
     }
 
-    // Edge cache schema bumped to v13 for borderless 4-vitals dossier revamp
-    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "13");
+    // Edge cache schema bumped to v14 for 8.0 SEO pruning cutover & nofollow alignment
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "14");
 
     // Static web-deploy purge includes sitemaps & llms*.txt + feed.xml
     const webStaticPaths = collectWebDeployStaticPurgePaths();
@@ -670,17 +670,29 @@ describe("SEO & GEO Post-Dossier Upgrade Suite", () => {
     assert.equal(sigPurge.length, LOCALES.length * 2);
     assert.ok(sigPurge.includes(`/en/signal/${sampleSignal.slug}.md`));
 
-    // IndexNow accepts extraSignalSlugs & includes 6.8+ daily signals
+    // IndexNow accepts extraSignalSlugs & pushes only indexable >= 8.0 daily signals (never < 8.0 noindex items)
     const idxUrls = buildIndexNowUrlList({
       siteUrl: "https://radar.aibuildon.com",
       dateKey: "2026-12-15",
-      items: [{ ...sampleSignal, score: 7.0 }],
+      items: [
+        { ...sampleSignal, score: 8.2 },
+        {
+          ...sampleSignal,
+          id: "sig-thin70",
+          slug: "thin-item-sig-thin70",
+          score: 7.0,
+        },
+      ],
       extraSignalSlugs: ["extra-dossier-sig-extra99"],
     });
     assert.ok(
       idxUrls.includes(
         `https://radar.aibuildon.com/en/signal/${sampleSignal.slug}`
       )
+    );
+    assert.equal(
+      idxUrls.some((u) => u.includes("sig-thin70")),
+      false
     );
     assert.ok(
       idxUrls.includes(

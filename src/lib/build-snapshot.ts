@@ -240,7 +240,11 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
   }
 
   const indexableSignals: IndexableSignalEntry[] = localRecords
-    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 8.0)
+    .filter(
+      (rec) =>
+        Boolean(extractCanonicalSignalId(rec.id)) &&
+        (rec.score >= 8.0 || Boolean(dossierMetaById[rec.id]))
+    )
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
     .slice(0, SITEMAP_SIGNALS_LIMIT)
     .map((rec) => {
@@ -487,8 +491,13 @@ export function getSnapshotIndexableSignals(): IndexableSignalEntry[] {
   if (Array.isArray(snap.indexableSignals) && snap.indexableSignals.length > 0) {
     return snap.indexableSignals;
   }
+  const dossierMeta = snap.dossierMetaById ?? {};
   return Object.values(snap.signalsById)
-    .filter((rec) => Boolean(extractCanonicalSignalId(rec.id)) && rec.score >= 8.0)
+    .filter(
+      (rec) =>
+        Boolean(extractCanonicalSignalId(rec.id)) &&
+        (rec.score >= 8.0 || Boolean(dossierMeta[rec.id]))
+    )
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score)
     .slice(0, SITEMAP_SIGNALS_LIMIT)
     .map((rec) => ({

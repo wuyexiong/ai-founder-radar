@@ -5,6 +5,8 @@ import {
   type Locale,
 } from "@/i18n/config";
 
+export const INDEXABLE_SIGNAL_MIN_SCORE = 8.0;
+
 export function cn(...inputs: ClassValue[]) {
   return clsx(inputs);
 }

@@ -23,6 +23,7 @@ import {
 import {
   buildSignalSeoSlug,
   extractCanonicalSignalId,
+  INDEXABLE_SIGNAL_MIN_SCORE,
   toSafeHttpUrl,
 } from "@/lib/utils";
 import { getConfiguredXHandle } from "@/lib/x-handle";
@@ -32,7 +33,7 @@ import type {
   SignalItem,
 } from "@/types/signal";
 
-export const INDEXABLE_SIGNAL_MIN_SCORE = 8.0;
+export { INDEXABLE_SIGNAL_MIN_SCORE };
 
 /**
  * Quality gate for Google/Bing indexation & Sitemap inclusion:
@@ -361,6 +362,11 @@ export function buildRadarJsonLd({
     ? `${siteUrl}/${locale}/daily/${dateKey}`
     : `${siteUrl}/${locale}`;
 
+  const indexableListItems = items.filter(
+    (item) =>
+      !extractCanonicalSignalId(item.id) || isIndexableSignalDetail(item)
+  );
+
   return {
     "@context": "https://schema.org",
     "@graph": [
@@ -389,8 +395,8 @@ export function buildRadarJsonLd({
         isPartOf: { "@id": `${siteUrl}/#website` },
         mainEntity: {
           "@type": "ItemList",
-          numberOfItems: items.length,
-          itemListElement: items.map((item, idx) => ({
+          numberOfItems: indexableListItems.length,
+          itemListElement: indexableListItems.map((item, idx) => ({
             "@type": "ListItem",
             position: idx + 1,
             name: item.title,
@@ -605,6 +611,7 @@ export function buildSignalDetailMetadata({
     item.dateKey
   );
 
+  const indexable = isIndexableSignalDetail(item, dossier);
   const languages: Record<string, string> = {};
   for (const loc of LOCALES) {
     languages[HREFLANG_MAP[loc]] = `${siteUrl}/${loc}/signal/${encodedSlug}`;
@@ -620,7 +627,7 @@ export function buildSignalDetailMetadata({
       languages,
       types: {
         "application/rss+xml": `${siteUrl}/${locale}/feed.xml`,
-        "text/markdown": `${siteUrl}${canonicalPath}.md`,
+        ...(indexable ? { "text/markdown": `${siteUrl}${canonicalPath}.md` } : {}),
       },
     },
     openGraph: {
@@ -654,7 +661,7 @@ export function buildSignalDetailMetadata({
       ...buildTwitterAttribution(env),
     },
     robots: {
-      index: isIndexableSignalDetail(item, dossier),
+      index: indexable,
       follow: true,
     },
     ...resolveGoogleVerification(env),
@@ -1008,6 +1015,11 @@ export function buildHubJsonLd({
   const homeUrl = `${siteUrl}/${locale}`;
   const pageUrl = `${siteUrl}/${locale}/${kind}/${slug}`;
 
+  const indexableHubItems = items.filter(
+    (item) =>
+      !extractCanonicalSignalId(item.id) || isIndexableSignalDetail(item)
+  );
+
   return {
     "@context": "https://schema.org",
     "@graph": [
@@ -1054,8 +1066,8 @@ export function buildHubJsonLd({
         },
         mainEntity: {
           "@type": "ItemList",
-          numberOfItems: items.length,
-          itemListElement: items.map((item, idx) => ({
+          numberOfItems: indexableHubItems.length,
+          itemListElement: indexableHubItems.map((item, idx) => ({
             "@type": "ListItem",
             position: idx + 1,
             name: item.title,
@@ -1318,8 +1330,15 @@ export function buildWeeklyRevenueJsonLd({
         },
       ];
 
+  const candidateEntries =
+    report.indieEntries.length > 0 ? report.indieEntries : report.allEntries;
+  const indexableReportEntries = candidateEntries.filter((entry) =>
+    isIndexableSignalDetail(entry.signal)
+  );
   const topListItems = (
-    report.indieEntries.length > 0 ? report.indieEntries : report.allEntries
+    indexableReportEntries.length > 0
+      ? indexableReportEntries
+      : candidateEntries
   )
     .slice(0, 15)
     .map((entry, idx) => {

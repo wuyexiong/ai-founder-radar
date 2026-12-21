@@ -54,6 +54,7 @@ import {
   buildSignalSeoSlug,
   cn,
   extractCanonicalSignalId,
+  INDEXABLE_SIGNAL_MIN_SCORE,
   resolveOriginalSubtitle,
 } from "@/lib/utils";
 import { toTraditionalTwLight } from "@/lib/zh-tw-light";
@@ -180,11 +181,13 @@ const publishedDateTime = item.publishedAt?.includes("T")
   ? item.publishedAt
   : `${item.dateKey}T00:00:00.000Z`;
 
-// Advertise the Markdown Twin via HTTP Link header so headless AI agents discover it even on HEAD requests
-Astro.response.headers.set(
-  "Link",
-  `<${absoluteMarkdownTwinUrl}>; rel="alternate"; type="text/markdown"`
-);
+// Advertise the Markdown Twin via HTTP Link header on indexable pages so headless AI agents discover it on HEAD requests
+if (seo.robots.index) {
+  Astro.response.headers.set(
+    "Link",
+    `<${absoluteMarkdownTwinUrl}>; rel="alternate"; type="text/markdown"`
+  );
+}
 
 const topicPills = (item.topics ?? []).filter((slug): slug is TopicSlug =>
   isValidTopicSlug(slug)
@@ -823,6 +826,11 @@ const effectiveCalcCopy =
                                 ) : (
                                   <a
                                     href={rowHref}
+                                    rel={
+                                      row.score < INDEXABLE_SIGNAL_MIN_SCORE
+                                        ? "nofollow"
+                                        : undefined
+                                    }
                                     data-detail-signal-id={row.id}
                                     class="line-clamp-1 font-medium transition-colors hover:text-blue-600 dark:hover:text-blue-400"
                                   >

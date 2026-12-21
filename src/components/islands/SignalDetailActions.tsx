@@ -325,7 +325,7 @@ export function SignalDetailActions(props: SignalDetailActionsProps) {
         <a
           href={props.markdownTwinHref}
           target="_blank"
-          rel="noopener noreferrer"
+          rel="nofollow noopener noreferrer"
           className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50/70 px-3 font-mono text-[11px] font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:text-white"
         >
           <span>{props.markdownTwinLabel ?? "Markdown (.md)"}</span>

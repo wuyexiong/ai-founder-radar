@@ -1,5 +1,6 @@
 import { isPlausibleArchiveDate, LOCALES } from "@/i18n/config";
 import { isValidIsoWeekKey } from "@/lib/revenue-report";
+import { INDEXABLE_SIGNAL_MIN_SCORE } from "@/lib/seo";
 import {
   isValidSourcePlatform,
   matchCanonicalTopics,
@@ -233,7 +234,7 @@ export function buildIndexNowUrlList(params: {
     if (
       item.id &&
       /^sig-[a-zA-Z0-9_-]{2,80}$/.test(item.id) &&
-      (item.score === undefined || item.score >= 6.8) &&
+      (item.score === undefined || item.score >= INDEXABLE_SIGNAL_MIN_SCORE) &&
       signalSlugs.size < 30
     ) {
       const seoSlug = buildSignalSeoSlug({
@@ -333,25 +334,31 @@ export function buildEdgeWarmupUrls(
     }
   }
 
-  // 2. Today's top signal detail pages (prioritize en / zh, then zh-TW / ja)
+  // 2. Today's top indexable signal detail pages (prioritize en / zh, then zh-TW / ja)
   if (maxTopSignals > 0 && params.items && params.items.length > 0) {
-    const validTopSignals = params.items
+    const allValidSignals = params.items
       .filter(
         (item): item is EdgeWarmupItemCandidate & { id: string } =>
           Boolean(item.id && /^sig-[a-zA-Z0-9_-]{2,80}$/.test(item.id))
       )
-      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-      .slice(0, maxTopSignals);
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    const indexableTopSignals = allValidSignals.filter(
+      (item) =>
+        item.score === undefined || item.score >= INDEXABLE_SIGNAL_MIN_SCORE
+    );
+    const validTopSignals = (
+      indexableTopSignals.length > 0 ? indexableTopSignals : allValidSignals
+    ).slice(0, maxTopSignals);
 
-    const slugs = validTopSignals.map((item) =>
+    const toWarmupSlug = (item: EdgeWarmupItemCandidate & { id: string }) =>
       buildSignalSeoSlug({
         id: item.id,
         slug: item.slug,
         enTitle: item.translations?.en?.title,
         titleOrig: item.titleOrig,
         metricsBadge: item.translations?.en?.metricsBadge ?? item.metricsBadge,
-      })
-    );
+      });
+    const slugs = validTopSignals.map(toWarmupSlug);
 
     for (const loc of ["en", "zh"] as const) {
       for (const sigSlug of slugs) {
@@ -363,8 +370,10 @@ export function buildEdgeWarmupUrls(
         addUrl(`${base}/${loc}/signal/${encodeURIComponent(sigSlug)}`);
       }
     }
-    // Also warm top 10 explicit Markdown Twins (.md) for EN & ZH so AI agents hit warm PoP caches immediately
-    const topMdSlugs = slugs.slice(0, 10);
+    // Also warm top 10 explicit Markdown Twins (.md) for indexable EN & ZH dossiers so AI agents hit warm PoP caches
+    const topMdSlugs = indexableTopSignals
+      .slice(0, Math.min(10, maxTopSignals))
+      .map(toWarmupSlug);
     for (const loc of ["en", "zh"] as const) {
       for (const sigSlug of topMdSlugs) {
         addUrl(`${base}/${loc}/signal/${encodeURIComponent(sigSlug)}.md`);

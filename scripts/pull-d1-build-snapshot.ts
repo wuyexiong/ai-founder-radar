@@ -483,6 +483,12 @@ export async function pullSnapshotFromD1(
               LIMIT ?1`,
         params: [SITEMAP_SIGNALS_LIMIT],
       },
+      {
+        sql: `SELECT s.id, s.seo_slug, s.date_key, s.score, d.updated_at
+              FROM signal_dossiers d
+              JOIN signal_items s ON s.id = d.signal_id
+              WHERE s.score < 8.0 AND s.seo_slug != ''`,
+      },
     ];
     const recentIdsForDossier = recentSignalIds.slice(0, 80);
     if (recentIdsForDossier.length > 0) {
@@ -496,7 +502,7 @@ export async function pullSnapshotFromD1(
         params: recentIdsForDossier,
       });
     }
-    const [allUpdatedRes, recentMetricsRes] = await d1.batch<
+    const [allUpdatedRes, sub8DossierRes, recentMetricsRes] = await d1.batch<
       Record<string, unknown>
     >(dossierStmts);
     for (const row of allUpdatedRes?.results ?? []) {
@@ -504,6 +510,46 @@ export async function pullSnapshotFromD1(
       const updated = String(row.updated_at ?? "").trim();
       if (sid && updated) {
         dossierUpdatedAtById.set(sid, updated);
+      }
+    }
+    const existingIndexableIds = new Set(indexableSignals.map((e) => e.id));
+    let mergedSub8Dossiers = false;
+    for (const row of sub8DossierRes?.results ?? []) {
+      const sid = String(row.id ?? "").trim();
+      const slug = String(row.seo_slug ?? "").trim();
+      const dateKey = String(row.date_key ?? "").trim();
+      const score = Number(row.score);
+      const updated = String(row.updated_at ?? "").trim();
+      if (
+        !sid ||
+        !slug ||
+        !dateKey ||
+        !Boolean(extractCanonicalSignalId(sid)) ||
+        existingIndexableIds.has(sid)
+      ) {
+        continue;
+      }
+      existingIndexableIds.add(sid);
+      if (updated) {
+        dossierUpdatedAtById.set(sid, updated);
+      }
+      indexableSignals.push({
+        id: sid,
+        slug,
+        dateKey,
+        score: Number.isFinite(score) ? score : 0,
+      });
+      mergedSub8Dossiers = true;
+    }
+    if (mergedSub8Dossiers) {
+      indexableSignals.sort(
+        (a, b) =>
+          b.dateKey.localeCompare(a.dateKey) ||
+          b.score - a.score ||
+          a.id.localeCompare(b.id)
+      );
+      if (indexableSignals.length > SITEMAP_SIGNALS_LIMIT) {
+        indexableSignals.length = SITEMAP_SIGNALS_LIMIT;
       }
     }
     for (const row of recentMetricsRes?.results ?? []) {

@@ -441,7 +441,7 @@ export async function refreshCorpusRuntimeSnapshot(
             LIMIT 64`,
     },
     {
-      sql: `SELECT date_key
+      sql: `SELECT date_key, score
             FROM signal_items
             WHERE score >= 8.0 AND seo_slug != ''
             ORDER BY date_key DESC, score DESC
@@ -543,9 +543,36 @@ export async function refreshCorpusRuntimeSnapshot(
   topics.sort((a, b) => b.count - a.count);
   sources.sort((a, b) => b.count - a.count);
 
-  const orderedIndexableDates = (sitemapDatesRes?.results ?? []).map((r) =>
-    String(r.date_key ?? "")
-  );
+  const indexableDateScoreRows = (sitemapDatesRes?.results ?? []).map((r) => ({
+    dateKey: String(r.date_key ?? ""),
+    score: Number(r.score ?? 8.0),
+  }));
+  try {
+    const sub8DossierRes = await d1.query<{ date_key: string; score: number }>(
+      `SELECT s.date_key, s.score
+       FROM signal_dossiers d
+       JOIN signal_items s ON s.id = d.signal_id
+       WHERE s.score < 8.0 AND s.seo_slug != ''`
+    );
+    if (sub8DossierRes.results.length > 0) {
+      for (const row of sub8DossierRes.results) {
+        indexableDateScoreRows.push({
+          dateKey: String(row.date_key ?? ""),
+          score: Number(row.score ?? 0),
+        });
+      }
+      indexableDateScoreRows.sort(
+        (a, b) => b.dateKey.localeCompare(a.dateKey) || b.score - a.score
+      );
+      if (indexableDateScoreRows.length > sitemapLimit) {
+        indexableDateScoreRows.length = sitemapLimit;
+      }
+    }
+  } catch {
+    // Gracefully tolerate unmigrated DBs without `signal_dossiers`
+  }
+
+  const orderedIndexableDates = indexableDateScoreRows.map((r) => r.dateKey);
   const sitemapShardSummary = buildSitemapShardSummaryFromDates(
     orderedIndexableDates,
     shardSize

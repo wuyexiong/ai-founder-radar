@@ -6,7 +6,7 @@ import {
   formatCompactUsd,
   type RevenueVerificationTier,
 } from "@/lib/revenue-report";
-import { cn } from "@/lib/utils";
+import { cn, INDEXABLE_SIGNAL_MIN_SCORE } from "@/lib/utils";
 import type { SourcePlatform } from "@/types/signal";
 
 export interface ClientWeeklyRevenueRow {
@@ -364,6 +364,11 @@ export function WeeklyRevenueTableIsland({
                   <td class="max-w-md px-3.5 py-3">
                     <a
                       href={`/${locale}/signal/${encodeURIComponent(row.slug)}`}
+                      rel={
+                        row.score < INDEXABLE_SIGNAL_MIN_SCORE
+                          ? "nofollow"
+                          : undefined
+                      }
                       class="font-semibold text-slate-900 transition-colors hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400"
                     >
                       {row.title}
