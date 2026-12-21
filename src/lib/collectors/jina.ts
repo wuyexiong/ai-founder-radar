@@ -58,7 +58,8 @@ function releaseJinaSlot(): void {
 
 export async function fetchViaJinaMarkdown(
   targetUrl: string,
-  timeoutMs = 14_000
+  timeoutMs = 14_000,
+  options?: { maxAttempts?: number }
 ): Promise<Response | null> {
   if (!isSafePublicHttpUrl(targetUrl)) {
     return null;
@@ -73,7 +74,8 @@ export async function fetchViaJinaMarkdown(
     headers.Authorization = `Bearer ${jinaApiKey}`;
   }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const maxAttempts = Math.max(1, Math.min(3, options?.maxAttempts ?? 2));
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     await acquireJinaSlot();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -85,7 +87,10 @@ export async function fetchViaJinaMarkdown(
       clearTimeout(timer);
       releaseJinaSlot();
 
-      if ((res.status === 429 || res.status === 503) && attempt === 0) {
+      if (
+        (res.status === 429 || res.status === 503) &&
+        attempt + 1 < maxAttempts
+      ) {
         await res.body?.cancel().catch(() => undefined);
         await sleep(timingOverrides?.retryBackoffMs ?? 3000);
         continue;
@@ -94,7 +99,7 @@ export async function fetchViaJinaMarkdown(
     } catch {
       clearTimeout(timer);
       releaseJinaSlot();
-      if (attempt === 0) {
+      if (attempt + 1 < maxAttempts) {
         await sleep(timingOverrides?.errorBackoffMs ?? 1500);
         continue;
       }

@@ -400,9 +400,10 @@ export async function fetchTrustMrr(
       parseSaleCardsFromMarkdown(acquireMd);
     }
 
-    // Fallback: when r.jina.ai times out / rate-limits / returns 0 cards, fetch TrustMRR SSR HTML directly
-    // and extract official schema.org JSON-LD (`OfferCatalog` + `ItemList`) without touching Jina.
-    if (candidates.length === 0) {
+    // Fallback / top-up: whenever r.jina.ai times out, rate-limits, or yields fewer than `limit`
+    // un-excluded cards, fetch TrustMRR SSR HTML directly and extract official schema.org JSON-LD
+    // (`OfferCatalog` + `ItemList`) to top up the remaining quota without touching Jina.
+    if (candidates.length < limit) {
       const [directAcquireRes, directHomeRes] = await Promise.all([
         fetchWithTimeout("https://trustmrr.com/acquire", {}, 12_000).catch(
           () => null
@@ -480,40 +481,58 @@ export async function fetchTrustMrr(
       .sort((a, b) => b.rankScore - a.rankScore)
       .slice(0, limit);
 
+    const prependTrustMrrBadge = (
+      mrrLabel: string,
+      currentMetric: string
+    ): string => {
+      const firstSegment = currentMetric.split(" · ")[0]?.trim() ?? "";
+      const combined = firstSegment
+        ? `MRR ${mrrLabel} · ${firstSegment}`
+        : `MRR ${mrrLabel}`;
+      return combined.length <= 28 ? combined : `MRR ${mrrLabel}`;
+    };
+
+    const enrichDetailFromDirectHtml = async (
+      item: (typeof picked)[number]
+    ): Promise<void> => {
+      const directDetail = await fetchWithTimeout(
+        item.slugUrl,
+        {},
+        9_000
+      ).catch(() => null);
+      if (!directDetail || !directDetail.ok) return;
+      const detailHtml = await directDetail.text().catch(() => "");
+      if (!detailHtml) return;
+      const parsed = parseTrustMrrStartupDetailHtml(detailHtml);
+      if (parsed.productUrl) {
+        item.launchMeta = {
+          ...item.launchMeta,
+          productUrl: parsed.productUrl,
+          discussionUrl: item.slugUrl,
+        };
+      }
+      if (parsed.mrrLabel && !/\bMRR\s*\$/i.test(item.rawMetric)) {
+        item.rawMetric = prependTrustMrrBadge(parsed.mrrLabel, item.rawMetric);
+      }
+      if (parsed.metaDescription && parsed.metaDescription.length > 40) {
+        item.summary = `${item.summary} | Startup Details: ${parsed.metaDescription.slice(0, 400)}`;
+      }
+    };
+
     // 经由全局 Jina 并发节流池拉取详情页；若为直连兜底或 Jina 失败，则直接解析详情页 JSON-LD 补齐官网与 MRR
     await Promise.all(
       picked.map(async (item) => {
         try {
           if (item.fromDirectHtml) {
-            const directDetail = await fetchWithTimeout(
-              item.slugUrl,
-              {},
-              9_000
-            ).catch(() => null);
-            if (!directDetail || !directDetail.ok) return;
-            const detailHtml = await directDetail.text().catch(() => "");
-            if (!detailHtml) return;
-            const parsed = parseTrustMrrStartupDetailHtml(detailHtml);
-            if (parsed.productUrl) {
-              item.launchMeta = {
-                ...item.launchMeta,
-                productUrl: parsed.productUrl,
-                discussionUrl: item.slugUrl,
-              };
-            }
-            if (parsed.mrrLabel && !/\bMRR\s*\$/i.test(item.rawMetric)) {
-              item.rawMetric = `MRR ${parsed.mrrLabel} · ${item.rawMetric}`
-                .slice(0, 26)
-                .replace(/[\s·]+$/, "");
-            }
-            if (parsed.metaDescription && parsed.metaDescription.length > 40) {
-              item.summary = `${item.summary} | Startup Details: ${parsed.metaDescription.slice(0, 400)}`;
-            }
+            await enrichDetailFromDirectHtml(item);
             return;
           }
 
           const dRes = await fetchViaJinaMarkdown(item.slugUrl, 9000);
-          if (!dRes || !dRes.ok) return;
+          if (!dRes || !dRes.ok) {
+            await enrichDetailFromDirectHtml(item);
+            return;
+          }
           const dMd = await dRes.text();
             const titleLine = dMd
               .match(/^Title:\s*(.+)$/m)?.[1]
@@ -554,9 +573,7 @@ export async function fetchTrustMrr(
 
               const mrrMatch = cleanBody.match(/MRR\s*(\$[\d,.]+[kKmM]?)/i)?.[1];
               if (mrrMatch && !/\bMRR\s*\$/i.test(item.rawMetric)) {
-                item.rawMetric = `MRR ${mrrMatch} · ${item.rawMetric}`
-                  .slice(0, 26)
-                  .replace(/[\s·]+$/, "");
+                item.rawMetric = prependTrustMrrBadge(mrrMatch, item.rawMetric);
               }
               if (titleLine && titleLine.length > 4) {
                 item.title = titleLine;

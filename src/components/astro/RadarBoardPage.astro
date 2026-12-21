@@ -5,7 +5,10 @@ import Header from "@/components/astro/Header.astro";
 import HubBenchmarkTable from "@/components/astro/HubBenchmarkTable.astro";
 import HubDirectorySection from "@/components/astro/HubDirectorySection.astro";
 import Sidebar from "@/components/astro/Sidebar.astro";
-import { BoardFilterIsland } from "@/components/islands/BoardFilterIsland";
+import {
+  BoardFilterIsland,
+  buildDeferredBoardFilterCounts,
+} from "@/components/islands/BoardFilterIsland";
 import { LazyFeedbackModal } from "@/components/islands/LazyFeedbackModal";
 import { LazyXShareModal } from "@/components/islands/LazyXShareModal";
 import {
@@ -87,16 +90,8 @@ const deferredItemsUrl = shouldDeferHomeRemainder
 const deferredRemainingCount = shouldDeferHomeRemainder
   ? trimmed.items.length - HOME_INITIAL_SSR_LIMIT
   : 0;
-const initialTabCounts = shouldDeferHomeRemainder
-  ? {
-      top: trimmed.items.filter((i) => i.isTopPick).length,
-      all: trimmed.items.length,
-      revenue: trimmed.items.filter((i) => i.category === "revenue").length,
-      launch: trimmed.items.filter((i) => i.category === "launch").length,
-      pain_point: trimmed.items.filter((i) => i.category === "pain_point")
-        .length,
-      ai_trend: trimmed.items.filter((i) => i.category === "ai_trend").length,
-    }
+const deferredFilterCounts = shouldDeferHomeRemainder
+  ? buildDeferredBoardFilterCounts(trimmed.items, "top")
   : undefined;
 
 const hubTableRows = hub
@@ -358,7 +353,9 @@ const showDevLocalBadge = storageMode !== "d1" && isDev;
             items={initialBoardItems}
             deferredItemsUrl={deferredItemsUrl}
             deferredRemainingCount={deferredRemainingCount}
-            initialTabCounts={initialTabCounts}
+            initialTabCounts={deferredFilterCounts?.tabCounts}
+            initialPlatformCounts={deferredFilterCounts?.platformCounts}
+            initialDefaultTagCounts={deferredFilterCounts?.defaultTagCounts}
             copy={boardCopy}
             turnstileSiteKey={turnstileSiteKey}
             siteUrl={siteUrl}

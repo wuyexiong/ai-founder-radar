@@ -1432,11 +1432,19 @@ export async function fetchIndieHackers(
   excludeUrls?: Set<string>
 ): Promise<RawFetchedItem[]> {
   try {
+    const hasJinaKey = Boolean(process.env.JINA_API_KEY?.trim());
+    const listTimeoutMs = hasJinaKey ? 14_000 : 8_000;
+    const listFetchOpts = hasJinaKey ? undefined : { maxAttempts: 1 };
     const [homeRes, productsRes] = await Promise.all([
-      fetchViaJinaMarkdown("https://www.indiehackers.com/", 14000),
+      fetchViaJinaMarkdown(
+        "https://www.indiehackers.com/",
+        listTimeoutMs,
+        listFetchOpts
+      ),
       fetchViaJinaMarkdown(
         "https://www.indiehackers.com/products?revenueVerification=stripe&sorting=newest-first",
-        14000
+        listTimeoutMs,
+        listFetchOpts
       ),
     ]);
 
@@ -1978,18 +1986,21 @@ export async function fetchRedditSubreddits(
     }
   }
 
-  // 轨道 2（默认主力）：免 Key 零配置 Arctic Shift 镜像 API（低频垂直版块放宽至 96h 窗口，高频版块保持 48h 避免单页截断）
+  // 轨道 2（默认主力）：免 Key 零配置 Arctic Shift 镜像 API
+  // 统一采用 7 天 (168h) 窗口 + `sort=desc` 按最新发帖倒序拉取前 100 条：
+  // - 既彻底避免高频版块按旧默认升序被截断在最早 100 条；
+  // - 又能吸收 Arctic Shift 偶发 48–96h 的镜像索引延迟（已入库帖子由 30 日 `excludeUrls` 自动去重）。
   const nowSec = Math.floor(Date.now() / 1000);
-  const lowVolumeSubs = new Set(["somebodymakethis", "bookkeeping"]);
+  const ARCTIC_SHIFT_LOOKBACK_HOURS = 7 * 24;
   const arcticBuckets = await Promise.all(
     subreddits.map(async (sub): Promise<Array<RawFetchedItem & { rank: number }>> => {
       try {
         const subLower = sub.toLowerCase();
         const isPainSub = REDDIT_PAIN_SUBS.has(subLower);
-        const afterSec = nowSec - (lowVolumeSubs.has(subLower) ? 96 : 48) * 3600;
+        const afterSec = nowSec - ARCTIC_SHIFT_LOOKBACK_HOURS * 3600;
         const apiUrl = `https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=${encodeURIComponent(
           sub
-        )}&after=${afterSec}&limit=100`;
+        )}&after=${afterSec}&sort=desc&limit=100`;
         let res = await fetchWithTimeout(apiUrl, {}, 16000).catch(() => null);
         if (!res || !res.ok) {
           res = await fetchWithTimeout(apiUrl, {}, 16000);

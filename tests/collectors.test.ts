@@ -828,6 +828,29 @@ describe("Collectors & Jina Throttling Pool", () => {
         mock.restore();
       }
     });
+
+    it("uses single-attempt fail-fast Jina list fetches when JINA_API_KEY is unset so blocked IH does not starve anonymous Jina slots", async () => {
+      let jinaListCalls = 0;
+      const mock = installFetchMock((url) => {
+        if (url.startsWith("https://r.jina.ai/https://www.indiehackers.com")) {
+          jinaListCalls += 1;
+          return textResponse("Upstream Cloudflare challenge", 503);
+        }
+        throw new Error(`Unexpected IH URL: ${url}`);
+      });
+
+      try {
+        const items = await fetchIndieHackers(4);
+        assert.deepEqual(items, []);
+        assert.equal(
+          jinaListCalls,
+          2,
+          "Anonymous Jina IH list fetches must fail fast in 1 attempt per URL (2 total, not 4 retries)"
+        );
+      } finally {
+        mock.restore();
+      }
+    });
   });
 
   describe("4. Acquire.com", () => {
@@ -1055,6 +1078,111 @@ describe("Collectors & Jina Throttling Pool", () => {
         assert.equal(items[0]!.launchMeta?.productUrl, "https://pdfvault.so/");
         assert.ok(items[0]!.rawMetric.startsWith("MRR $2,322"));
         assert.ok(items[0]!.summary.includes("95% profit margin"));
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("tops up partial Jina hits (< limit) via direct TrustMRR JSON-LD without duplicating Jina cards, and falls back to direct detail HTML when Jina detail 429s", async () => {
+      const partialJinaHomeMd = `[FOR SALE ![logo](https://trustmrr.com/s.png) ### AskStanley AI Revenue $7.2k Price $95k](https://trustmrr.com/startup/askstanley)`;
+      const acquireHtml = `<!doctype html><html><head><script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "OfferCatalog",
+            itemListElement: [
+              {
+                "@type": "ListItem",
+                position: 1,
+                url: "https://trustmrr.com/startup/askstanley",
+                item: {
+                  "@type": "Product",
+                  name: "AskStanley AI",
+                  url: "https://trustmrr.com/startup/askstanley",
+                  description: "Duplicate of Jina hit — must be deduplicated.",
+                  additionalProperty: [
+                    { name: "Verified revenue, last 30 days", value: 7200 },
+                  ],
+                },
+              },
+              {
+                "@type": "ListItem",
+                position: 2,
+                url: "https://trustmrr.com/startup/directroles",
+                item: {
+                  "@type": "Product",
+                  name: "DirectRoles",
+                  url: "https://trustmrr.com/startup/directroles",
+                  category: "Recruiting",
+                  description: "Verified direct hiring board.",
+                  additionalProperty: [
+                    { name: "Verified revenue, last 30 days", value: 22733 },
+                  ],
+                  offers: { price: 140000, priceCurrency: "USD" },
+                },
+              },
+            ],
+          },
+        ],
+      })}</script></head><body></body></html>`;
+
+      const makeDetailHtml = (site: string, mrr: string) =>
+        `<!doctype html><html><head>
+          <meta name="description" content="Verified Stripe startup doing ${mrr} MRR with recurring B2B subscriptions.">
+          <script type="application/ld+json">${JSON.stringify({
+            "@context": "https://schema.org",
+            "@graph": [{ "@type": "Organization", url: site }],
+          })}</script>
+        </head><body></body></html>`;
+
+      const mock = installFetchMock((url) => {
+        if (url === "https://r.jina.ai/https://trustmrr.com/") {
+          return textResponse(partialJinaHomeMd, 200);
+        }
+        if (url === "https://r.jina.ai/https://trustmrr.com/acquire") {
+          return textResponse("Rate limited", 429);
+        }
+        if (
+          url === "https://r.jina.ai/https://trustmrr.com/startup/askstanley"
+        ) {
+          return textResponse("Rate limited", 429);
+        }
+        if (url === "https://trustmrr.com/acquire") {
+          return textResponse(acquireHtml, 200, "text/html");
+        }
+        if (url === "https://trustmrr.com/") {
+          return textResponse("<!doctype html><html></html>", 200, "text/html");
+        }
+        if (url === "https://trustmrr.com/startup/askstanley") {
+          return textResponse(
+            makeDetailHtml("https://askstanley.ai", "$7.2k"),
+            200,
+            "text/html"
+          );
+        }
+        if (url === "https://trustmrr.com/startup/directroles") {
+          return textResponse(
+            makeDetailHtml("https://directroles.com", "$18.4k"),
+            200,
+            "text/html"
+          );
+        }
+        throw new Error(`Unexpected partial-topup TrustMRR URL: ${url}`);
+      });
+
+      try {
+        const items = await fetchTrustMrr(8);
+        assert.equal(items.length, 2);
+        assert.deepEqual(
+          items.map((i) => i.url),
+          [
+            "https://trustmrr.com/startup/directroles",
+            "https://trustmrr.com/startup/askstanley",
+          ]
+        );
+        const stanley = items.find((i) => i.url.endsWith("/askstanley"))!;
+        assert.equal(stanley.launchMeta?.productUrl, "https://askstanley.ai");
+        assert.ok(stanley.rawMetric.startsWith("MRR $7.2k"));
       } finally {
         mock.restore();
       }
@@ -1380,7 +1508,11 @@ describe("Collectors & Jina Throttling Pool", () => {
         readFixture("reddit-arctic-shift.json")
       ) as Record<string, unknown>;
 
+      const requestedArcticUrls: string[] = [];
       const mock = installFetchMock((url) => {
+        if (url.startsWith("https://arctic-shift.photon-reddit.com/")) {
+          requestedArcticUrls.push(url);
+        }
         if (url.includes("subreddit=SaaS")) {
           return jsonResponse(redditFixture.SaaS);
         }
@@ -1391,11 +1523,27 @@ describe("Collectors & Jina Throttling Pool", () => {
       });
 
       try {
+        const beforeSec = Math.floor(Date.now() / 1000);
         const items = await fetchRedditSubreddits(
           ["SaaS", "SomebodyMakeThis"],
           1
         );
         assert.equal(items.length, 2);
+        assert.equal(requestedArcticUrls.length, 2);
+        for (const reqUrl of requestedArcticUrls) {
+          const parsed = new URL(reqUrl);
+          assert.equal(
+            parsed.searchParams.get("sort"),
+            "desc",
+            "Arctic Shift query must sort=desc so newest indexed posts are returned first"
+          );
+          const afterVal = Number(parsed.searchParams.get("after"));
+          const lookbackHours = (beforeSec - afterVal) / 3600;
+          assert.ok(
+            lookbackHours >= 167 && lookbackHours <= 169,
+            `Arctic Shift lookback must cover 7d (168h) to absorb 48-96h mirror lag, got ${lookbackHours}h`
+          );
+        }
 
         const saasItem = items.find((i) => i.sourceSublabel === "r/SaaS")!;
         assert.ok(saasItem.title.includes("$9.2k MRR"));

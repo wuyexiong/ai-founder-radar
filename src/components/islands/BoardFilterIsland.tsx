@@ -101,6 +101,63 @@ export type BoardTabCounts = Record<
   number
 >;
 
+export type BoardPlatformCountBreakdown = {
+  all: number;
+  top: number;
+} & Partial<Record<SignalCategory, number>>;
+
+export type BoardPlatformCounts = Partial<
+  Record<SourcePlatform, BoardPlatformCountBreakdown>
+>;
+
+export interface DeferredBoardFilterCounts {
+  tabCounts: BoardTabCounts;
+  platformCounts: BoardPlatformCounts;
+  defaultTagCounts: Array<[string, number]>;
+}
+
+export function buildDeferredBoardFilterCounts(
+  fullItems: readonly ClientSignalItem[],
+  defaultTab: "top" | "all" = "top"
+): DeferredBoardFilterCounts {
+  const tabCounts: BoardTabCounts = {
+    top: 0,
+    all: fullItems.length,
+    revenue: 0,
+    launch: 0,
+    pain_point: 0,
+    ai_trend: 0,
+  };
+  const platformCounts: BoardPlatformCounts = {};
+  const tagMap = new Map<string, number>();
+
+  for (const item of fullItems) {
+    if (item.isTopPick) tabCounts.top += 1;
+    tabCounts[item.category] += 1;
+
+    let platEntry = platformCounts[item.sourcePlatform];
+    if (!platEntry) {
+      platEntry = { all: 0, top: 0 };
+      platformCounts[item.sourcePlatform] = platEntry;
+    }
+    platEntry.all += 1;
+    if (item.isTopPick) platEntry.top += 1;
+    platEntry[item.category] = (platEntry[item.category] ?? 0) + 1;
+
+    if (defaultTab === "all" || item.isTopPick) {
+      for (const tag of item.tags) {
+        tagMap.set(tag, (tagMap.get(tag) ?? 0) + 1);
+      }
+    }
+  }
+
+  return {
+    tabCounts,
+    platformCounts,
+    defaultTagCounts: Array.from(tagMap.entries()).sort((a, b) => b[1] - a[1]),
+  };
+}
+
 export interface BoardFilterIslandProps {
   locale: Locale;
   activeDate: string;
@@ -113,6 +170,8 @@ export interface BoardFilterIslandProps {
   deferredItemsUrl?: string;
   deferredRemainingCount?: number;
   initialTabCounts?: BoardTabCounts;
+  initialPlatformCounts?: BoardPlatformCounts;
+  initialDefaultTagCounts?: Array<[string, number]>;
   copy: BoardIslandCopy;
   turnstileSiteKey?: string;
   siteUrl?: string;
@@ -130,6 +189,8 @@ export function BoardFilterIsland({
   deferredItemsUrl,
   deferredRemainingCount = 0,
   initialTabCounts,
+  initialPlatformCounts,
+  initialDefaultTagCounts,
   copy,
   turnstileSiteKey,
   siteUrl,
@@ -436,6 +497,25 @@ export function BoardFilterIsland({
   }, [items, savedItems, activeTab]);
 
   const platformOptions = useMemo(() => {
+    if (!deferredLoaded && initialPlatformCounts && activeTab !== "saved") {
+      return PLATFORM_ORDER.filter(
+        (p) => (initialPlatformCounts[p]?.all ?? 0) > 0
+      ).map((p) => {
+        const entry = initialPlatformCounts[p]!;
+        const tabCount =
+          activeTab === "all"
+            ? entry.all
+            : activeTab === "top"
+              ? entry.top
+              : (entry[activeTab] ?? 0);
+        return {
+          platform: p,
+          tabCount,
+          totalCount: entry.all,
+        };
+      });
+    }
+
     const totalByPlat = new Map<SourcePlatform, number>();
     const tabByPlat = new Map<SourcePlatform, number>();
 
@@ -459,7 +539,13 @@ export function BoardFilterIsland({
         totalCount: totalByPlat.get(p) ?? 0,
       })
     );
-  }, [items, tabScopedItems]);
+  }, [
+    deferredLoaded,
+    initialPlatformCounts,
+    activeTab,
+    items,
+    tabScopedItems,
+  ]);
 
   const platformScopedItems = useMemo(() => {
     if (!activePlatform) return tabScopedItems;
@@ -469,6 +555,14 @@ export function BoardFilterIsland({
   }, [tabScopedItems, activePlatform]);
 
   const tagCounts = useMemo(() => {
+    if (
+      !deferredLoaded &&
+      initialDefaultTagCounts &&
+      activeTab === defaultTab &&
+      activePlatform === null
+    ) {
+      return initialDefaultTagCounts;
+    }
     const map = new Map<string, number>();
     for (const item of platformScopedItems) {
       for (const tag of item.tags) {
@@ -476,7 +570,14 @@ export function BoardFilterIsland({
       }
     }
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [platformScopedItems]);
+  }, [
+    deferredLoaded,
+    initialDefaultTagCounts,
+    activeTab,
+    defaultTab,
+    activePlatform,
+    platformScopedItems,
+  ]);
 
   const displayedTags = useMemo(() => {
     if (tagsExpanded || tagCounts.length <= COLLAPSED_TAG_LIMIT) {
@@ -1016,10 +1117,21 @@ export function BoardFilterIsland({
       setActivePlatform(null);
       return;
     }
-    const totalCount = items.filter((i) => i.sourcePlatform === p).length;
-    const tabCount = tabScopedItems.filter(
-      (i) => i.sourcePlatform === p
-    ).length;
+    const preloadedEntry =
+      !deferredLoaded && activeTab !== "saved"
+        ? initialPlatformCounts?.[p]
+        : undefined;
+    const totalCount = preloadedEntry
+      ? preloadedEntry.all
+      : items.filter((i) => i.sourcePlatform === p).length;
+    const tabCount =
+      preloadedEntry && activeTab !== "saved"
+        ? activeTab === "all"
+          ? preloadedEntry.all
+          : activeTab === "top"
+            ? preloadedEntry.top
+            : (preloadedEntry[activeTab] ?? 0)
+        : tabScopedItems.filter((i) => i.sourcePlatform === p).length;
     const shouldSwitchToAll =
       (activeTab === "top" && totalCount > tabCount) || tabCount === 0;
 
@@ -1028,14 +1140,16 @@ export function BoardFilterIsland({
     }
     setActivePlatform(p);
 
-    const targetPool = shouldSwitchToAll ? items : tabScopedItems;
-    if (
-      activeTag &&
-      !targetPool.some(
-        (i) => i.sourcePlatform === p && i.tags.includes(activeTag)
-      )
-    ) {
-      setActiveTag(null);
+    if (deferredLoaded) {
+      const targetPool = shouldSwitchToAll ? items : tabScopedItems;
+      if (
+        activeTag &&
+        !targetPool.some(
+          (i) => i.sourcePlatform === p && i.tags.includes(activeTag)
+        )
+      ) {
+        setActiveTag(null);
+      }
     }
   };
 
@@ -1045,7 +1159,14 @@ export function BoardFilterIsland({
       return;
     }
     setActiveTag(tag);
-    const hasInScoped = platformScopedItems.some((i) => i.tags.includes(tag));
+    const hasInDefaultPreloaded =
+      !deferredLoaded &&
+      activeTab === defaultTab &&
+      activePlatform === null &&
+      Boolean(initialDefaultTagCounts?.some(([t]) => t === tag));
+    const hasInScoped =
+      hasInDefaultPreloaded ||
+      platformScopedItems.some((i) => i.tags.includes(tag));
     if (!hasInScoped) {
       const hasInSaved =
         activeTab === "saved" && savedItems.some((i) => i.tags.includes(tag));
@@ -1199,20 +1320,27 @@ export function BoardFilterIsland({
               type="button"
               onClick={() => {
                 setActiveTab(tab.id);
-                if (
-                  activePlatform &&
-                  tab.id !== "all" &&
-                  !items.some(
-                    (i) =>
-                      i.sourcePlatform === activePlatform &&
-                      (tab.id === "top"
-                        ? i.isTopPick
-                        : tab.id === "saved"
-                          ? Boolean(savedSnapshots[i.id])
-                          : i.category === tab.id)
-                  )
-                ) {
-                  setActivePlatform(null);
+                if (activePlatform && tab.id !== "all") {
+                  const hasMatchInTab =
+                    !deferredLoaded &&
+                    initialPlatformCounts &&
+                    tab.id !== "saved"
+                      ? (tab.id === "top"
+                          ? (initialPlatformCounts[activePlatform]?.top ?? 0)
+                          : (initialPlatformCounts[activePlatform]?.[tab.id] ??
+                            0)) > 0
+                      : items.some(
+                          (i) =>
+                            i.sourcePlatform === activePlatform &&
+                            (tab.id === "top"
+                              ? i.isTopPick
+                              : tab.id === "saved"
+                                ? Boolean(savedSnapshots[i.id])
+                                : i.category === tab.id)
+                        );
+                  if (!hasMatchInTab) {
+                    setActivePlatform(null);
+                  }
                 }
               }}
               className={cn(
@@ -1259,7 +1387,17 @@ export function BoardFilterIsland({
               >
                 {copy.allSources}
                 <span className="font-mono text-[10px] opacity-75">
-                  {tabScopedItems.length}
+                  {activeTab === "saved"
+                    ? savedItems.length
+                    : activeTab === "top" || activeTab === "all"
+                      ? !deferredLoaded && initialTabCounts
+                        ? initialTabCounts.all
+                        : items.length
+                      : !deferredLoaded &&
+                          initialTabCounts &&
+                          activeTab in initialTabCounts
+                        ? initialTabCounts[activeTab as keyof BoardTabCounts]
+                        : tabScopedItems.length}
                 </span>
               </button>
 

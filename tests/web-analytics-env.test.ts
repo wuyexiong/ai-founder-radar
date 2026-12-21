@@ -5,7 +5,10 @@ import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { h } from "preact";
 import { renderToString } from "preact-render-to-string";
-import { BoardFilterIsland } from "../src/components/islands/BoardFilterIsland";
+import {
+  BoardFilterIsland,
+  buildDeferredBoardFilterCounts,
+} from "../src/components/islands/BoardFilterIsland";
 import {
   createBindingD1Executor,
   type D1DatabaseLike,
@@ -272,6 +275,118 @@ describe("Cloudflare Web Analytics env resolution & privacy disclosure", () => {
       /[\u3040-\u30ff\u4e00-\u9fff]/.test(html),
       false,
       "English BoardFilterIsland with deferred sentinel must contain zero CJK characters"
+    );
+  });
+
+  it("preserves full-day Source and Angle counts in SSR before deferred home-signals.json loads", () => {
+    const makeItem = (
+      id: string,
+      overrides: Partial<ClientSignalItem>
+    ): ClientSignalItem => ({
+      id,
+      slug: `${id}-slug`,
+      dateKey: "2026-12-20",
+      title: `Signal ${id}`,
+      titleOrig: `Signal ${id}`,
+      category: "launch",
+      whatItIs: "SaaS workflow automation.",
+      businessSignal: "Subscription pricing.",
+      indieTakeaway: "Ship narrow vertical MVP.",
+      metricsBadge: "PH #1",
+      metricType: "heat",
+      tags: ["#MicroSaaS"],
+      topics: ["micro-saas"],
+      score: 8.8,
+      isTopPick: true,
+      sourcePlatform: "producthunt",
+      sourceSublabel: "PH Top #1",
+      sourceUrl: `https://example.com/${id}`,
+      ...overrides,
+    });
+
+    const fullItems: ClientSignalItem[] = [
+      // SSR initial slice (first 2 items: only Product Hunt & TrustMRR)
+      makeItem("sig-ssr-1", {
+        sourcePlatform: "producthunt",
+        category: "launch",
+        isTopPick: true,
+        tags: ["#MicroSaaS"],
+      }),
+      makeItem("sig-ssr-2", {
+        sourcePlatform: "trustmrr",
+        category: "revenue",
+        isTopPick: true,
+        tags: ["#VerifiedMRR"],
+      }),
+      // Deferred remainder slice (contains additional Product Hunt + Hacker News + Reddit pain points + deferred Top Pick tag)
+      makeItem("sig-def-3", {
+        sourcePlatform: "producthunt",
+        category: "launch",
+        isTopPick: false,
+        tags: ["#MicroSaaS"],
+      }),
+      makeItem("sig-def-4", {
+        sourcePlatform: "hackernews",
+        category: "ai_trend",
+        isTopPick: true,
+        tags: ["#OpenSourceAI"],
+      }),
+      makeItem("sig-def-5", {
+        sourcePlatform: "hackernews",
+        category: "launch",
+        isTopPick: false,
+        tags: ["#DevTools"],
+      }),
+      makeItem("sig-def-6", {
+        sourcePlatform: "reddit",
+        category: "pain_point",
+        isTopPick: false,
+        tags: ["#BuyerPain"],
+      }),
+    ];
+
+    const counts = buildDeferredBoardFilterCounts(fullItems, "top");
+    assert.deepEqual(counts.tabCounts, {
+      top: 3,
+      all: 6,
+      revenue: 1,
+      launch: 3,
+      pain_point: 1,
+      ai_trend: 1,
+    });
+    assert.equal(counts.platformCounts.producthunt?.all, 2);
+    assert.equal(counts.platformCounts.hackernews?.all, 2);
+    assert.equal(counts.platformCounts.reddit?.all, 1);
+    assert.equal(counts.platformCounts.trustmrr?.all, 1);
+
+    const ssrHtml = renderToString(
+      h(BoardFilterIsland, {
+        locale: "zh",
+        activeDate: "2026-12-20",
+        latestDate: "2026-12-20",
+        items: fullItems.slice(0, 2),
+        deferredItemsUrl: "/zh/home-signals.json?d=2026-12-20",
+        deferredRemainingCount: 4,
+        initialTabCounts: counts.tabCounts,
+        initialPlatformCounts: counts.platformCounts,
+        initialDefaultTagCounts: counts.defaultTagCounts,
+        copy: buildBoardIslandCopy("zh"),
+        siteUrl: "https://radar.aibuildon.com",
+      })
+    );
+
+    // Deferred-only platforms (Hacker News & Reddit) and full counts must be present on initial SSR paint
+    assert.ok(
+      ssrHtml.includes("Hacker News") && ssrHtml.includes("Reddit"),
+      "SSR source filter bar must include deferred-only platforms (Hacker News & Reddit)"
+    );
+    assert.ok(
+      ssrHtml.includes("#OpenSourceAI"),
+      "SSR angle tag bar must include tags from Top Picks beyond the initial 15-card slice"
+    );
+    assert.ok(
+      ssrHtml.includes(">全部<span") && ssrHtml.includes(">6</span>"),
+      "SSR '全部' source pill must show full-day 6 count rather than truncated 2"
     );
   });
 });
