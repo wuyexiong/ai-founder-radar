@@ -6,7 +6,7 @@ import {
   formatCompactUsd,
   type RevenueVerificationTier,
 } from "@/lib/revenue-report";
-import { cn, INDEXABLE_SIGNAL_MIN_SCORE } from "@/lib/utils";
+import { cn, shouldFollowSignalDetailLink } from "@/lib/utils";
 import type { SourcePlatform } from "@/types/signal";
 
 export interface ClientWeeklyRevenueRow {
@@ -22,6 +22,7 @@ export interface ClientWeeklyRevenueRow {
   mrr: number;
   profit?: number;
   score: number;
+  hasDossier?: boolean;
   topics: string[];
 }
 
@@ -183,9 +184,16 @@ export function WeeklyRevenueTableIsland({
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              setSortBy((prev) => (prev === "revenue" ? "score" : "revenue"))
-            }
+            onClick={() => {
+              const nextSort = sortBy === "revenue" ? "score" : "revenue";
+              setSortBy(nextSort);
+              trackRadarEvent("weekly_report_filter", {
+                locale,
+                week_key: weekKey,
+                filter_type: "sort",
+                filter_value: nextSort,
+              });
+            }}
             class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:text-blue-600 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600"
           >
             {sortBy === "revenue" ? copy.sortRevenue : copy.sortScore}
@@ -223,7 +231,15 @@ export function WeeklyRevenueTableIsland({
             <button
               key={key}
               type="button"
-              onClick={() => setProof(key)}
+              onClick={() => {
+                setProof(key);
+                trackRadarEvent("weekly_report_filter", {
+                  locale,
+                  week_key: weekKey,
+                  filter_type: "proof",
+                  filter_value: key,
+                });
+              }}
               class={cn(
                 "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
                 proof === key
@@ -261,6 +277,12 @@ export function WeeklyRevenueTableIsland({
                 ) {
                   setTier("all");
                 }
+                trackRadarEvent("weekly_report_filter", {
+                  locale,
+                  week_key: weekKey,
+                  filter_type: "mrr_band",
+                  filter_value: key,
+                });
               }}
               class={cn(
                 "rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors cursor-pointer",
@@ -278,7 +300,15 @@ export function WeeklyRevenueTableIsland({
           <div class="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setTopic("all")}
+              onClick={() => {
+                setTopic("all");
+                trackRadarEvent("weekly_report_filter", {
+                  locale,
+                  week_key: weekKey,
+                  filter_type: "topic",
+                  filter_value: "all",
+                });
+              }}
               class={cn(
                 "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
                 topic === "all"
@@ -292,7 +322,15 @@ export function WeeklyRevenueTableIsland({
               <button
                 key={opt.slug}
                 type="button"
-                onClick={() => setTopic(opt.slug)}
+                onClick={() => {
+                  setTopic(opt.slug);
+                  trackRadarEvent("weekly_report_filter", {
+                    locale,
+                    week_key: weekKey,
+                    filter_type: "topic",
+                    filter_value: opt.slug,
+                  });
+                }}
                 class={cn(
                   "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
                   topic === opt.slug
@@ -365,9 +403,21 @@ export function WeeklyRevenueTableIsland({
                     <a
                       href={`/${locale}/signal/${encodeURIComponent(row.slug)}`}
                       rel={
-                        row.score < INDEXABLE_SIGNAL_MIN_SCORE
+                        !shouldFollowSignalDetailLink(row)
                           ? "nofollow"
                           : undefined
+                      }
+                      onClick={() =>
+                        trackRadarEvent("weekly_report_product_click", {
+                          signal_id: row.id,
+                          tier: row.tier,
+                          proof: row.proof,
+                          mrr: row.mrr,
+                          score: row.score,
+                          rank: idx + 1,
+                          week_key: weekKey,
+                          locale,
+                        })
                       }
                       class="font-semibold text-slate-900 transition-colors hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400"
                     >

@@ -61,8 +61,9 @@ export function SubmitProductForm({
         siteUrl,
         locale,
         theme: badgeTheme,
+        productName: submittedProductName || productName,
       }),
-    [siteUrl, locale, badgeTheme]
+    [siteUrl, locale, badgeTheme, submittedProductName, productName]
   );
 
   const activeSnippet =

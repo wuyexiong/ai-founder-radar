@@ -150,6 +150,8 @@ export interface SignalItem {
   ageBadge?: string;
   crossVerifiedPlatforms?: SourcePlatform[];
   isMilestoneReentry?: boolean;
+  /** True when backed by a persisted LLM commercial dossier (`signal_dossiers`), making `< 8.0` signals indexable. */
+  hasDossier?: boolean;
   publishedAt: string;
   topics?: string[];
   translations?: SignalTranslations;

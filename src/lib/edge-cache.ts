@@ -238,6 +238,10 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
 
   // 3. 30-day immutable/archival layer: explicit Markdown routes & deduplicated OG brand cards
   if (pathname.startsWith("/md/")) {
+    const mdSegs = pathname.split("/").filter(Boolean);
+    if (mdSegs[2] === "topic" || mdSegs[2] === "source") {
+      return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
+    }
     return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false);
   }
   if (pathname === "/opengraph-image") {
@@ -255,10 +259,23 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     });
   }
 
-  // Explicit .md suffix URL has its own unique path, safe for 30d public CDN caching
+  // Explicit .md suffix URL has its own unique path, safe for public CDN caching
   const mdTwinMatch = pathname.match(/^\/([^/]+)\/signal\/([^/]+)\.md$/i);
   if (mdTwinMatch && isValidLocale(mdTwinMatch[1])) {
     return makePublicPolicy(EDGE_TTL_30_DAYS, "md", false);
+  }
+
+  const hubMdTwinMatch = pathname.match(
+    /^\/([^/]+)\/(topic|source)\/([^/]+)\.md$/i
+  );
+  if (
+    hubMdTwinMatch &&
+    isValidLocale(hubMdTwinMatch[1]) &&
+    (hubMdTwinMatch[2]?.toLowerCase() === "topic"
+      ? isValidTopicSlug(hubMdTwinMatch[3])
+      : isValidSourcePlatform(hubMdTwinMatch[3]))
+  ) {
+    return makePublicPolicy(EDGE_TTL_12_HOURS, "md", false);
   }
 
   const segments = pathname.split("/").filter(Boolean);
@@ -286,16 +303,31 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
   }
 
-  // /[locale]/topic/[tag] & /[locale]/source/[platform]: non-empty are Static Assets; empty fallthrough 404s cache 1h
+  // /[locale]/topic/[tag] & /[locale]/source/[platform]: non-empty HTML are Static Assets;
+  // `Accept: text/markdown` variant is isolated under `?__afr_rep=md`; empty fallthrough 404s cache 1h.
   if (segments.length === 3 && second === "topic" && isValidTopicSlug(third)) {
-    return makePublicPolicy(EDGE_TTL_FAST_404);
+    const isMdNegotiated = prefersMarkdownOverHtml(
+      request.headers.get("accept")
+    );
+    return isMdNegotiated
+      ? makePublicPolicy(EDGE_TTL_12_HOURS, "md", true, {
+          vary: EDGE_VARIANT_VARY,
+        })
+      : makePublicPolicy(EDGE_TTL_FAST_404);
   }
   if (
     segments.length === 3 &&
     second === "source" &&
     isValidSourcePlatform(third)
   ) {
-    return makePublicPolicy(EDGE_TTL_FAST_404);
+    const isMdNegotiated = prefersMarkdownOverHtml(
+      request.headers.get("accept")
+    );
+    return isMdNegotiated
+      ? makePublicPolicy(EDGE_TTL_12_HOURS, "md", true, {
+          vary: EDGE_VARIANT_VARY,
+        })
+      : makePublicPolicy(EDGE_TTL_FAST_404);
   }
 
   // /[locale]/daily/[date] -> 30d (today & previous date invalidated on sync).
@@ -337,7 +369,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
  * and `ItemList` JSON-LD alignment so stale 30-day `caches.default` entries for dynamic SSR pages
  * (`daily/[date]`, `signal/[id]`, `.md` twins) immediately cut over across all 300+ PoPs.
  */
-export const EDGE_CACHE_SCHEMA_VERSION = "14";
+export const EDGE_CACHE_SCHEMA_VERSION = "15";
 export const EDGE_CACHE_HOME_SCHEMA_VERSION = "12";
 
 const LOCALIZED_HOME_PATH_RE = /^\/([^/]+)$/;

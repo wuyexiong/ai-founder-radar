@@ -594,6 +594,12 @@ export async function pullSnapshotFromD1(
     }
   }
 
+  for (const [sid, rec] of Object.entries(signalsById)) {
+    if (dossierUpdatedAtById.has(sid) || Boolean(dossierMetaById[sid])) {
+      rec.hasDossier = true;
+    }
+  }
+
   // Pull up to 12 approved/featured community product submissions for static /submit showcase (0 Worker CPU / 0 D1 runtime reads)
   let approvedSubmissions: ApprovedSubmissionSnapshotItem[] = [];
   try {

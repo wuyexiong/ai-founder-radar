@@ -2,7 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { getDictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/i18n/config";
-import type { LlmsDossierSummary } from "@/lib/feeds";
+import {
+  prioritizeSignalsForGeoContext,
+  type LlmsDossierSummary,
+} from "@/lib/feeds";
 import {
   getLocalDataset,
   getLocalRawRecords,
@@ -10,11 +13,13 @@ import {
 import {
   buildFallbackWeeklyEditorial,
   buildWeeklyRevenueReportData,
+  computeValuationBenchmarkSummary,
   getIsoWeekInfo,
   hydrateWeeklyRevenueReport,
   isRevenueSignalRecord,
   type HydratedWeeklyRevenueReport,
   type StoredWeeklyRevenueReport,
+  type ValuationBenchmarkSummary,
 } from "@/lib/revenue-report";
 import {
   getSourceCopy,
@@ -236,6 +241,9 @@ export function buildFallbackSnapshotFromLocalDataset(): BuildSnapshotData {
         mvpWeeks: entry.metrics.mvpWeeks,
         ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
       };
+      if (signalsById[signalId]) {
+        signalsById[signalId]!.hasDossier = true;
+      }
     }
   }
 
@@ -654,5 +662,72 @@ export function getSnapshotRecentFeedData(
       ...(snap.overview.updatedAt ? { updatedAt: snap.overview.updatedAt } : {}),
     },
     items: recentRaw.map((r) => resolveLocalizedSignal(r, locale)),
+  };
+}
+
+/**
+ * Builds commercially prioritized GEO feed context for `llms.txt` & `llms-full.txt`:
+ * Pools recent signals + verified revenue/acquisition hubs (`acquire`, `trustmrr`, `appstore`,
+ * `indiehackers`, `reddit`) so the 50-signal RAG window maximizes real MRR & M&A density.
+ */
+export function getSnapshotCuratedGeoFeedData(
+  locale: Locale,
+  limit = 50
+): {
+  latestDateKey: string;
+  availableDates: string[];
+  hubDirectory: HubDirectory;
+  overview: DailyOverview;
+  items: SignalItem[];
+  valuationBenchmark: ValuationBenchmarkSummary;
+} {
+  const snap = loadBuildSnapshot();
+  const capped = Math.max(1, Math.min(200, Math.floor(limit)));
+  const poolIds = new Set<string>([
+    ...(snap.recentSignalIds ?? []),
+    ...(snap.weeklyRevenueLeaderIds ?? []),
+    ...(snap.sourceItemIds.acquire?.slice(0, 20) ?? []),
+    ...(snap.sourceItemIds.trustmrr?.slice(0, 20) ?? []),
+    ...(snap.sourceItemIds.indiehackers?.slice(0, 12) ?? []),
+    ...(snap.sourceItemIds.appstore?.slice(0, 12) ?? []),
+    ...(snap.sourceItemIds.reddit?.slice(0, 15) ?? []),
+  ]);
+
+  const rawPool =
+    poolIds.size > 0
+      ? hydrateRecordsById(snap, Array.from(poolIds))
+      : Object.values(snap.signalsById);
+  const localizedPool = rawPool.map((r) => resolveLocalizedSignal(r, locale));
+  const curatedItems = prioritizeSignalsForGeoContext(localizedPool, {
+    limit: capped,
+    referenceDateKey: snap.activeDate,
+    dossierMetaById: snap.dossierMetaById,
+  });
+
+  const valuationBenchmark = computeValuationBenchmarkSummary({
+    records: Object.values(snap.signalsById),
+    locale,
+    maxDeals: 8,
+  });
+
+  return {
+    latestDateKey: snap.activeDate,
+    availableDates: snap.availableDates,
+    hubDirectory: snap.hubDirectory,
+    overview: {
+      dateKey: snap.overview.dateKey,
+      scannedCount: snap.overview.scannedCount,
+      selectedCount: snap.overview.selectedCount,
+      estimatedReadMinutes: snap.overview.estimatedReadMinutes,
+      summaryNote: resolveLocalizedSummary(
+        snap.overview.summaryNote,
+        snap.overview.summaryTranslations,
+        locale,
+        snap.overview.selectedCount
+      ),
+      ...(snap.overview.updatedAt ? { updatedAt: snap.overview.updatedAt } : {}),
+    },
+    items: curatedItems,
+    valuationBenchmark,
   };
 }

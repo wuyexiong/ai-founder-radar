@@ -217,6 +217,90 @@ export function HeaderControls({
     };
   }, [isBoardLike, locale, variant]);
 
+  // Global lightweight delegated tracking for SSR links (header/footer nav, sponsor checkout, .md twins, hero peer strip)
+  useEffect(() => {
+    const onStaticTrackedClick = (e: MouseEvent) => {
+      const targetEl = e.target as Element | null;
+      if (!targetEl) return;
+
+      const navLink = targetEl.closest?.("[data-nav-target]");
+      if (navLink) {
+        const target = navLink.getAttribute("data-nav-target") || "";
+        const placement =
+          navLink.getAttribute("data-nav-placement") || "header";
+        if (target) {
+          trackRadarEvent("header_nav_click", {
+            target,
+            placement,
+            variant,
+            locale,
+          });
+        }
+        return;
+      }
+
+      const sponsorBtn = targetEl.closest?.(
+        '[data-sponsor-checkout], [data-open-feedback="submit_featured"]'
+      );
+      if (sponsorBtn) {
+        const isDirect = sponsorBtn.hasAttribute("data-sponsor-checkout");
+        trackRadarEvent("sponsor_checkout_click", {
+          mode: isDirect ? "direct_checkout" : "feedback_fallback",
+          locale,
+        });
+        return;
+      }
+
+      const mdLink = targetEl.closest?.("[data-markdown-twin-link]");
+      if (mdLink) {
+        trackRadarEvent("markdown_twin_click", {
+          placement:
+            mdLink.getAttribute("data-markdown-twin-link") || "static",
+          signal_id: detailSignalId,
+          variant,
+          locale,
+        });
+        return;
+      }
+
+      const peerLink = targetEl.closest?.("[data-detail-peer-placement]");
+      if (peerLink) {
+        trackRadarEvent("detail_peer_click", {
+          target_signal_id:
+            peerLink.getAttribute("data-detail-signal-id") || undefined,
+          source_signal_id: detailSignalId,
+          placement:
+            peerLink.getAttribute("data-detail-peer-placement") || "peer",
+          locale,
+        });
+        return;
+      }
+
+      const weeklyCta = targetEl.closest?.("[data-weekly-cta-placement]");
+      if (weeklyCta) {
+        trackRadarEvent("weekly_report_cta_click", {
+          placement:
+            weeklyCta.getAttribute("data-weekly-cta-placement") || "detail",
+          signal_id: detailSignalId,
+          locale,
+        });
+        return;
+      }
+
+      const dealLink = targetEl.closest?.("[data-weekly-deal-id]");
+      if (dealLink) {
+        trackRadarEvent("weekly_report_product_click", {
+          signal_id: dealLink.getAttribute("data-weekly-deal-id") || undefined,
+          placement: "valuation_table",
+          locale,
+        });
+      }
+    };
+
+    document.addEventListener("click", onStaticTrackedClick);
+    return () => document.removeEventListener("click", onStaticTrackedClick);
+  }, [locale, variant, detailSignalId]);
+
   // Detail page smart back-to-issue restoration
   useEffect(() => {
     if (variant !== "detail" || !centerBackHref) return;
@@ -489,6 +573,15 @@ export function HeaderControls({
                           key={d}
                           href={targetHref}
                           title={d}
+                          onClick={() => {
+                            if (d !== activeDate) {
+                              trackRadarEvent("archive_date_select", {
+                                target_date: d,
+                                from_date: activeDate,
+                                locale,
+                              });
+                            }
+                          }}
                           className={cn(
                             "flex items-center justify-center gap-1 rounded-md border px-2 py-1 font-mono text-xs font-medium tabular-nums transition-colors",
                             isCurrent

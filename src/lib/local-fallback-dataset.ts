@@ -10,6 +10,7 @@ export function getLocalDataset(): RadarDataset {
 }
 
 export function getLocalRawRecords(): RawSignalRecord[] {
+  const dossiers = localDataset.dossiers ?? {};
   return [...localDataset.items]
     .sort((a, b) => {
       if (a.dateKey !== b.dateKey) {
@@ -20,6 +21,7 @@ export function getLocalRawRecords(): RawSignalRecord[] {
     .map((item) => ({
       ...item,
       topics: matchCanonicalTopics(item),
+      ...(dossiers[item.id] ? { hasDossier: true } : {}),
       publishedAt: item.publishedAt,
     }));
 }

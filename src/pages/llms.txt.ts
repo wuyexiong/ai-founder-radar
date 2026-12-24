@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import prerenderSnapshot from "virtual:afr-build-snapshot";
 import { getSiteUrl } from "@/i18n/config";
 import {
-  getSnapshotRecentFeedData,
+  getSnapshotCuratedGeoFeedData,
   getSnapshotWeeklyReportSummaries,
   setInjectedBuildSnapshot,
 } from "@/lib/build-snapshot";
@@ -15,7 +15,7 @@ export const GET: APIRoute = async () => {
   setInjectedBuildSnapshot(prerenderSnapshot);
   const env = await resolveAstroServerEnv();
   const siteUrl = getSiteUrl(env);
-  const data = getSnapshotRecentFeedData("en", 30);
+  const data = getSnapshotCuratedGeoFeedData("en", 40);
   const body = buildLlmsTxt({
     siteUrl,
     hubDirectory: data.hubDirectory,

@@ -21,7 +21,11 @@ import {
   type HydratedWeeklyRevenueReport,
 } from "@/lib/revenue-report";
 import { getTopicCopy } from "@/lib/seo-taxonomy";
-import { buildSignalSeoSlug } from "@/lib/utils";
+import {
+  buildSignalSeoSlug,
+  INDEXABLE_SIGNAL_MIN_SCORE,
+  shouldFollowSignalDetailLink,
+} from "@/lib/utils";
 import type { SourcePlatform } from "@/types/signal";
 
 interface Props {
@@ -110,6 +114,9 @@ const clientRows: ClientWeeklyRevenueRow[] = report.allEntries.map((entry) => {
     mrr: entry.normalizedMonthlyUsd,
     ...(entry.profitUsd !== null ? { profit: entry.profitUsd } : {}),
     score: sig.score,
+    ...(sig.hasDossier && sig.score < INDEXABLE_SIGNAL_MIN_SCORE
+      ? { hasDossier: true }
+      : {}),
     topics: entry.topics,
   };
 });
@@ -244,6 +251,7 @@ const threadText = [
           href={markdownTwinHref}
           target="_blank"
           rel="nofollow noopener noreferrer"
+          data-markdown-twin-link="weekly_header"
           title={copy.markdownTwinLabel}
           class="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-blue-400"
         >
@@ -526,7 +534,9 @@ const threadText = [
                           <a
                             href={`/${locale}/signal/${encodeURIComponent(leaderSlug)}`}
                             rel={
-                              t.topSignal.score < 8.0 ? "nofollow" : undefined
+                              !shouldFollowSignalDetailLink(t.topSignal)
+                                ? "nofollow"
+                                : undefined
                             }
                             class="text-slate-600 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
                           >
@@ -542,6 +552,126 @@ const threadText = [
               </tbody>
             </table>
           </div>
+        </section>
+      )
+    }
+
+    {/* 4b. Micro-SaaS M&A Valuation Multiples & Net Margin Benchmarks */}
+    {
+      (report.valuationBenchmark.deals.length > 0 ||
+        report.valuationBenchmark.medianNetMarginPct !== null) && (
+        <section
+          id="valuation-benchmarks"
+          class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xs sm:p-7 dark:border-slate-800 dark:bg-[#111827]"
+        >
+          <h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            {copy.valuationHeading}
+          </h2>
+          <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            {copy.valuationSub}
+          </p>
+
+          <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {report.valuationBenchmark.medianArrMultiple !== null && (
+              <div class="rounded-xl border border-slate-200/80 bg-slate-50/85 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                <div class="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {copy.valKpiArrMult}
+                </div>
+                <div class="mt-1 font-mono text-xl font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                  {report.valuationBenchmark.medianArrMultiple}x ARR
+                </div>
+                <div class="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                  {copy.valSampleCount(report.valuationBenchmark.sampleDealsCount)}
+                </div>
+              </div>
+            )}
+            {report.valuationBenchmark.medianProfitMultiple !== null && (
+              <div class="rounded-xl border border-slate-200/80 bg-slate-50/85 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                <div class="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {copy.valKpiProfitMult}
+                </div>
+                <div class="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums dark:text-white">
+                  {report.valuationBenchmark.medianProfitMultiple}x
+                </div>
+                <div class="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                  {copy.valSampleCount(report.valuationBenchmark.sampleDealsCount)}
+                </div>
+              </div>
+            )}
+            {report.valuationBenchmark.medianNetMarginPct !== null && (
+              <div class="rounded-xl border border-slate-200/80 bg-slate-50/85 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                <div class="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {copy.valKpiNetMargin}
+                </div>
+                <div class="mt-1 font-mono text-xl font-bold text-blue-600 tabular-nums dark:text-blue-400">
+                  {report.valuationBenchmark.medianNetMarginPct}%
+                </div>
+                <div class="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                  {copy.valSampleCount(report.valuationBenchmark.marginSampleCount)}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {report.valuationBenchmark.deals.length > 0 && (
+            <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+              <table class="min-w-full divide-y divide-slate-200/80 text-left text-xs sm:text-sm dark:divide-slate-800">
+                <thead class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:bg-slate-900/70 dark:text-slate-400">
+                  <tr>
+                    <th class="px-3.5 py-2.5">{copy.valColDeal}</th>
+                    <th class="px-3.5 py-2.5 text-right whitespace-nowrap">
+                      {copy.valColArr}
+                    </th>
+                    <th class="hidden px-3.5 py-2.5 text-right whitespace-nowrap sm:table-cell">
+                      {copy.valColProfit}
+                    </th>
+                    <th class="px-3.5 py-2.5 text-right whitespace-nowrap">
+                      {copy.valColAsk}
+                    </th>
+                    <th class="px-3.5 py-2.5 text-right whitespace-nowrap">
+                      {copy.valColMult}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {report.valuationBenchmark.deals.map((deal) => (
+                    <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
+                      <td class="max-w-xs truncate px-3.5 py-2.5 font-medium">
+                        <a
+                          href={`/${locale}/signal/${encodeURIComponent(deal.slug)}`}
+                          rel={
+                            !shouldFollowSignalDetailLink(deal)
+                              ? "nofollow"
+                              : undefined
+                          }
+                          data-weekly-deal-id={deal.signalId}
+                          class="text-slate-900 hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400"
+                        >
+                          {deal.title}
+                        </a>
+                      </td>
+                      <td class="px-3.5 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
+                        {formatCompactUsd(deal.annualRevenueUsd)}
+                      </td>
+                      <td class="hidden px-3.5 py-2.5 text-right font-mono whitespace-nowrap text-slate-600 tabular-nums sm:table-cell dark:text-slate-300">
+                        {deal.annualProfitUsd !== null
+                          ? `${formatCompactUsd(deal.annualProfitUsd)}${deal.netMarginPct !== null ? ` (${deal.netMarginPct}%)` : ""}`
+                          : deal.netMarginPct !== null
+                            ? `${deal.netMarginPct}%`
+                            : "—"}
+                      </td>
+                      <td class="px-3.5 py-2.5 text-right font-mono font-semibold whitespace-nowrap text-slate-800 tabular-nums dark:text-slate-200">
+                        {formatCompactUsd(deal.askingPriceUsd)}
+                      </td>
+                      <td class="px-3.5 py-2.5 text-right font-mono font-bold whitespace-nowrap text-emerald-600 tabular-nums dark:text-emerald-400">
+                        {deal.arrMultiple}x ARR
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       )
     }
@@ -570,7 +700,7 @@ const threadText = [
               return (
                 <a
                   href={`/${locale}/signal/${encodeURIComponent(slug)}`}
-                  rel={app.score < 8.0 ? "nofollow" : undefined}
+                  rel={!shouldFollowSignalDetailLink(app) ? "nofollow" : undefined}
                   class="group rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 transition-colors hover:border-blue-300 hover:bg-white dark:border-slate-800 dark:bg-slate-900/55 dark:hover:border-blue-500/40"
                 >
                   <div class="flex items-start justify-between gap-2">

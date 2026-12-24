@@ -656,7 +656,7 @@ describe("SEO & GEO Post-Dossier Upgrade Suite", () => {
     }
 
     // Edge cache schema bumped to v14 for 8.0 SEO pruning cutover & nofollow alignment
-    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "14");
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "15");
 
     // Static web-deploy purge includes sitemaps & llms*.txt + feed.xml
     const webStaticPaths = collectWebDeployStaticPurgePaths();

@@ -47,6 +47,8 @@ export interface CorpusRuntimeSnapshot {
   availableDates: string[];
   hubDirectory: CorpusHubDirectory;
   sitemapShardSummary: CorpusSitemapShardSummary;
+  /** Compact list of `< 8.0` signal IDs backed by `signal_dossiers` so SSR lists avoid `nofollow` split-brain with 0 extra D1 reads. */
+  subThresholdDossierIds?: string[];
 }
 
 function normalizeOptionalAvgScore(raw: unknown): number | undefined {
@@ -204,6 +206,12 @@ export function parseCorpusRuntimeSnapshot(
     normalizeOptionalAvgScore(obj.corpusAvgScore) ??
     computeCorpusAvgScoreFromBuckets(scoreBuckets);
 
+  const subThresholdDossierIds = Array.isArray(obj.subThresholdDossierIds)
+    ? obj.subThresholdDossierIds
+        .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        .map((id) => id.trim())
+    : undefined;
+
   return {
     version: 1,
     updatedAt:
@@ -221,6 +229,9 @@ export function parseCorpusRuntimeSnapshot(
       totalCount,
       shardDates,
     },
+    ...(subThresholdDossierIds && subThresholdDossierIds.length > 0
+      ? { subThresholdDossierIds }
+      : {}),
   };
 }
 

@@ -153,6 +153,8 @@ export function buildFeaturedBadgeSnippets(params: {
   siteUrl?: string;
   locale?: string;
   theme?: BadgeThemeVariant;
+  signalSlug?: string;
+  productName?: string;
 }): FeaturedBadgeSnippets {
   const origin = (params.siteUrl?.trim() || "https://radar.aibuildon.com").replace(
     /\/+$/,
@@ -164,7 +166,20 @@ export function buildFeaturedBadgeSnippets(params: {
       : "en";
   const variant: BadgeThemeVariant = params.theme === "light" ? "light" : "dark";
   const imageUrl = `${origin}/badges/featured-${variant}.svg`;
-  const targetUrl = `${origin}/${loc}?utm_source=featured_badge`;
+  const cleanSlug = params.signalSlug?.trim();
+  const cleanProduct = params.productName
+    ?.trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  const baseTarget = cleanSlug
+    ? `${origin}/${loc}/signal/${encodeURIComponent(cleanSlug)}`
+    : `${origin}/${loc}`;
+  const utmQuery = cleanProduct
+    ? `?utm_source=featured_badge&utm_content=${encodeURIComponent(cleanProduct)}`
+    : "?utm_source=featured_badge";
+  const targetUrl = `${baseTarget}${utmQuery}`;
   const alt = "Featured on AI Founder Radar";
 
   return {

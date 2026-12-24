@@ -1,10 +1,14 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: OAI-SearchBot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: ChatGPT-User
 Allow: /
@@ -13,10 +17,14 @@ Disallow: /api/
 User-agent: GPTBot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: PerplexityBot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: Perplexity-User
 Allow: /
@@ -25,6 +33,8 @@ Disallow: /api/
 User-agent: Claude-SearchBot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: Claude-User
 Allow: /
@@ -33,34 +43,96 @@ Disallow: /api/
 User-agent: ClaudeBot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
+
+User-agent: ExaSearchBot
+Allow: /
+Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
+
+User-agent: ExaUser
+Allow: /
+Disallow: /api/
+
+User-agent: LinkupBot
+Allow: /
+Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
+
+User-agent: meta-webindexer
+Allow: /
+Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
+
+User-agent: Epochal-Search
+Allow: /
+Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
+
+User-agent: AI2Bot
+Allow: /
+Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
+
+User-agent: Cohere-ai
+Allow: /
+Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
+
+User-agent: Diffbot
+Allow: /
+Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: Google-Extended
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: Applebot-Extended
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: YouBot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: DuckAssistBot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: GoogleOther
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: Amazonbot
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: Meta-ExternalAgent
 Allow: /
 Disallow: /api/
+Disallow: /*?q=
+Disallow: /*&q=
 
 User-agent: Meta-ExternalFetcher
 Allow: /
@@ -70,4 +142,7 @@ User-agent: MistralAI-User
 Allow: /
 Disallow: /api/
 
+# AI / LLM Context Directories:
+# https://radar.aibuildon.com/llms.txt
+# https://radar.aibuildon.com/llms-full.txt
 Sitemap: https://radar.aibuildon.com/sitemap.xml

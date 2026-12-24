@@ -140,6 +140,39 @@ export interface HydratedWeeklyRevenueEntry extends WeeklyRevenueRankedEntry {
   signal: SignalItem;
 }
 
+export interface ValuationDealSample {
+  signalId: string;
+  slug: string;
+  title: string;
+  sourcePlatform: SourcePlatform;
+  annualRevenueUsd: number;
+  annualProfitUsd: number | null;
+  netMarginPct: number | null;
+  askingPriceUsd: number;
+  arrMultiple: number;
+  profitMultiple: number | null;
+  score: number;
+  hasDossier?: boolean;
+}
+
+export interface ValuationNicheBenchmarkRow {
+  slug: TopicSlug;
+  verifiedCount: number;
+  medianMonthlyUsd: number | null;
+  medianNetMarginPct: number | null;
+  medianArrMultiple: number | null;
+}
+
+export interface ValuationBenchmarkSummary {
+  sampleDealsCount: number;
+  marginSampleCount: number;
+  medianArrMultiple: number | null;
+  medianProfitMultiple: number | null;
+  medianNetMarginPct: number | null;
+  deals: ValuationDealSample[];
+  nicheRows: ValuationNicheBenchmarkRow[];
+}
+
 export interface HydratedWeeklyRevenueReport {
   weekKey: string;
   startDate: string;
@@ -154,6 +187,7 @@ export interface HydratedWeeklyRevenueReport {
     WeeklyRevenueTopicStat & { topSignal?: SignalItem }
   >;
   platformBreakdown: WeeklyRevenuePlatformStat[];
+  valuationBenchmark: ValuationBenchmarkSummary;
   editorial: WeeklyRevenueEditorialBlock;
   editorialSource: "llm" | "fallback";
   generatedAt: string;
@@ -301,8 +335,9 @@ const PROFIT_PATTERNS: readonly RegExp[] = [
 ];
 
 const ASKING_PATTERNS: readonly RegExp[] = [
-  new RegExp(`(?:asking(?:\\s+price)?|listed\\s+(?:at|for)|售价|标价|挂牌价)\\s*[:：]?\\s*\\$\\s*${AMT}`, "i"),
-  new RegExp(`\\$\\s*${AMT}\\s*(?:asking(?:\\s+price)?|售价|标价)`, "i"),
+  new RegExp(`(?:asking(?:\\s+price)?|\\bask\\b|listed\\s+(?:at|for)|售价|标价|要价|挂牌价)(?:\\s*为)?\\s*[:：]?\\s*\\$\\s*${AMT}`, "i"),
+  new RegExp(`\\$\\s*${AMT}\\s*(?:asking(?:\\s+price)?|\\bask\\b|售价|标价|要价|挂牌价)`, "i"),
+  /(?:asking(?:\s+price)?|挂牌售价|挂牌要价|挂牌价|售价|标价|要价)[^0-9$\n]{0,8}(\d+(?:\.\d+)?)\s*(万)\s*美元/i,
 ];
 
 const VALUATION_PATTERNS: readonly RegExp[] = [
@@ -1056,6 +1091,217 @@ export function resolveWeeklyEditorialForLocale(params: {
   return params.fallback[params.locale];
 }
 
+function computeMedianFloat(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) {
+    return Number(sorted[mid]!.toFixed(2));
+  }
+  return Number(((sorted[mid - 1]! + sorted[mid]!) / 2).toFixed(2));
+}
+
+const EXPLICIT_MARGIN_PCT_PATTERNS: readonly RegExp[] = [
+  /(\d{1,2}(?:\.\d+)?)\s*%\s*(?:net\s*(?:profit\s*)?margins?|gross\s*margins?|profit\s*margins?|margins?)/i,
+  /(?:净利润率|净利率|利润率|毛利率|利益率|粗利率)\s*(?:高达|达|约|为)?\s*[:：]?\s*(\d{1,2}(?:\.\d+)?)\s*%/i,
+];
+
+function extractExplicitNetMarginPct(raw: RawSignalRecord): number | null {
+  const combined = [
+    raw.translations?.en?.businessSignal ?? "",
+    raw.titleOrig ?? "",
+    raw.businessSignal ?? "",
+    raw.metricsBadge ?? "",
+  ].join(" | ");
+  for (const re of EXPLICIT_MARGIN_PCT_PATTERNS) {
+    const m = combined.match(re);
+    if (!m?.[1]) continue;
+    const pct = Math.round(Number.parseFloat(m[1]));
+    if (Number.isFinite(pct) && pct >= 5 && pct <= 98) {
+      return pct;
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes zero-hallucination Micro-SaaS M&A Valuation Multiples (Ask/ARR & Ask/Profit)
+ * and Net Profit Margin benchmarks across Acquire.com, TrustMRR, and verified revenue records.
+ */
+export function computeValuationBenchmarkSummary(params: {
+  records: readonly RawSignalRecord[];
+  locale: Locale;
+  maxDeals?: number;
+}): ValuationBenchmarkSummary {
+  const { records, locale, maxDeals = 8 } = params;
+  const seenKeys = new Set<string>();
+  const arrMultiples: number[] = [];
+  const profitMultiples: number[] = [];
+  const allMargins: number[] = [];
+  const deals: ValuationDealSample[] = [];
+
+  const nicheAgg = new Map<
+    TopicSlug,
+    {
+      count: number;
+      monthlyUsds: number[];
+      margins: number[];
+      arrMultiples: number[];
+    }
+  >();
+
+  const ordered = [...records]
+    .filter(isRevenueSignalRecord)
+    .sort((a, b) => b.score - a.score || b.dateKey.localeCompare(a.dateKey));
+
+  for (const raw of ordered) {
+    const dedupKey = buildDedupEntityKey(raw);
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    const parsed = parseSignalRevenueMetrics({
+      sourcePlatform: raw.sourcePlatform,
+      metricsBadge: raw.metricsBadge,
+      enMetricsBadge: raw.translations?.en?.metricsBadge,
+      titleOrig: raw.titleOrig,
+      businessSignal: raw.businessSignal,
+      enBusinessSignal: raw.translations?.en?.businessSignal,
+    });
+
+    const annualRev =
+      parsed.annualUsd ??
+      (parsed.normalizedMonthlyUsd !== null && parsed.normalizedMonthlyUsd > 0
+        ? parsed.normalizedMonthlyUsd * 12
+        : null);
+    const monthlyRev = parsed.normalizedMonthlyUsd;
+
+    let annualProfit: number | null = null;
+    if (parsed.profitUsd !== null && annualRev !== null && annualRev > 0) {
+      // Acquire listings report annual profit; MRR posts sometimes report monthly profit
+      if (
+        raw.sourcePlatform !== "acquire" &&
+        parsed.monthlyUsd !== null &&
+        parsed.annualUsd === null &&
+        parsed.profitUsd <= parsed.monthlyUsd
+      ) {
+        annualProfit = parsed.profitUsd * 12;
+      } else if (parsed.profitUsd <= annualRev * 1.02) {
+        annualProfit = parsed.profitUsd;
+      }
+    }
+
+    const derivedMargin =
+      annualProfit !== null && annualRev !== null && annualRev > 0
+        ? Math.round((annualProfit / annualRev) * 100)
+        : null;
+    const netMarginPct =
+      derivedMargin !== null && derivedMargin >= 5 && derivedMargin <= 98
+        ? derivedMargin
+        : extractExplicitNetMarginPct(raw);
+
+    if (netMarginPct !== null) {
+      allMargins.push(netMarginPct);
+    }
+
+    const askUsd = parsed.askingPriceUsd ?? parsed.valuationUsd;
+    let arrMultiple: number | null = null;
+    let profitMultiple: number | null = null;
+
+    if (askUsd !== null && askUsd >= 5_000 && annualRev !== null && annualRev >= 3_000) {
+      const rawMult = Number((askUsd / annualRev).toFixed(2));
+      if (rawMult >= 0.3 && rawMult <= 25) {
+        arrMultiple = rawMult;
+        arrMultiples.push(rawMult);
+      }
+      if (annualProfit !== null && annualProfit >= 2_000) {
+        const rawPMult = Number((askUsd / annualProfit).toFixed(2));
+        if (rawPMult >= 0.5 && rawPMult <= 30) {
+          profitMultiple = rawPMult;
+          profitMultiples.push(rawPMult);
+        }
+      }
+
+      if (arrMultiple !== null) {
+        const localized = resolveLocalizedSignal(raw, locale);
+        const slug =
+          localized.slug ||
+          buildSignalSeoSlug({
+            id: localized.id,
+            titleOrig: localized.titleOrig,
+            title: localized.title,
+            metricsBadge: localized.metricsBadge,
+          });
+        deals.push({
+          signalId: localized.id,
+          slug,
+          title: localized.title,
+          sourcePlatform: raw.sourcePlatform,
+          annualRevenueUsd: annualRev,
+          annualProfitUsd: annualProfit,
+          netMarginPct,
+          askingPriceUsd: askUsd,
+          arrMultiple,
+          profitMultiple,
+          score: raw.score,
+          ...(localized.hasDossier ? { hasDossier: true } : {}),
+        });
+      }
+    }
+
+    if (monthlyRev !== null || netMarginPct !== null || arrMultiple !== null) {
+      for (const topic of raw.topics) {
+        const cur = nicheAgg.get(topic) ?? {
+          count: 0,
+          monthlyUsds: [],
+          margins: [],
+          arrMultiples: [],
+        };
+        cur.count += 1;
+        if (monthlyRev !== null && monthlyRev > 0 && monthlyRev < INDIE_MRR_CEILING_USD) {
+          cur.monthlyUsds.push(monthlyRev);
+        }
+        if (netMarginPct !== null) cur.margins.push(netMarginPct);
+        if (arrMultiple !== null) cur.arrMultiples.push(arrMultiple);
+        nicheAgg.set(topic, cur);
+      }
+    }
+  }
+
+  deals.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.annualRevenueUsd - a.annualRevenueUsd ||
+      a.signalId.localeCompare(b.signalId)
+  );
+
+  const nicheRows: ValuationNicheBenchmarkRow[] = Array.from(nicheAgg.entries())
+    .filter(([, st]) => st.count >= 1 && (st.monthlyUsds.length > 0 || st.arrMultiples.length > 0 || st.margins.length > 0))
+    .map(([slug, st]) => ({
+      slug,
+      verifiedCount: st.count,
+      medianMonthlyUsd: computeMedian(st.monthlyUsds),
+      medianNetMarginPct: computeMedian(st.margins),
+      medianArrMultiple: computeMedianFloat(st.arrMultiples),
+    }))
+    .sort(
+      (a, b) =>
+        (b.medianArrMultiple !== null ? 1 : 0) -
+          (a.medianArrMultiple !== null ? 1 : 0) ||
+        b.verifiedCount - a.verifiedCount
+    )
+    .slice(0, 8);
+
+  return {
+    sampleDealsCount: arrMultiples.length,
+    marginSampleCount: allMargins.length,
+    medianArrMultiple: computeMedianFloat(arrMultiples),
+    medianProfitMultiple: computeMedianFloat(profitMultiples),
+    medianNetMarginPct: computeMedian(allMargins),
+    deals: deals.slice(0, maxDeals),
+    nicheRows,
+  };
+}
+
 export function hydrateWeeklyRevenueReport(params: {
   report: StoredWeeklyRevenueReport;
   locale: Locale;
@@ -1100,6 +1346,12 @@ export function hydrateWeeklyRevenueReport(params: {
     };
   });
 
+  const valuationBenchmark = computeValuationBenchmarkSummary({
+    records: Object.values(signalsById),
+    locale,
+    maxDeals: 8,
+  });
+
   return {
     weekKey: report.weekKey,
     startDate: report.startDate,
@@ -1112,6 +1364,7 @@ export function hydrateWeeklyRevenueReport(params: {
     appStoreEntries,
     topicBreakdown,
     platformBreakdown: report.data.platformBreakdown,
+    valuationBenchmark,
     editorial,
     editorialSource: report.editorialSource,
     generatedAt: report.generatedAt,
@@ -1336,6 +1589,75 @@ export function buildWeeklyRevenueMarkdownTwin(params: {
       );
     }
     lines.push("");
+  }
+
+  const vb = report.valuationBenchmark;
+  if (vb && (vb.deals.length > 0 || vb.medianNetMarginPct !== null)) {
+    const valHeading =
+      locale === "zh"
+        ? "## Micro-SaaS 并购挂牌估值倍数与净利润率基准（Acquire.com & Stripe 样本）"
+        : locale === "zh-TW"
+          ? "## Micro-SaaS 併購掛牌估值倍數與淨利率基準（Acquire.com & Stripe 樣本）"
+          : locale === "ja"
+            ? "## Micro-SaaS M&A売却評価倍率＆純利益率ベンチマーク（Acquire.com & Stripe）"
+            : "## Micro-SaaS M&A Valuation Multiples & Net Profit Margin Benchmarks";
+    lines.push(valHeading, "");
+    const kpiBits: string[] = [];
+    if (vb.medianArrMultiple !== null) {
+      kpiBits.push(
+        locale === "zh"
+          ? `挂牌要价 / ARR 中位倍数：**${vb.medianArrMultiple}x ARR**（${vb.sampleDealsCount} 例挂牌样本）`
+          : locale === "zh-TW"
+            ? `掛牌要價 / ARR 中位倍數：**${vb.medianArrMultiple}x ARR**（${vb.sampleDealsCount} 例掛牌樣本）`
+            : locale === "ja"
+              ? `売却希望額 / ARR 倍率中央値：**${vb.medianArrMultiple}x ARR**（${vb.sampleDealsCount} 件）`
+              : `Median Ask / ARR Multiple: **${vb.medianArrMultiple}x ARR** (${vb.sampleDealsCount} listings)`
+      );
+    }
+    if (vb.medianProfitMultiple !== null) {
+      kpiBits.push(
+        locale === "zh"
+          ? `要价 / 年净利中位倍数：**${vb.medianProfitMultiple}x Profit**`
+          : locale === "zh-TW"
+            ? `要價 / 年淨利中位倍數：**${vb.medianProfitMultiple}x Profit**`
+            : locale === "ja"
+              ? `売却希望額 / 年間純利益倍率中央値：**${vb.medianProfitMultiple}x Profit**`
+              : `Median Ask / Annual Profit Multiple: **${vb.medianProfitMultiple}x Profit**`
+      );
+    }
+    if (vb.medianNetMarginPct !== null) {
+      kpiBits.push(
+        locale === "zh"
+          ? `已披露盈利 SaaS 净利润率中位数：**${vb.medianNetMarginPct}%**（${vb.marginSampleCount} 例）`
+          : locale === "zh-TW"
+            ? `已揭露獲利 SaaS 淨利率中位數：**${vb.medianNetMarginPct}%**（${vb.marginSampleCount} 例）`
+            : locale === "ja"
+              ? `純利益率中央値：**${vb.medianNetMarginPct}%**（${vb.marginSampleCount} 件）`
+              : `Median Disclosed SaaS Net Margin: **${vb.medianNetMarginPct}%** (${vb.marginSampleCount} cases)`
+      );
+    }
+    if (kpiBits.length > 0) {
+      lines.push(...kpiBits.map((b) => `- ${b}`), "");
+    }
+    if (vb.deals.length > 0) {
+      lines.push(
+        `| Listing / Product | ARR / TTM | Net Profit (Margin) | Asking Price | Ask / ARR | Ask / Profit | Dossier |`,
+        `|---|---:|---:|---:|---:|---:|---|`
+      );
+      for (const d of vb.deals) {
+        const profitCell =
+          d.annualProfitUsd !== null
+            ? `${formatCompactUsd(d.annualProfitUsd)}${d.netMarginPct !== null ? ` (${d.netMarginPct}%)` : ""}`
+            : d.netMarginPct !== null
+              ? `${d.netMarginPct}%`
+              : "—";
+        const detailUrl = `${base}/${locale}/signal/${encodeURIComponent(d.slug)}`;
+        lines.push(
+          `| ${escapeMdCell(d.title)} | ${formatCompactUsd(d.annualRevenueUsd)}/yr | ${profitCell} | ${formatCompactUsd(d.askingPriceUsd)} | ${d.arrMultiple}x | ${d.profitMultiple !== null ? `${d.profitMultiple}x` : "—"} | [Detail](${detailUrl}) |`
+        );
+      }
+      lines.push("");
+    }
   }
 
   if (report.appStoreEntries.length > 0) {

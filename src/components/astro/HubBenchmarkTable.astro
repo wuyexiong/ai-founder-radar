@@ -5,7 +5,7 @@ import { getDictionary } from "@/i18n/dictionaries";
 import {
   buildSignalSeoSlug,
   cn,
-  INDEXABLE_SIGNAL_MIN_SCORE,
+  shouldFollowSignalDetailLink,
 } from "@/lib/utils";
 import type { SignalItem } from "@/types/signal";
 
@@ -74,7 +74,7 @@ const dict = getDictionary(locale);
                     <a
                       href={rowHref}
                       rel={
-                        row.score < INDEXABLE_SIGNAL_MIN_SCORE
+                        !shouldFollowSignalDetailLink(row)
                           ? "nofollow"
                           : undefined
                       }

@@ -66,6 +66,17 @@ export interface WeeklyReportPageCopy {
   nicheColMedian: string;
   nicheColScore: string;
   nicheColLeader: string;
+  valuationHeading: string;
+  valuationSub: string;
+  valKpiArrMult: string;
+  valKpiProfitMult: string;
+  valKpiNetMargin: string;
+  valSampleCount: (n: number) => string;
+  valColDeal: string;
+  valColArr: string;
+  valColProfit: string;
+  valColAsk: string;
+  valColMult: string;
   appStoreHeading: string;
   appStoreSub: string;
   faqHeading: string;
@@ -118,6 +129,18 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     nicheColMedian: "Indie Median MRR",
     nicheColScore: "Avg Score",
     nicheColLeader: "Notable Product",
+    valuationHeading: "Micro-SaaS M&A Valuation Multiples & Net Margin Benchmarks",
+    valuationSub:
+      "Real asking-price multiples (Ask/ARR & Ask/Profit) and disclosed net profit margins aggregated from Acquire.com listings and verified P&L signals.",
+    valKpiArrMult: "Median Ask / ARR Multiple",
+    valKpiProfitMult: "Median Ask / Annual Profit",
+    valKpiNetMargin: "Median Net Profit Margin",
+    valSampleCount: (n) => `Across ${n} verified cases`,
+    valColDeal: "For-Sale SaaS / Deal",
+    valColArr: "ARR / TTM",
+    valColProfit: "Net Profit (Margin)",
+    valColAsk: "Asking Price",
+    valColMult: "Multiple",
     appStoreHeading: "App Store Top Grossing Movers (Non-USD Rank)",
     appStoreSub:
       "High-monetization iOS apps ranked on US & Japan Top Grossing charts this week (separated from USD MRR metrics).",
@@ -206,6 +229,18 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     nicheColMedian: "独立中位 MRR",
     nicheColScore: "均分",
     nicheColLeader: "代表案例",
+    valuationHeading: "Micro-SaaS 卖站估值倍数与净利润率基准",
+    valuationSub:
+      "基于 Acquire.com 待售并购挂牌与实名财报样本，自动测算真实要价/年营收（Ask/ARR）倍数、利润倍数与净利率水位。",
+    valKpiArrMult: "要价 / ARR 估值倍数中位数",
+    valKpiProfitMult: "要价 / 年净利倍数中位数",
+    valKpiNetMargin: "披露项目净利润率中位数",
+    valSampleCount: (n) => `基于 ${n} 例真实披露样本`,
+    valColDeal: "挂牌标的 / 项目",
+    valColArr: "年营收 (ARR/TTM)",
+    valColProfit: "年净利 (利润率)",
+    valColAsk: "挂牌要价 (Ask)",
+    valColMult: "估值倍数",
     appStoreHeading: "App Store 畅销榜周度吸金精选（非美元排行）",
     appStoreSub:
       "本周登上美区/日区 App Store 畅销榜的高变现移动应用（因无公开美元流水，与 MRR 榜独立展示）。",
@@ -293,6 +328,18 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     nicheColMedian: "獨立中位 MRR",
     nicheColScore: "均分",
     nicheColLeader: "代表案例",
+    valuationHeading: "Micro-SaaS 賣站估值倍數與淨利率基準",
+    valuationSub:
+      "基於 Acquire.com 待售併購掛牌與實名財報樣本，自動測算真實要價/年營收（Ask/ARR）倍數、利潤倍數與淨利率水準。",
+    valKpiArrMult: "要價 / ARR 估值倍數中位數",
+    valKpiProfitMult: "要價 / 年淨利倍數中位數",
+    valKpiNetMargin: "揭露專案淨利率中位數",
+    valSampleCount: (n) => `基於 ${n} 例真實揭露樣本`,
+    valColDeal: "掛牌標的 / 專案",
+    valColArr: "年營收 (ARR/TTM)",
+    valColProfit: "年淨利 (利潤率)",
+    valColAsk: "掛牌要價 (Ask)",
+    valColMult: "估值倍數",
     appStoreHeading: "App Store 暢銷榜週度吸金精選（非美元排行）",
     appStoreSub:
       "本週登上美區/日區 App Store 暢銷榜的高變現行動應用（因無公開美元流水，與 MRR 榜獨立展示）。",
@@ -380,6 +427,18 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     nicheColMedian: "個人帯中央値 MRR",
     nicheColScore: "平均スコア",
     nicheColLeader: "注目プロダクト",
+    valuationHeading: "Micro-SaaS M&A売却評価倍率＆純利益率ベンチマーク",
+    valuationSub:
+      "Acquire.comの売却公開案件と財務検証データから算出した、売却希望額/ARR倍率・純利益倍率および利益率の中央値。",
+    valKpiArrMult: "希望価格 / ARR 倍率中央値",
+    valKpiProfitMult: "希望価格 / 年間純利益倍率",
+    valKpiNetMargin: "開示SaaS 純利益率中央値",
+    valSampleCount: (n) => `検証済み ${n} 件ベース`,
+    valColDeal: "売却案件 / プロダクト",
+    valColArr: "年商 (ARR/TTM)",
+    valColProfit: "年間純利益 (利益率)",
+    valColAsk: "売却希望額 (Ask)",
+    valColMult: "評価倍率",
     appStoreHeading: "App Store トップセールス注目アプリ（順位ベース）",
     appStoreSub:
       "今週、米国・日本の App Store セールス上位に入った高収益アプリ（USD 金額非公開のため別枠掲載）。",

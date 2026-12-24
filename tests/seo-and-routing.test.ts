@@ -586,9 +586,10 @@ describe("SEO Metadata, Sitemap/Robots, Hono Worker Routing & D1 Config Guardrai
           },
         ],
       });
-      assert.equal(hubLd["@graph"].length, 3);
+      assert.equal(hubLd["@graph"].length, 4);
       assert.equal(hubLd["@graph"][1]["@type"], "BreadcrumbList");
       assert.equal(hubLd["@graph"][2]["@type"], "CollectionPage");
+      assert.equal(hubLd["@graph"][3]["@type"], "FAQPage");
       assert.equal(JSON.stringify(hubLd).includes("javascript:"), false);
 
       const benchmarkAstro = readFileSync(

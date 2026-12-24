@@ -1,7 +1,14 @@
 import type { Hono } from "hono";
+import { hasD1Configured, resolveD1Executor } from "@/db/d1";
 import { getSiteUrl, isValidLocale, type Locale } from "@/i18n/config";
 import { EDGE_TTL_FAST_404 } from "@/lib/edge-cache";
-import { buildLlmsFullTxt, buildLlmsTxt, buildRssFeedXml } from "@/lib/feeds";
+import {
+  buildLlmsFullTxt,
+  buildLlmsTxt,
+  buildRssFeedXml,
+  prioritizeSignalsForGeoContext,
+  type LlmsDossierSummary,
+} from "@/lib/feeds";
 import {
   getAllAvailableDatesWithStatus,
   getCorpusRuntimeSnapshot,
@@ -62,6 +69,86 @@ function feedServiceUnavailable(isHead: boolean): Response {
   });
 }
 
+async function queryRecentWeeklySummariesSafe(
+  env: WorkerEnv | undefined
+): Promise<Array<{ weekKey: string; startDate: string; endDate: string }>> {
+  if (!hasD1Configured(env)) return [];
+  const d1 = resolveD1Executor(env, { preferReadReplica: true });
+  if (!d1) return [];
+  try {
+    const res = await d1.query<{
+      week_key: string;
+      start_date: string;
+      end_date: string;
+    }>(
+      `SELECT week_key, start_date, end_date
+       FROM weekly_revenue_reports
+       ORDER BY week_key DESC
+       LIMIT 12`
+    );
+    return res.results
+      .map((r) => ({
+        weekKey: String(r.week_key ?? "").trim(),
+        startDate: String(r.start_date ?? "").trim(),
+        endDate: String(r.end_date ?? "").trim(),
+      }))
+      .filter((r) => Boolean(r.weekKey && r.startDate && r.endDate));
+  } catch {
+    return [];
+  }
+}
+
+async function queryDossierMetaForIdsSafe(
+  env: WorkerEnv | undefined,
+  ids: readonly string[]
+): Promise<Record<string, LlmsDossierSummary>> {
+  const slice = ids.slice(0, 60);
+  if (slice.length === 0 || !hasD1Configured(env)) return {};
+  const d1 = resolveD1Executor(env, { preferReadReplica: true });
+  if (!d1) return {};
+  try {
+    const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+    const res = await d1.query<{
+      signal_id: string;
+      metrics_json: string;
+      updated_at: string;
+    }>(
+      `SELECT signal_id, metrics_json, updated_at
+       FROM signal_dossiers
+       WHERE signal_id IN (${placeholders})`,
+      slice
+    );
+    const out: Record<string, LlmsDossierSummary> = {};
+    for (const row of res.results) {
+      const sid = String(row.signal_id ?? "").trim();
+      if (!sid || !row.metrics_json) continue;
+      try {
+        const m = JSON.parse(row.metrics_json) as Partial<LlmsDossierSummary>;
+        if (!m?.profitabilityStatus || !m?.mvpWeeks) continue;
+        out[sid] = {
+          profitabilityStatus: m.profitabilityStatus,
+          ...(typeof m.pricingSummary === "string" && m.pricingSummary.trim()
+            ? { pricingSummary: m.pricingSummary.trim() }
+            : {}),
+          ...(typeof m.userScaleCompact === "string" && m.userScaleCompact.trim()
+            ? { userScaleCompact: m.userScaleCompact.trim() }
+            : {}),
+          techStackConfirmed: Array.isArray(m.techStackConfirmed)
+            ? m.techStackConfirmed.slice(0, 5)
+            : [],
+          mvpWeeks: m.mvpWeeks,
+          ...(row.updated_at ? { updatedAt: String(row.updated_at).trim() } : {}),
+        };
+      } catch {
+        // ignore malformed json
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 async function handleLlmsTxt(
   env: WorkerEnv | undefined,
   isHead: boolean,
@@ -70,15 +157,17 @@ async function handleLlmsTxt(
   const siteUrl = getSiteUrl(env);
   const corpusSnapshot = await getCorpusRuntimeSnapshot({ env });
   const ctx = { env, corpusSnapshot };
-  const [hubRes, datesRes, recent] = await Promise.all([
+  const [hubRes, datesRes, recent, weeklyReports] = await Promise.all([
     getSeoHubIndexWithStatus(ctx),
     getAllAvailableDatesWithStatus(ctx),
-    getRecentLocalizedSignals(locale ?? "en", 24, ctx),
+    getRecentLocalizedSignals(locale ?? "en", 45, ctx),
+    queryRecentWeeklySummariesSafe(env),
   ]);
   const body = buildLlmsTxt({
     siteUrl,
     hubDirectory: hubRes.data,
     availableDates: datesRes.data,
+    weeklyReports,
     featuredSignals: recent.items,
     ...(locale ? { locale } : {}),
   });
@@ -100,17 +189,29 @@ async function handleLlmsFullTxt(
   const siteUrl = getSiteUrl(env);
   const corpusSnapshot = await getCorpusRuntimeSnapshot({ env });
   const ctx = { env, corpusSnapshot };
-  const [overviewRes, recent, hubRes] = await Promise.all([
+  const [overviewRes, recent, hubRes, weeklyReports] = await Promise.all([
     getLatestDailyOverviewWithStatus(targetLocale, ctx),
-    getRecentLocalizedSignals(targetLocale, 50, ctx),
+    getRecentLocalizedSignals(targetLocale, 90, ctx),
     getSeoHubIndexWithStatus(ctx),
+    queryRecentWeeklySummariesSafe(env),
   ]);
+  const dossierMetaById = await queryDossierMetaForIdsSafe(
+    env,
+    recent.items.map((it) => it.id)
+  );
+  const curatedItems = prioritizeSignalsForGeoContext(recent.items, {
+    limit: 50,
+    referenceDateKey: recent.latestDateKey || overviewRes.data.dateKey,
+    dossierMetaById,
+  });
   const body = buildLlmsFullTxt({
     siteUrl,
     latestDateKey: recent.latestDateKey || overviewRes.data.dateKey,
     overview: overviewRes.data,
-    items: recent.items,
+    items: curatedItems,
     hubDirectory: hubRes.data,
+    weeklyReports,
+    dossierMetaById,
     ...(locale ? { locale } : {}),
   });
   return textResponse(

@@ -24,15 +24,19 @@
 
 /en
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://radar.aibuildon.com/en/llms.txt>; rel="alternate"; type="text/plain"
 
 /zh
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://radar.aibuildon.com/zh/llms.txt>; rel="alternate"; type="text/plain"
 
 /zh-TW
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://radar.aibuildon.com/zh-TW/llms.txt>; rel="alternate"; type="text/plain"
 
 /ja
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://radar.aibuildon.com/ja/llms.txt>; rel="alternate"; type="text/plain"
 
 /en/*
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
@@ -113,18 +117,22 @@
 /en/reports/weekly-revenue.md
   Content-Type: text/markdown; charset=utf-8
   X-Robots-Tag: noindex
+  Link: <https://radar.aibuildon.com/en/reports/weekly-revenue>; rel="canonical"
 
 /zh/reports/weekly-revenue.md
   Content-Type: text/markdown; charset=utf-8
   X-Robots-Tag: noindex
+  Link: <https://radar.aibuildon.com/zh/reports/weekly-revenue>; rel="canonical"
 
 /zh-TW/reports/weekly-revenue.md
   Content-Type: text/markdown; charset=utf-8
   X-Robots-Tag: noindex
+  Link: <https://radar.aibuildon.com/zh-TW/reports/weekly-revenue>; rel="canonical"
 
 /ja/reports/weekly-revenue.md
   Content-Type: text/markdown; charset=utf-8
   X-Robots-Tag: noindex
+  Link: <https://radar.aibuildon.com/ja/reports/weekly-revenue>; rel="canonical"
 
 /en/reports/weekly-revenue/*.md
   Content-Type: text/markdown; charset=utf-8

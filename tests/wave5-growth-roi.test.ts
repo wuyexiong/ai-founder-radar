@@ -598,7 +598,7 @@ describe("Wave 5 High-ROI Growth Upgrades (Header Nav, Weekly Cadence, SEO Pruni
   });
 
   it("6. converges Plan A crawl budget: IndexNow >= 8.0, < 8.0 dossier Sitemap parity, ItemList filtering, nofollow guards & v14 cache bump", async () => {
-    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "14");
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "15");
 
     const testD1 = createTestD1();
     try {

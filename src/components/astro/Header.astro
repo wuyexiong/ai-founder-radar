@@ -62,6 +62,8 @@ const effectiveActiveNav = activeNav ?? (variant === "hub" ? "topics" : undefine
       >
         <a
           href={`/${locale}/reports/weekly-revenue`}
+          data-nav-target="weekly"
+          data-nav-placement="header_desktop"
           aria-current={effectiveActiveNav === "weekly" ? "page" : undefined}
           class={cn(
             "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors",
@@ -75,6 +77,8 @@ const effectiveActiveNav = activeNav ?? (variant === "hub" ? "topics" : undefine
         </a>
         <a
           href={`/${locale}#hub-directory`}
+          data-nav-target="topics"
+          data-nav-placement="header_desktop"
           aria-current={effectiveActiveNav === "topics" ? "page" : undefined}
           class={cn(
             "inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-medium transition-colors",
@@ -87,6 +91,8 @@ const effectiveActiveNav = activeNav ?? (variant === "hub" ? "topics" : undefine
         </a>
         <a
           href={`/${locale}/submit`}
+          data-nav-target="submit"
+          data-nav-placement="header_desktop"
           aria-current={effectiveActiveNav === "submit" ? "page" : undefined}
           class={cn(
             "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors",

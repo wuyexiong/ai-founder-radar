@@ -2,6 +2,11 @@ import { HREFLANG_MAP, LOCALES, type Locale } from "@/i18n/config";
 import { getCardLensLabels, getDictionary } from "@/i18n/dictionaries";
 import { getSignalDetailV2Copy } from "@/i18n/signal-detail-copy";
 import {
+  formatCompactUsd,
+  type ValuationBenchmarkSummary,
+} from "@/lib/revenue-report";
+import { buildHubFaqEntries } from "@/lib/seo";
+import {
   getSourceCopy,
   getTopicCopy,
   isValidTopicSlug,
@@ -16,7 +21,11 @@ import {
   buildEnrichedSignalFaqEntries,
   buildSignalFactSheet,
 } from "@/lib/signal-intel";
-import type { HubDirectory, SignalDetailPayload } from "@/lib/signals-repo";
+import type {
+  HubDirectory,
+  RadarPagePayload,
+  SignalDetailPayload,
+} from "@/lib/signals-repo";
 import {
   buildSignalDetailUrl,
   buildSignalPermalink,
@@ -41,6 +50,18 @@ export interface LlmsDossierSummary {
 
 const EN_CJK_GUARD_RE =
   /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]/;
+const EN_CJK_STRIP_RE =
+  /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]+/g;
+
+function sanitizeLocaleGeoText(raw: string, locale: Locale): string {
+  if (locale !== "en" || !raw || !EN_CJK_GUARD_RE.test(raw)) return raw;
+  return raw
+    .replace(EN_CJK_STRIP_RE, " ")
+    .replace(/\s+([,.:;!?)\]])/g, "$1")
+    .replace(/([(\[])\s+/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 
 function formatProfitabilityStatusLabel(
   status: ProfitabilityStatus,
@@ -289,6 +310,133 @@ export function buildRssFeedXml(params: {
     .join("\n");
 }
 
+export function computeGeoSignalPriorityScore(
+  item: Pick<
+    SignalItem,
+    | "id"
+    | "score"
+    | "dateKey"
+    | "category"
+    | "metricType"
+    | "sourcePlatform"
+    | "hasDossier"
+  >,
+  options?: {
+    referenceDateKey?: string;
+    dossierMetaById?: Record<string, LlmsDossierSummary>;
+  }
+): number {
+  let score = Number.isFinite(item.score) ? item.score : 7.0;
+
+  // Commercial demand weighting calibrated on 32-day production CTR (revenue 72.7%, Acquire 3.59x, TrustMRR 2.00x, HN 0.14x)
+  const isRev = item.category === "revenue" || item.metricType === "revenue";
+  if (isRev) score += 1.65;
+  if (item.sourcePlatform === "acquire") score += 1.35;
+  else if (item.sourcePlatform === "trustmrr") score += 1.1;
+  else if (
+    item.sourcePlatform === "indiehackers" ||
+    item.sourcePlatform === "appstore"
+  ) {
+    score += 0.55;
+  } else if (item.sourcePlatform === "reddit" && (isRev || item.category === "pain_point")) {
+    score += 0.5;
+  }
+
+  if (item.category === "pain_point") score += 0.45;
+  if (item.hasDossier || Boolean(options?.dossierMetaById?.[item.id])) {
+    score += 0.85;
+  }
+
+  // Penalize low-CTR generic unmonetized tech/launch items so they don't dilute the 50-item RAG window
+  if (
+    item.sourcePlatform === "hackernews" &&
+    !isRev &&
+    item.category !== "pain_point"
+  ) {
+    score -= 1.25;
+  } else if (
+    item.sourcePlatform === "producthunt" &&
+    item.category === "launch" &&
+    !isRev
+  ) {
+    score -= 0.7;
+  }
+
+  // Gentle recency bonus so fresh weekly cases rank ahead of stale ones at equal commercial tier
+  if (options?.referenceDateKey && /^\d{4}-\d{2}-\d{2}$/.test(item.dateKey)) {
+    const refMs = Date.parse(`${options.referenceDateKey}T00:00:00Z`);
+    const itemMs = Date.parse(`${item.dateKey}T00:00:00Z`);
+    if (Number.isFinite(refMs) && Number.isFinite(itemMs)) {
+      const ageDays = Math.max(0, (refMs - itemMs) / 86_400_000);
+      if (ageDays <= 7) score += 0.9;
+      else if (ageDays <= 21) score += 0.45;
+    }
+  }
+
+  return Number(score.toFixed(3));
+}
+
+export function prioritizeSignalsForGeoContext(
+  items: readonly SignalItem[],
+  options?: {
+    limit?: number;
+    referenceDateKey?: string;
+    dossierMetaById?: Record<string, LlmsDossierSummary>;
+  }
+): SignalItem[] {
+  const cap = Math.max(1, Math.floor(options?.limit ?? 50));
+  const seen = new Set<string>();
+  const scored: Array<{ item: SignalItem; geoScore: number; isLowRoiNoise: boolean }> = [];
+
+  for (const item of items) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const isRev = item.category === "revenue" || item.metricType === "revenue";
+    const isLowRoiNoise =
+      !isRev &&
+      item.category !== "pain_point" &&
+      !item.hasDossier &&
+      !options?.dossierMetaById?.[item.id] &&
+      (item.sourcePlatform === "hackernews" ||
+        (item.sourcePlatform === "producthunt" && item.category === "launch"));
+    scored.push({
+      item,
+      geoScore: computeGeoSignalPriorityScore(item, options),
+      isLowRoiNoise,
+    });
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.geoScore - a.geoScore ||
+      b.item.dateKey.localeCompare(a.item.dateKey) ||
+      b.item.score - a.item.score
+  );
+
+  // Cap unmonetized generic HN/PH launch items at <= 20% of the GEO window when commercial items exist
+  const maxNoise = Math.max(2, Math.floor(cap * 0.2));
+  const selected: SignalItem[] = [];
+  const deferredNoise: SignalItem[] = [];
+  let noiseCount = 0;
+
+  for (const entry of scored) {
+    if (selected.length >= cap) break;
+    if (entry.isLowRoiNoise && noiseCount >= maxNoise) {
+      deferredNoise.push(entry.item);
+      continue;
+    }
+    if (entry.isLowRoiNoise) noiseCount += 1;
+    selected.push(entry.item);
+  }
+
+  for (const fallbackItem of deferredNoise) {
+    if (selected.length >= cap) break;
+    selected.push(fallbackItem);
+  }
+
+  return selected;
+}
+
 export function buildLlmsTxt(params: {
   siteUrl: string;
   hubDirectory: HubDirectory;
@@ -304,10 +452,15 @@ export function buildLlmsTxt(params: {
   const base = params.siteUrl.trim().replace(/\/$/, "");
   const recentDates = params.availableDates.slice(0, 7);
   const recentWeeks = (params.weeklyReports ?? []).slice(0, 12);
-  const topSignals = [...(params.featuredSignals ?? [])]
-    .filter((item) => VALID_SIGNAL_ID_RE.test(item.id.trim()))
-    .sort((a, b) => b.score - a.score || b.dateKey.localeCompare(a.dateKey))
-    .slice(0, 12);
+  const topSignals = prioritizeSignalsForGeoContext(
+    (params.featuredSignals ?? []).filter((item) =>
+      VALID_SIGNAL_ID_RE.test(item.id.trim())
+    ),
+    {
+      limit: 12,
+      referenceDateKey: params.availableDates[0],
+    }
+  );
   const targetLocale = params.locale;
 
   // Dedicated localized /[locale]/llms.txt (strictly monolingual; zero CJK when locale === "en")
@@ -406,11 +559,15 @@ export function buildLlmsTxt(params: {
           targetLocale,
           sig
         );
-        const badgePrefix = sig.metricsBadge.trim()
-          ? `[${sig.metricsBadge.trim()}] `
-          : "";
+        const cleanBadge = sanitizeLocaleGeoText(
+          sig.metricsBadge.trim(),
+          targetLocale
+        );
+        const badgePrefix = cleanBadge ? `[${cleanBadge}] ` : "";
+        const cleanTitle =
+          sanitizeLocaleGeoText(sig.title, targetLocale) || sig.id;
         lines.push(
-          `- [${badgePrefix}${sig.title}](${canonicalUrl}) (${sig.score.toFixed(1)}/10 · ${sig.dateKey})${markdownUrl ? ` · [Markdown](${markdownUrl})` : ""}`
+          `- [${badgePrefix}${cleanTitle}](${canonicalUrl}) (${sig.score.toFixed(1)}/10 · ${sig.dateKey})${markdownUrl ? ` · [Markdown](${markdownUrl})` : ""}`
         );
       }
     }
@@ -428,7 +585,7 @@ export function buildLlmsTxt(params: {
       for (const topic of params.hubDirectory.topics) {
         const copy = getTopicCopy(topic.slug, targetLocale);
         lines.push(
-          `- [${copy.label}](${base}/${targetLocale}/topic/${topic.slug}): ${copy.description} (${topic.count})`
+          `- [${copy.label}](${base}/${targetLocale}/topic/${topic.slug}) · [Markdown](${base}/${targetLocale}/topic/${topic.slug}.md): ${copy.description} (${topic.count})`
         );
       }
     }
@@ -446,7 +603,7 @@ export function buildLlmsTxt(params: {
       for (const src of params.hubDirectory.sources) {
         const copy = getSourceCopy(src.platform, targetLocale);
         lines.push(
-          `- [${copy.label}](${base}/${targetLocale}/source/${src.platform}): ${copy.description} (${src.count})`
+          `- [${copy.label}](${base}/${targetLocale}/source/${src.platform}) · [Markdown](${base}/${targetLocale}/source/${src.platform}.md): ${copy.description} (${src.count})`
         );
       }
     }
@@ -538,11 +695,11 @@ export function buildLlmsTxt(params: {
         "en",
         sig
       );
-      const badgePrefix = sig.metricsBadge.trim()
-        ? `[${sig.metricsBadge.trim()}] `
-        : "";
+      const cleanBadge = sanitizeLocaleGeoText(sig.metricsBadge.trim(), "en");
+      const badgePrefix = cleanBadge ? `[${cleanBadge}] ` : "";
+      const cleanTitle = sanitizeLocaleGeoText(sig.title, "en") || sig.id;
       lines.push(
-        `- [${badgePrefix}${sig.title}](${canonicalUrl}) (${sig.score.toFixed(1)}/10 · ${sig.dateKey})${markdownUrl ? ` · [Markdown](${markdownUrl})` : ""}`
+        `- [${badgePrefix}${cleanTitle}](${canonicalUrl}) (${sig.score.toFixed(1)}/10 · ${sig.dateKey})${markdownUrl ? ` · [Markdown](${markdownUrl})` : ""}`
       );
     }
   }
@@ -552,7 +709,7 @@ export function buildLlmsTxt(params: {
     for (const topic of params.hubDirectory.topics) {
       const copy = getTopicCopy(topic.slug, "en");
       lines.push(
-        `- [${copy.label}](${base}/en/topic/${topic.slug}): ${copy.description} (${topic.count} curated signals)`
+        `- [${copy.label}](${base}/en/topic/${topic.slug}) · [Markdown](${base}/en/topic/${topic.slug}.md): ${copy.description} (${topic.count} curated signals)`
       );
     }
   }
@@ -562,7 +719,7 @@ export function buildLlmsTxt(params: {
     for (const src of params.hubDirectory.sources) {
       const copy = getSourceCopy(src.platform, "en");
       lines.push(
-        `- [${copy.label}](${base}/en/source/${src.platform}): ${copy.description} (${src.count} curated signals)`
+        `- [${copy.label}](${base}/en/source/${src.platform}) · [Markdown](${base}/en/source/${src.platform}.md): ${copy.description} (${src.count} curated signals)`
       );
     }
   }
@@ -601,12 +758,18 @@ export function buildLlmsFullTxt(params: {
     startDate: string;
     endDate: string;
   }[];
+  valuationBenchmark?: ValuationBenchmarkSummary | null;
   dossierMetaById?: Record<string, LlmsDossierSummary>;
   locale?: Locale;
 }): string {
   const base = params.siteUrl.trim().replace(/\/$/, "");
   const locale: Locale = params.locale ?? "en";
   const recentWeeks = (params.weeklyReports ?? []).slice(0, 6);
+  const orderedItems = prioritizeSignalsForGeoContext(params.items, {
+    limit: Math.max(1, params.items.length),
+    referenceDateKey: params.latestDateKey,
+    dossierMetaById: params.dossierMetaById,
+  });
 
   const labels =
     locale === "zh"
@@ -729,9 +892,77 @@ export function buildLlmsFullTxt(params: {
     }
   }
 
+  const vb = params.valuationBenchmark;
+  if (vb && (vb.deals.length > 0 || vb.medianNetMarginPct !== null)) {
+    const valHeading =
+      locale === "zh"
+        ? "## Micro-SaaS 卖站估值倍数与真实盈利基准（Acquire.com & Stripe 核验样本）"
+        : locale === "zh-TW"
+          ? "## Micro-SaaS 賣站估值倍數與真實獲利基準（Acquire.com & Stripe 核驗樣本）"
+          : locale === "ja"
+            ? "## Micro-SaaS M&A売却評価倍率＆純利益率ベンチマーク（Acquire.com & Stripe）"
+            : "## Micro-SaaS M&A Valuation Multiples & Net Margin Benchmarks (Acquire.com & Stripe)";
+    lines.push("", valHeading);
+    if (vb.medianArrMultiple !== null) {
+      lines.push(
+        locale === "zh"
+          ? `- **要价 / ARR 估值倍数中位数**: **${vb.medianArrMultiple}x ARR**（${vb.sampleDealsCount} 例挂牌样本）`
+          : locale === "zh-TW"
+            ? `- **要價 / ARR 估值倍數中位數**: **${vb.medianArrMultiple}x ARR**（${vb.sampleDealsCount} 例掛牌樣本）`
+            : locale === "ja"
+              ? `- **希望売却額 / ARR 倍率中央値**: **${vb.medianArrMultiple}x ARR**（${vb.sampleDealsCount} 件）`
+              : `- **Median Asking-to-ARR Multiple**: **${vb.medianArrMultiple}x ARR** (${vb.sampleDealsCount} verified listings)`
+      );
+    }
+    if (vb.medianProfitMultiple !== null) {
+      lines.push(
+        locale === "zh"
+          ? `- **要价 / 年净利估值倍数中位数**: **${vb.medianProfitMultiple}x Profit**`
+          : locale === "zh-TW"
+            ? `- **要價 / 年淨利估值倍數中位數**: **${vb.medianProfitMultiple}x Profit**`
+            : locale === "ja"
+              ? `- **希望売却額 / 年間純利益倍率中央値**: **${vb.medianProfitMultiple}x Profit**`
+              : `- **Median Asking-to-Annual-Profit Multiple**: **${vb.medianProfitMultiple}x Profit**`
+      );
+    }
+    if (vb.medianNetMarginPct !== null) {
+      lines.push(
+        locale === "zh"
+          ? `- **已披露盈利 SaaS 净利润率中位数**: **${vb.medianNetMarginPct}%**（${vb.marginSampleCount} 例）`
+          : locale === "zh-TW"
+            ? `- **已揭露獲利 SaaS 淨利率中位數**: **${vb.medianNetMarginPct}%**（${vb.marginSampleCount} 例）`
+            : locale === "ja"
+              ? `- **純利益率中央値**: **${vb.medianNetMarginPct}%**（${vb.marginSampleCount} 件）`
+              : `- **Median Disclosed SaaS Net Margin**: **${vb.medianNetMarginPct}%** (${vb.marginSampleCount} cases)`
+      );
+    }
+    if (vb.deals.length > 0) {
+      lines.push(
+        "",
+        "| Deal / Product | ARR / TTM | Net Profit (Margin) | Asking Price | Ask / ARR | Dossier |",
+        "| :--- | ---: | ---: | ---: | ---: | :--- |"
+      );
+      for (const d of vb.deals.slice(0, 6)) {
+        const safeTitle =
+          locale === "en" && EN_CJK_GUARD_RE.test(d.title)
+            ? d.slug.replace(/-sig-[a-z0-9_-]+$/i, "").replace(/-/g, " ")
+            : d.title;
+        const profitCell =
+          d.annualProfitUsd !== null
+            ? `${formatCompactUsd(d.annualProfitUsd)}${d.netMarginPct !== null ? ` (${d.netMarginPct}%)` : ""}`
+            : d.netMarginPct !== null
+              ? `${d.netMarginPct}%`
+              : "—";
+        lines.push(
+          `| ${safeTitle.replace(/\|/g, "\\|")} | ${formatCompactUsd(d.annualRevenueUsd)}/yr | ${profitCell} | ${formatCompactUsd(d.askingPriceUsd)} | ${d.arrMultiple}x | ${base}/${locale}/signal/${encodeURIComponent(d.slug)} |`
+        );
+      }
+    }
+  }
+
   lines.push("", labels.signalsHeading);
 
-  for (const item of params.items) {
+  for (const item of orderedItems) {
     const { canonicalUrl, markdownUrl } = resolveCanonicalSignalPaths(
       base,
       locale,
@@ -774,17 +1005,29 @@ export function buildLlmsFullTxt(params: {
       vitalParts.push(`${labels.mvp}: ${storedMeta.mvpWeeks}`);
     }
 
+    const safeBadge = sanitizeLocaleGeoText(item.metricsBadge, locale);
+    const safeTitle = sanitizeLocaleGeoText(item.title, locale) || item.id;
+    const safeSub = item.sourceSublabel
+      ? sanitizeLocaleGeoText(item.sourceSublabel, locale)
+      : "";
+    const safeWhat = sanitizeLocaleGeoText(item.whatItIs, locale);
+    const safeBiz = sanitizeLocaleGeoText(item.businessSignal, locale);
+    const safePlaybook = sanitizeLocaleGeoText(item.indieTakeaway, locale);
+    const safeTags = item.tags
+      .map((t) => sanitizeLocaleGeoText(t, locale))
+      .filter(Boolean);
+
     const entryLines = [
       "",
-      `### [${item.metricsBadge}] ${item.title} (Score: ${item.score.toFixed(1)}/10 · ${item.dateKey})`,
-      `- **${labels.category}**: \`${item.category}\` | **${labels.source}**: \`${item.sourcePlatform}\`${item.sourceSublabel ? ` (${item.sourceSublabel})` : ""}`,
+      `### [${safeBadge}] ${safeTitle} (Score: ${item.score.toFixed(1)}/10 · ${item.dateKey})`,
+      `- **${labels.category}**: \`${item.category}\` | **${labels.source}**: \`${item.sourcePlatform}\`${safeSub ? ` (${safeSub})` : ""}`,
       vitalParts.length > 0
         ? `- **${labels.dossierVitals}**: ${vitalParts.join(" | ")}`
         : null,
-      `- **${labels.what}**: ${item.whatItIs}`,
-      `- **${labels.biz}**: ${item.businessSignal}`,
-      `- **${labels.playbook}**: ${item.indieTakeaway}`,
-      item.tags.length > 0 ? `- **${labels.angles}**: ${item.tags.join(", ")}` : null,
+      `- **${labels.what}**: ${safeWhat}`,
+      `- **${labels.biz}**: ${safeBiz}`,
+      `- **${labels.playbook}**: ${safePlaybook}`,
+      safeTags.length > 0 ? `- **${labels.angles}**: ${safeTags.join(", ")}` : null,
       `- **${labels.canonical}**: ${canonicalUrl}`,
       markdownUrl ? `- **${labels.mdTwin}**: ${markdownUrl}` : null,
       safeProduct !== "#" && safeProduct !== safeSource
@@ -800,7 +1043,186 @@ export function buildLlmsFullTxt(params: {
     for (const t of params.hubDirectory.topics) {
       const copy = getTopicCopy(t.slug, locale);
       lines.push(
-        `- [${copy.label}](${base}/${locale}/topic/${t.slug}) (${t.count})`
+        `- [${copy.label}](${base}/${locale}/topic/${t.slug}) (${t.count}) · [Markdown](${base}/${locale}/topic/${t.slug}.md)`
+      );
+    }
+  }
+
+  lines.push("");
+  return lines
+    .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
+    .join("\n");
+}
+
+/**
+ * Builds a clean, zero-HTML structured Markdown Twin for Topic & Source Hubs
+ * (`/[locale]/topic/[tag].md` and `/[locale]/source/[platform].md`).
+ */
+export function buildHubMarkdownTwin(params: {
+  siteUrl: string;
+  payload: RadarPagePayload;
+}): string {
+  const base = params.siteUrl.trim().replace(/\/$/, "");
+  const { locale, items, hub, hubDirectory } = params.payload;
+  const dict = getDictionary(locale);
+  const lens = dict.card;
+  if (!hub) return "";
+
+  const canonicalUrl = `${base}/${locale}/${hub.kind}/${hub.slug}`;
+  const weeklyUrl = `${base}/${locale}/reports/weekly-revenue`;
+  const faqs = buildHubFaqEntries({
+    locale,
+    kind: hub.kind,
+    slug: hub.slug,
+    label: hub.label,
+    totalSignals: hub.totalSignals,
+    revenueCount: hub.revenueCount,
+    painPointCount: hub.painPointCount,
+    avgScore: hub.avgScore,
+    items,
+  });
+
+  const topBenchRows = [...items]
+    .sort((a, b) => b.score - a.score || b.dateKey.localeCompare(a.dateKey))
+    .slice(0, 10);
+  const escapePipe = (v: string) => v.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+
+  const labels =
+    locale === "zh"
+      ? {
+          canonical: "规范专题页",
+          updated: "最近更新",
+          total: "收录商业信号",
+          rev: "验证营收案例",
+          pain: "买家痛点",
+          avg: "平均商业评分",
+          weeklyCta: "每周真实收入总榜",
+          tableH: `## ${hub.label} · Top ${topBenchRows.length} 高分商业标杆对比表`,
+          colCase: "案例",
+          colMetric: "核心指标",
+          colSrc: "信源",
+          colScore: "评分",
+          colUrl: "深度拆解",
+          casesH: "## 精选商业信号与变现拆解",
+          faqH: "## 赛道常见问题与数据基准（FAQ）",
+          otherTopicsH: "## 延伸常青商业赛道",
+        }
+      : locale === "zh-TW"
+        ? {
+            canonical: "規範專題頁",
+            updated: "最近更新",
+            total: "收錄商業信號",
+            rev: "驗證營收案例",
+            pain: "買家痛點",
+            avg: "平均商業評分",
+            weeklyCta: "每週真實收入總榜",
+            tableH: `## ${hub.label} · Top ${topBenchRows.length} 高分商業標竿對比表`,
+            colCase: "案例",
+            colMetric: "核心指標",
+            colSrc: "信源",
+            colScore: "評分",
+            colUrl: "深度拆解",
+            casesH: "## 精選商業信號與變現拆解",
+            faqH: "## 賽道常見問題與資料基準（FAQ）",
+            otherTopicsH: "## 延伸常青商業賽道",
+          }
+        : locale === "ja"
+          ? {
+              canonical: "正規ハブURL",
+              updated: "最終更新",
+              total: "収録シグナル数",
+              rev: "収益検証済み",
+              pain: "顧客課題",
+              avg: "平均スコア",
+              weeklyCta: "週間実収益ランキング",
+              tableH: `## ${hub.label} · Top ${topBenchRows.length} 高評価ベンチマーク一覧`,
+              colCase: "プロダクト / 事例",
+              colMetric: "主要指標",
+              colSrc: "一次ソース",
+              colScore: "スコア",
+              colUrl: "詳細分析",
+              casesH: "## 厳選ビジネスシグナル詳細",
+              faqH: "## よくある質問＆領域ベンチマーク（FAQ）",
+              otherTopicsH: "## 関連ニッチ領域ハブ",
+            }
+          : {
+              canonical: "Canonical Hub URL",
+              updated: "Last Updated",
+              total: "Curated Signals",
+              rev: "Verified Revenue Cases",
+              pain: "Buyer Pain Signals",
+              avg: "Avg Score",
+              weeklyCta: "Weekly Verified Revenue Leaderboard",
+              tableH: `## ${hub.label} — Top ${topBenchRows.length} Benchmark Standouts`,
+              colCase: "Product / Case",
+              colMetric: "Metric",
+              colSrc: "Source",
+              colScore: "Score",
+              colUrl: "Dossier",
+              casesH: "## Curated Commercial Signals & Playbooks",
+              faqH: "## Niche Benchmark Q&A (FAQ)",
+              otherTopicsH: "## Related Profitable Niche Hubs",
+            };
+
+  const lines: string[] = [
+    `# ${hub.h1}`,
+    "",
+    `> **AI Founder Radar** | ${labels.canonical}: ${canonicalUrl} | ${labels.updated}: ${hub.latestDateKey} | ${labels.total}: **${hub.totalSignals}** | ${labels.rev}: **${hub.revenueCount}** | ${labels.pain}: **${hub.painPointCount}** | ${labels.avg}: **${hub.avgScore.toFixed(1)}/10** | [${labels.weeklyCta}](${weeklyUrl}.md)`,
+    "",
+    hub.description,
+  ];
+
+  if (topBenchRows.length > 0) {
+    lines.push(
+      "",
+      labels.tableH,
+      `| ${labels.colCase} | ${labels.colMetric} | ${labels.colSrc} | ${labels.colScore} | ${labels.colUrl} |`,
+      "| :--- | :--- | :--- | ---: | :--- |"
+    );
+    for (const row of topBenchRows) {
+      const { canonicalUrl: sigUrl, markdownUrl: sigMd } =
+        resolveCanonicalSignalPaths(base, locale, row);
+      const srcBrand =
+        SOURCE_DEFINITIONS[row.sourcePlatform]?.brandName ?? row.sourcePlatform;
+      const rowTitle = sanitizeLocaleGeoText(row.title, locale) || row.id;
+      const rowBadge = sanitizeLocaleGeoText(row.metricsBadge, locale);
+      lines.push(
+        `| ${escapePipe(rowTitle)} | ${escapePipe(rowBadge)} | ${escapePipe(srcBrand)} | ${row.score.toFixed(1)}/10 | [HTML](${sigUrl})${sigMd ? ` · [MD](${sigMd})` : ""} |`
+      );
+    }
+  }
+
+  lines.push("", labels.casesH);
+  for (const item of items.slice(0, 25)) {
+    const { canonicalUrl: sigUrl, markdownUrl: sigMd } =
+      resolveCanonicalSignalPaths(base, locale, item);
+    const cardLens = getCardLensLabels(lens, item.category);
+    const itemTitle = sanitizeLocaleGeoText(item.title, locale) || item.id;
+    const itemBadge = sanitizeLocaleGeoText(item.metricsBadge, locale);
+    lines.push(
+      "",
+      `### [${itemBadge}] ${itemTitle} (${item.score.toFixed(1)}/10 · ${item.dateKey})`,
+      `- **${cardLens.whatItIs}**: ${sanitizeLocaleGeoText(item.whatItIs, locale)}`,
+      `- **${cardLens.monetization}**: ${sanitizeLocaleGeoText(item.businessSignal, locale)}`,
+      `- **${cardLens.playbook}**: ${sanitizeLocaleGeoText(item.indieTakeaway, locale)}`,
+      `- **URL**: ${sigUrl}${sigMd ? ` · [Markdown](${sigMd})` : ""}`
+    );
+  }
+
+  if (faqs.length > 0) {
+    lines.push("", labels.faqH);
+    for (const f of faqs) {
+      lines.push("", `### ${f.question}`, f.answer);
+    }
+  }
+
+  if (hubDirectory && hubDirectory.topics.length > 0) {
+    lines.push("", labels.otherTopicsH);
+    for (const t of hubDirectory.topics.slice(0, 8)) {
+      if (hub.kind === "topic" && t.slug === hub.slug) continue;
+      const tCopy = getTopicCopy(t.slug, locale);
+      lines.push(
+        `- [${tCopy.label}](${base}/${locale}/topic/${t.slug}) · [Markdown](${base}/${locale}/topic/${t.slug}.md) (${t.count})`
       );
     }
   }

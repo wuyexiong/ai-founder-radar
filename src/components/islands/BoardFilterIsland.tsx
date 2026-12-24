@@ -704,6 +704,8 @@ export function BoardFilterIsland({
           query_preview: sanitizeSearchQueryPreview(trimmedSearch),
           archive_hits: nextItems.length,
           local_hits: filteredItemsRef.current.length,
+          zero_results:
+            nextItems.length === 0 && filteredItemsRef.current.length === 0,
           category: activeSearchCategory ?? "all",
           platform: activeSearchPlatform ?? "all",
           locale,
@@ -860,6 +862,12 @@ export function BoardFilterIsland({
         }
 
         setHighlightedId(targetItem.id);
+        trackRadarEvent("top3_locate", {
+          signal_id: targetItem.id,
+          platform: targetItem.sourcePlatform,
+          score: targetItem.score,
+          locale,
+        });
         if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = setTimeout(() => {
           setHighlightedId(null);
@@ -1169,9 +1177,21 @@ export function BoardFilterIsland({
   const handleSelectTag = (tag: string) => {
     if (activeTag === tag) {
       setActiveTag(null);
+      trackRadarEvent("signal_tag_filter", {
+        tag,
+        action: "clear",
+        tab: activeTab,
+        locale,
+      });
       return;
     }
     setActiveTag(tag);
+    trackRadarEvent("signal_tag_filter", {
+      tag,
+      action: "select",
+      tab: activeTab,
+      locale,
+    });
     const hasInDefaultPreloaded =
       !deferredLoaded &&
       activeTab === defaultTab &&

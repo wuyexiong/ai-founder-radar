@@ -1,5 +1,7 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { Locale } from "@/i18n/config";
 import type { SignalDecisionToolsCopy } from "@/i18n/signal-detail-copy";
+import { trackRadarEvent } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 import type { CalculatorSeed } from "@/types/signal";
 
@@ -8,11 +10,15 @@ const TARGET_PRESETS = [1000, 3000, 10000] as const;
 export interface SignalDecisionToolsProps {
   calculatorSeed: CalculatorSeed;
   copy: SignalDecisionToolsCopy;
+  signalId?: string;
+  locale?: Locale;
 }
 
 export function SignalDecisionTools({
   calculatorSeed,
   copy,
+  signalId,
+  locale,
 }: SignalDecisionToolsProps) {
   const [targetMrr, setTargetMrr] = useState<number>(
     calculatorSeed.targetMrrUsd
@@ -21,6 +27,25 @@ export function SignalDecisionTools({
     calculatorSeed.unitPriceUsd
   );
   const [convPct, setConvPct] = useState<number>(calculatorSeed.conversionPct);
+  const inputDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (inputDebounceRef.current) clearTimeout(inputDebounceRef.current);
+    };
+  }, []);
+
+  const scheduleInputTrack = (field: "unit_price" | "conversion_pct", nextVal: number) => {
+    if (inputDebounceRef.current) clearTimeout(inputDebounceRef.current);
+    inputDebounceRef.current = setTimeout(() => {
+      trackRadarEvent("detail_calculator_use", {
+        signal_id: signalId,
+        locale,
+        action: field,
+        value: nextVal,
+      });
+    }, 700);
+  };
 
   const safePrice = Math.max(1, Number.isFinite(unitPrice) ? unitPrice : 19);
   const safeTarget = Math.max(
@@ -59,7 +84,15 @@ export function SignalDecisionTools({
           <button
             key={preset}
             type="button"
-            onClick={() => setTargetMrr(preset)}
+            onClick={() => {
+              setTargetMrr(preset);
+              trackRadarEvent("detail_calculator_use", {
+                signal_id: signalId,
+                locale,
+                action: "preset_target",
+                target_mrr: preset,
+              });
+            }}
             className={cn(
               "rounded-lg border py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer",
               safeTarget === preset
@@ -85,7 +118,10 @@ export function SignalDecisionTools({
             value={unitPrice}
             onInput={(e) => {
               const v = Number(e.currentTarget.value);
-              if (Number.isFinite(v) && v > 0) setUnitPrice(v);
+              if (Number.isFinite(v) && v > 0) {
+                setUnitPrice(v);
+                scheduleInputTrack("unit_price", v);
+              }
             }}
             className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 font-mono text-xs text-slate-900 tabular-nums focus:border-slate-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
@@ -102,7 +138,10 @@ export function SignalDecisionTools({
             value={convPct}
             onInput={(e) => {
               const v = Number(e.currentTarget.value);
-              if (Number.isFinite(v) && v > 0) setConvPct(v);
+              if (Number.isFinite(v) && v > 0) {
+                setConvPct(v);
+                scheduleInputTrack("conversion_pct", v);
+              }
             }}
             className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 font-mono text-xs text-slate-900 tabular-nums focus:border-slate-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />

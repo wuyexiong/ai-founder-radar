@@ -33,6 +33,7 @@ import { registerApiRoutes } from "@/worker/routes/api";
 import { registerFeedRoutes } from "@/worker/routes/feeds";
 import {
   registerMarkdownRoutes,
+  renderHubMarkdownTwinResponse,
   renderSignalMarkdownTwinResponse,
 } from "@/worker/routes/markdown";
 import { registerOgRoutes } from "@/worker/routes/og";
@@ -364,23 +365,31 @@ function resolveOuterFastRejectOrRedirect(
   }
 
   if (firstSegment === "md") {
-    if (
-      segments.length !== 4 ||
-      !isValidLocale(segments[1]) ||
-      segments[2] !== "signal"
-    ) {
+    if (segments.length !== 4 || !isValidLocale(segments[1])) {
       return fastNotFoundResponse(isHead);
     }
+    const mdKind = segments[2];
     let decoded = segments[3]!;
     try {
       decoded = decodeURIComponent(decoded);
     } catch {
       return fastNotFoundResponse(isHead);
     }
-    if (!extractCanonicalSignalId(decoded.replace(/\.md$/i, ""))) {
-      return fastNotFoundResponse(isHead);
+    const stripped = decoded.replace(/\.md$/i, "");
+    if (mdKind === "signal") {
+      return extractCanonicalSignalId(stripped)
+        ? null
+        : fastNotFoundResponse(isHead);
     }
-    return null;
+    if (mdKind === "topic") {
+      return isValidTopicSlug(stripped) ? null : fastNotFoundResponse(isHead);
+    }
+    if (mdKind === "source") {
+      return isValidSourcePlatform(stripped)
+        ? null
+        : fastNotFoundResponse(isHead);
+    }
+    return fastNotFoundResponse(isHead);
   }
 
   if (firstSegment === "og") {
@@ -513,11 +522,20 @@ function resolveOuterFastRejectOrRedirect(
   }
 
   if (secondSegment === "topic") {
-    if (segments.length !== 3 || !isValidTopicSlug(segments[2])) {
+    if (segments.length !== 3) {
       return fastNotFoundResponse(isHead);
     }
+    const rawTopic = segments[2]!;
+    const isExplicitMd = rawTopic.toLowerCase().endsWith(".md");
+    const cleanTopic = isExplicitMd ? rawTopic.slice(0, -3) : rawTopic;
+    if (!isValidTopicSlug(cleanTopic)) {
+      return fastNotFoundResponse(isHead);
+    }
+    if (isExplicitMd || prefersMarkdownOverHtml(request.headers.get("accept"))) {
+      return null;
+    }
     // In production, all non-empty Topic Hubs are emitted into Static Assets (`dist/client/[locale]/topic/[tag].html`).
-    // Any request falling through Static Assets into Worker is an empty Hub (`items.length === 0`) -> genuine 404!
+    // Any HTML request falling through Static Assets into Worker is an empty Hub (`items.length === 0`) -> genuine 404!
     if (!isDev) {
       return fastNotFoundResponse(isHead);
     }
@@ -525,8 +543,17 @@ function resolveOuterFastRejectOrRedirect(
   }
 
   if (secondSegment === "source") {
-    if (segments.length !== 3 || !isValidSourcePlatform(segments[2])) {
+    if (segments.length !== 3) {
       return fastNotFoundResponse(isHead);
+    }
+    const rawSource = segments[2]!;
+    const isExplicitMd = rawSource.toLowerCase().endsWith(".md");
+    const cleanSource = isExplicitMd ? rawSource.slice(0, -3) : rawSource;
+    if (!isValidSourcePlatform(cleanSource)) {
+      return fastNotFoundResponse(isHead);
+    }
+    if (isExplicitMd || prefersMarkdownOverHtml(request.headers.get("accept"))) {
+      return null;
     }
     if (!isDev) {
       return fastNotFoundResponse(isHead);
@@ -625,10 +652,27 @@ async function resolveSignalFastPathBeforeAstro(
   const isHead = request.method === "HEAD";
   const url = new URL(request.url);
   const segments = url.pathname.split("/").filter(Boolean);
-  if (segments.length !== 3 || segments[1] !== "signal") return null;
-
-  const [locale, , rawSegment] = segments;
+  if (segments.length !== 3) return null;
+  const [locale, secondSeg, rawSegment] = segments;
   if (!isValidLocale(locale)) return null;
+
+  // 0. Topic & Source Hub `.md` Twins (`/:locale/topic/:tag.md`, `/:locale/source/:platform.md`, or `Accept: text/markdown`)
+  if (secondSeg === "topic" || secondSeg === "source") {
+    const isExplicitMd = rawSegment!.toLowerCase().endsWith(".md");
+    if (isExplicitMd || prefersMarkdownOverHtml(request.headers.get("accept"))) {
+      return renderHubMarkdownTwinResponse({
+        locale,
+        kind: secondSeg,
+        rawSlug: rawSegment!,
+        isHead,
+        isNegotiatedVariant: !isExplicitMd,
+        env,
+      });
+    }
+    return null;
+  }
+
+  if (secondSeg !== "signal") return null;
 
   // 1. Explicit `/:locale/signal/:id.md` Markdown Twin (30-day public cache)
   if (rawSegment!.toLowerCase().endsWith(".md")) {

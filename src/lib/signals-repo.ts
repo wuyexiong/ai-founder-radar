@@ -157,6 +157,7 @@ export interface RawSignalRecord {
   sourceSublabel: string;
   sourceUrl: string;
   publishedAt: string;
+  hasDossier?: boolean;
   translations?: SignalTranslations | null;
 }
 
@@ -483,6 +484,7 @@ export function resolveLocalizedSignal(
     ...(translations._meta?.isMilestoneReentry
       ? { isMilestoneReentry: true }
       : {}),
+    ...(base.hasDossier ? { hasDossier: true } : {}),
     publishedAt: base.publishedAt,
   };
 }
@@ -1583,9 +1585,16 @@ export async function resolveDailyArchivePayload(
         rawDayRows,
         WORKER_DAILY_DISPLAY_ITEMS_LIMIT
       );
-      const items = balancedRows.map((r) =>
-        resolveLocalizedSignal(mapNarrowD1RowToRawRecord(r, locale), locale)
-      );
+      const sub8DossierSet = loadedMeta?.subThresholdDossierIds?.length
+        ? new Set(loadedMeta.subThresholdDossierIds)
+        : null;
+      const items = balancedRows.map((r) => {
+        const mapped = mapNarrowD1RowToRawRecord(r, locale);
+        if (sub8DossierSet?.has(mapped.id)) {
+          mapped.hasDossier = true;
+        }
+        return resolveLocalizedSignal(mapped, locale);
+      });
 
       const availableDates = loadedMeta?.availableDates
         ? [...loadedMeta.availableDates]
@@ -3137,6 +3146,22 @@ export async function resolveSignalDetailPayload(
       );
 
       const storedDossier = parseDossierBatchRow(dossierRes?.results?.[0]);
+      const sub8DossierSet = loadedMeta?.subThresholdDossierIds?.length
+        ? new Set(loadedMeta.subThresholdDossierIds)
+        : null;
+      if (
+        Boolean(storedDossier?.content || storedDossier?.metrics) ||
+        sub8DossierSet?.has(item.id)
+      ) {
+        item.hasDossier = true;
+      }
+      if (sub8DossierSet) {
+        for (const rel of relatedItems) {
+          if (sub8DossierSet.has(rel.id)) {
+            rel.hasDossier = true;
+          }
+        }
+      }
 
       const latestDateKey = loadedMeta?.latestDateKey || targetRecord.dateKey;
       const hubDirectory: HubDirectory = loadedMeta?.hubDirectory ?? {
@@ -3312,6 +3337,7 @@ function trimSignalItemForClient(
     publishedAt: _omitPublishedAt,
     productUrl: rawProductUrl,
     discussionUrl: rawDiscussionUrl,
+    hasDossier: rawHasDossier,
     ...rest
   } = item;
 
@@ -3368,6 +3394,9 @@ function trimSignalItemForClient(
 
   return {
     ...rest,
+    ...(rawHasDossier && item.score < INDEXABLE_SIGNAL_MIN_SCORE
+      ? { hasDossier: true }
+      : {}),
     ...(trimmedTitleZh ? { titleZh: trimmedTitleZh } : {}),
     ...(trimmedTitleOrig ? { titleOrig: trimmedTitleOrig } : {}),
     ...(keptProductUrl ? { productUrl: keptProductUrl } : {}),

@@ -7,6 +7,21 @@ import {
 
 export const INDEXABLE_SIGNAL_MIN_SCORE = 8.0;
 
+/**
+ * Unified internal link follow gate matching Sitemap & `<meta name="robots">` indexability:
+ * - High-conviction signals (`score >= 8.0`) are always followed;
+ * - Sub-8.0 signals backed by a deep LLM dossier (`hasDossier === true`, e.g. `7.5–7.99`) are ALSO
+ *   followed so internal PageRank flows to every Sitemap-submitted dossier page;
+ * - Thin non-dossier items (`< 8.0`) receive `rel="nofollow"` to preserve crawl budget.
+ */
+export function shouldFollowSignalDetailLink(item: {
+  score: number;
+  hasDossier?: boolean;
+}): boolean {
+  if (item.hasDossier === true) return true;
+  return Number.isFinite(item.score) && item.score >= INDEXABLE_SIGNAL_MIN_SCORE;
+}
+
 export function cn(...inputs: ClassValue[]) {
   return clsx(inputs);
 }
