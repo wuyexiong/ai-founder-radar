@@ -699,10 +699,13 @@ test("sync-schedule DST gate and incremental deduplication planner cover winter/
   assert.equal(morningPlan.isSupplementRun, false);
   assert.equal(morningPlan.useCompactSupplementQuotas, false);
   assert.equal(morningPlan.appStoreLimit, 10);
-  assert.equal(morningPlan.quotas.producthunt, 15);
-  assert.equal(morningPlan.quotas.showHn, 10);
-  assert.equal(morningPlan.quotas.acquire, 6);
-  assert.equal(morningPlan.quotas.indiehackers, 6);
+  assert.equal(morningPlan.quotas.producthunt, 8);
+  assert.equal(morningPlan.quotas.showHn, 4);
+  assert.equal(morningPlan.quotas.askHn, 4);
+  assert.equal(morningPlan.quotas.acquire, 12);
+  assert.equal(morningPlan.quotas.trustmrr, 14);
+  assert.equal(morningPlan.quotas.redditTotal, 14);
+  assert.equal(morningPlan.quotas.indiehackers, 4);
 
   // Recovery run with only 2 partial rows keeps full primary quotas (while skipping App Store if already saved)
   const afternoonSupplementPlan = buildIncrementalSyncPlan({
@@ -722,19 +725,33 @@ test("sync-schedule DST gate and incremental deduplication planner cover winter/
   assert.equal(afternoonSupplementPlan.isSupplementRun, true);
   assert.equal(afternoonSupplementPlan.useCompactSupplementQuotas, false);
   assert.equal(afternoonSupplementPlan.appStoreLimit, 0);
-  assert.equal(afternoonSupplementPlan.quotas.showHn, 10);
+  assert.equal(afternoonSupplementPlan.quotas.showHn, 4);
+  assert.equal(afternoonSupplementPlan.quotas.acquire, 12);
+  assert.equal(afternoonSupplementPlan.quotas.trustmrr, 14);
 
-  // Healthy day (>=10 existing signals) switches to compact US-night supplement quotas
+  // Healthy day (>=10 existing signals across core revenue/pain sources) switches to compact supplement quotas
   const compactNightPlan = buildIncrementalSyncPlan({
     historicalUrls: ["https://example.com/old-1"],
     todayRows: [
-      ...Array.from({ length: 12 }, (_, i) => ({
+      ...Array.from({ length: 8 }, (_, i) => ({
         sourceUrl: `https://www.producthunt.com/posts/p-${i}`,
         sourcePlatform: "producthunt",
       })),
-      ...Array.from({ length: 10 }, (_, i) => ({
+      ...Array.from({ length: 6 }, (_, i) => ({
         sourceUrl: `https://news.ycombinator.com/item?id=${i}`,
         sourcePlatform: "hackernews",
+      })),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        sourceUrl: `https://app.acquire.com/public/acq-${i}`,
+        sourcePlatform: "acquire",
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        sourceUrl: `https://trustmrr.com/startup/tm-${i}`,
+        sourcePlatform: "trustmrr",
+      })),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        sourceUrl: `https://www.reddit.com/r/SaaS/comments/r-${i}`,
+        sourcePlatform: "reddit",
       })),
       {
         sourceUrl: "https://apps.apple.com/us/app/bar/id123",
@@ -745,33 +762,46 @@ test("sync-schedule DST gate and incremental deduplication planner cover winter/
   });
   assert.equal(compactNightPlan.useCompactSupplementQuotas, true);
   assert.equal(compactNightPlan.appStoreLimit, 0);
-  assert.equal(compactNightPlan.quotas.producthunt, 5);
-  assert.equal(compactNightPlan.quotas.showHn, 4);
-  assert.equal(compactNightPlan.quotas.githubTrending, 3);
-  assert.equal(compactNightPlan.quotas.redditTotal, 4);
+  assert.equal(compactNightPlan.quotas.producthunt, 3);
+  assert.equal(compactNightPlan.quotas.showHn, 2);
+  assert.equal(compactNightPlan.quotas.acquire, 4);
+  assert.equal(compactNightPlan.quotas.trustmrr, 5);
+  assert.equal(compactNightPlan.quotas.githubTrending, 2);
+  assert.equal(compactNightPlan.quotas.redditTotal, 6);
 
-  // Self-healing supplement boosts PH/HN quotas automatically if morning had < 10
+  // Self-healing supplement boosts high-ROI revenue/pain sources (Acquire/TrustMRR/Reddit) + modest PH/HN floors
   const selfHealingNightPlan = buildIncrementalSyncPlan({
     historicalUrls: [],
     todayRows: [
-      ...Array.from({ length: 5 }, (_, i) => ({
+      ...Array.from({ length: 3 }, (_, i) => ({
         sourceUrl: `https://www.producthunt.com/posts/ph-${i}`,
         sourcePlatform: "producthunt",
       })),
-      ...Array.from({ length: 4 }, (_, i) => ({
+      ...Array.from({ length: 2 }, (_, i) => ({
         sourceUrl: `https://news.ycombinator.com/item?id=hn-${i}`,
         sourcePlatform: "hackernews",
       })),
-      ...Array.from({ length: 6 }, (_, i) => ({
-        sourceUrl: `https://github.com/org/repo-${i}`,
-        sourcePlatform: "github",
+      ...Array.from({ length: 2 }, (_, i) => ({
+        sourceUrl: `https://app.acquire.com/public/a-${i}`,
+        sourcePlatform: "acquire",
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        sourceUrl: `https://trustmrr.com/startup/t-${i}`,
+        sourcePlatform: "trustmrr",
+      })),
+      ...Array.from({ length: 2 }, (_, i) => ({
+        sourceUrl: `https://www.reddit.com/r/SaaS/comments/rd-${i}`,
+        sourcePlatform: "reddit",
       })),
     ],
     defaultAppStoreLimit: 10,
   });
   assert.equal(selfHealingNightPlan.useCompactSupplementQuotas, true);
-  assert.equal(selfHealingNightPlan.quotas.producthunt, 7);
-  assert.equal(selfHealingNightPlan.quotas.showHn, 6);
+  assert.equal(selfHealingNightPlan.quotas.producthunt, 4);
+  assert.equal(selfHealingNightPlan.quotas.showHn, 3);
+  assert.equal(selfHealingNightPlan.quotas.acquire, 6);
+  assert.equal(selfHealingNightPlan.quotas.trustmrr, 7);
+  assert.equal(selfHealingNightPlan.quotas.redditTotal, 8);
 
   assert.equal(
     computeMergedScannedCount({

@@ -1943,6 +1943,7 @@ describe("Collectors & Jina Throttling Pool", () => {
       assert.deepEqual(DEFAULT_REDDIT_SUBREDDITS, [
         "SaaS",
         "microsaas",
+        "EntrepreneurRideAlong",
         "SomebodyMakeThis",
         "shopify",
         "smallbusiness",
@@ -2096,6 +2097,113 @@ describe("Collectors & Jina Throttling Pool", () => {
         assert.equal(appBizItem.rawMetric, "▲ 44 · 💬 21");
       } finally {
         mock.restore();
+      }
+    });
+
+    it("filters non-commercial PH toys under prioritizeCommercial, fast-fails IH 403 challenge markdown, and avoids Arctic Shift 301 redirect loops", async () => {
+      // 1. Product Hunt prioritizeCommercial: drops pure wallpaper toy & promotes priced B2B SaaS
+      const phXml = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <published>2026-12-24T08:00:00Z</published>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/cute-wallpaper"/>
+    <title>Cute Wallpaper Pack</title>
+    <content type="html">&lt;p&gt;4K desktop wallpapers and sticker pack&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <published>2026-12-24T08:00:00Z</published>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/plain-note"/>
+    <title>PlainNote</title>
+    <content type="html">&lt;p&gt;Minimalist personal scratchpad&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <published>2026-12-24T08:00:00Z</published>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/invoicely-ai"/>
+    <title>Invoicely B2B Billing</title>
+    <content type="html">&lt;p&gt;Automated B2B SaaS invoice &amp; Stripe billing workflow from $29/mo&lt;/p&gt;</content>
+  </entry>
+</feed>`;
+      const phMock = installFetchMock((url) => {
+        assert.equal(url, "https://www.producthunt.com/feed");
+        return textResponse(phXml, 200, "application/atom+xml");
+      });
+      try {
+        const phItems = await fetchProductHuntFeed(2, undefined, {
+          topRankWindow: 10,
+          enrichOfficialSite: false,
+          prioritizeCommercial: true,
+        });
+        assert.equal(phItems.length, 2);
+        assert.equal(phItems[0]?.title, "Invoicely B2B Billing");
+        assert.ok(!phItems.some((i) => i.title.includes("Wallpaper")));
+      } finally {
+        phMock.restore();
+      }
+
+      // 2. IndieHackers Jina 200 wrapper around upstream 403 challenge fast-fails with 0 detail fetches
+      let ihCalls = 0;
+      const ihMock = installFetchMock((url) => {
+        ihCalls += 1;
+        if (url.startsWith("https://r.jina.ai/https://www.indiehackers.com")) {
+          return textResponse(
+            "Title: Just a moment...\nWarning: Target URL returned error 403: Forbidden\nMarkdown Content:\n### [Fake link](https://www.indiehackers.com/post/fake)\nPerforming security verification",
+            200
+          );
+        }
+        throw new Error(`Unexpected IH detail call: ${url}`);
+      });
+      try {
+        const ihItems = await fetchIndieHackers(4);
+        assert.deepEqual(ihItems, []);
+        assert.equal(ihCalls, 2);
+      } finally {
+        ihMock.restore();
+      }
+
+      // 3. Arctic Shift 301 self-redirect fails fast to trailing-slash endpoint without redirect loop
+      let arcticCalls = 0;
+      const arcticMock = installFetchMock((url) => {
+        arcticCalls += 1;
+        if (
+          url.startsWith(
+            "https://arctic-shift.photon-reddit.com/api/posts/search?"
+          )
+        ) {
+          return new Response("", {
+            status: 301,
+            headers: { Location: url },
+          });
+        }
+        if (
+          url.startsWith(
+            "https://arctic-shift.photon-reddit.com/api/posts/search/?"
+          )
+        ) {
+          return jsonResponse({
+            data: [
+              {
+                id: "as1",
+                title: "How we reached $11k MRR with a bootstrapped micro-SaaS",
+                selftext:
+                  "Detailed breakdown of our Stripe pricing tiers, annual plan retention, and cold email conversion rates.",
+                permalink: "/r/SaaS/comments/as1/11k_mrr_breakdown/",
+                score: 52,
+                num_comments: 29,
+                created_utc: Math.floor(Date.now() / 1000) - 3600,
+              },
+            ],
+          });
+        }
+        throw new Error(`Unexpected Arctic URL: ${url}`);
+      });
+      try {
+        const redditItems = await fetchRedditSubreddits(["SaaS"], 2);
+        assert.equal(arcticCalls, 2);
+        assert.equal(redditItems.length, 1);
+        assert.equal(redditItems[0]?.sourcePlatform, "reddit");
+        assert.ok(redditItems[0]?.title.includes("$11k MRR"));
+      } finally {
+        arcticMock.restore();
       }
     });
   });

@@ -2440,7 +2440,7 @@ async function querySubThresholdDossierEntriesFromD1(
     }>(
       `SELECT s.id, s.seo_slug, s.date_key, s.score
        FROM signal_dossiers d
-       JOIN signal_items s ON s.id = d.signal_id
+       CROSS JOIN signal_items s ON s.id = d.signal_id
        WHERE s.score < 8.0 AND s.seo_slug != ''`
     );
     return res.results

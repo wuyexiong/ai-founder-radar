@@ -252,10 +252,10 @@ async function fetchPageMetaSnippet(
 // 1. Show HN（深化去噪：热度增速筛选 + 剔除纯玩具 Demo + 补全作者首评/落地页摘要）
 // ============================================================================
 const HN_TOY_PATTERN =
-  /\b(game|gaming|arcade|racing|chess|wordle|puzzle|retro|80s|ps1|gameboy|emulator|nes|shader|raytracer|fractal|compiler|kernel|without a runtime|proof|riemann|lean4|coq|ascii|quine|dotfiles|advent of code|font|synthesizer|drum machine)\b/i;
+  /\b(game|gaming|arcade|racing|chess|wordle|puzzle|retro|80s|ps1|gameboy|emulator|nes|shader|raytracer|fractal|compiler|kernel|without a runtime|proof|riemann|lean4|coq|ascii|quine|dotfiles|advent of code|font|synthesizer|drum machine|blog\s+engine|static\s+site\s+generator|color\s+palette|pomodoro|weather\s+app|markdown\s+previewer|weekend\s+project)\b/i;
 
 const HN_HARD_MONETIZATION_OVERRIDE =
-  /\b(saas|pricing|stripe|customer|b2b|mrr|arr|revenue|invoice|billing|crm)\b/i;
+  /\b(saas|pricing|stripe|customer|customers|b2b|mrr|arr|revenue|invoice|billing|crm|subscription|paywall)\b/i;
 
 const HN_COMMERCIAL_PATTERN =
   /\b(saas|pricing|stripe|customer|b2b|api|sdk|cli|agent|workflow|automation|analytics|crm|monitor|deploy|postgres|database|scraping|email|marketing|seo|invoice|billing|pdf|editor|studio|workspace|mac|ios|chrome extension|copilot|assistant|webhook|auth)\b/i;
@@ -308,6 +308,11 @@ export async function fetchHackerNewsShowHN(
             )
           );
           const commercialBonus = Math.min(4, uniqueCommercialTerms.size) * 5;
+          const hardMonetizationBonus = HN_HARD_MONETIZATION_OVERRIDE.test(
+            textBlob
+          )
+            ? 14
+            : 0;
           const isCustomDomain =
             Boolean(h.url) &&
             !/github\.com|gitlab\.com|gist\.github|youtube\.com|arxiv\.org/i.test(h.url!);
@@ -323,6 +328,7 @@ export async function fetchHackerNewsShowHN(
             velocity * 5 +
             Math.log2(1 + engagement) * 12 +
             commercialBonus +
+            hardMonetizationBonus +
             (isCustomDomain ? 8 : 0);
 
           return { hit: h, rankScore };
@@ -729,6 +735,10 @@ const PH_JSONLD_TARGET_TYPES = new Set([
   "Product",
   "Service",
 ]);
+const PH_NON_COMMERCIAL_TOY_PATTERN =
+  /\b(wallpaper|wallpapers|icon\s+pack|sticker\s+pack|meme\s+generator|soundboard|screensaver|cursor\s+pack|coloring\s+book|horoscope|tarot|prank|flappy|wordle\s+clone|minesweeper)\b/i;
+const PH_COMMERCIAL_SIGNAL_PATTERN =
+  /\b(saas|b2b|pricing|stripe|revenue|mrr|arr|enterprise|api|sdk|crm|erp|invoice|billing|accounting|bookkeeping|analytics|automation|workflow|agent|copilot|shopify|ecommerce|sales|lead|outreach|support|helpdesk|compliance|security|audit|seo|ads|conversion|paywall|subscription)\b/i;
 
 function decodeXmlLayer(str: string): string {
   const trimmed = str.trim();
@@ -1271,6 +1281,7 @@ export async function fetchProductHuntFeed(
   options?: {
     topRankWindow?: number;
     enrichOfficialSite?: boolean;
+    prioritizeCommercial?: boolean;
   }
 ): Promise<RawFetchedItem[]> {
   try {
@@ -1346,10 +1357,18 @@ export async function fetchProductHuntFeed(
     }
 
     const shouldEnrich = options?.enrichOfficialSite !== false;
+    const prioritizeCommercial = Boolean(options?.prioritizeCommercial);
+    interface EnrichedPhEntry {
+      item: RawFetchedItem;
+      rank: number;
+      commercialScore: number;
+      isPureToy: boolean;
+    }
+
     const resolvedItems = await mapWithConcurrency(
       candidates,
       5,
-      async (cand): Promise<RawFetchedItem | null> => {
+      async (cand): Promise<EnrichedPhEntry | null> => {
         let officialUrl: string | undefined;
         let site: Partial<OfficialSiteSignals> = {};
 
@@ -1399,25 +1418,61 @@ export async function fetchProductHuntFeed(
           ? truncateAtWordBoundary(rawSummary, 780)
           : "";
 
+        const fullBlob = `${cand.title} ${summary}`;
+        const commercialMatches = new Set(
+          (
+            fullBlob.match(new RegExp(PH_COMMERCIAL_SIGNAL_PATTERN.source, "gi")) ??
+            []
+          ).map((m) => m.toLowerCase())
+        );
+        const hasPricingEvidence =
+          Boolean(site.hasExplicitCurrencyPricing) || Boolean(pricingInfo);
+        const isPureToy =
+          PH_NON_COMMERCIAL_TOY_PATTERN.test(fullBlob) &&
+          !hasPricingEvidence &&
+          commercialMatches.size === 0;
+        const commercialScore =
+          (site.hasExplicitCurrencyPricing ? 26 : pricingInfo ? 12 : 0) +
+          Math.min(4, commercialMatches.size) * 7 +
+          (officialUrl ? 5 : 0) +
+          Math.max(0, 18 - cand.rank);
+
         return {
-          title: cand.title,
-          summary,
-          url: cand.phUrl,
-          sourcePlatform: "producthunt" as const,
-          sourceSublabel: `PH Top #${cand.rank}`,
-          rawMetric: `PH Daily #${cand.rank}`,
-          publishedAt: cand.publishedAt,
-          launchMeta: {
-            ...(officialUrl ? { productUrl: officialUrl } : {}),
-            discussionUrl: cand.phUrl,
+          item: {
+            title: cand.title,
+            summary,
+            url: cand.phUrl,
+            sourcePlatform: "producthunt" as const,
+            sourceSublabel: `PH Top #${cand.rank}`,
+            rawMetric: `PH Daily #${cand.rank}`,
+            publishedAt: cand.publishedAt,
+            launchMeta: {
+              ...(officialUrl ? { productUrl: officialUrl } : {}),
+              discussionUrl: cand.phUrl,
+            },
           },
+          rank: cand.rank,
+          commercialScore,
+          isPureToy,
         };
       }
     );
 
-    return resolvedItems
-      .filter((item): item is RawFetchedItem => item !== null)
-      .slice(0, limit);
+    const validEntries = resolvedItems.filter(
+      (entry): entry is EnrichedPhEntry => entry !== null
+    );
+    if (!prioritizeCommercial) {
+      return validEntries.slice(0, limit).map((e) => e.item);
+    }
+
+    return validEntries
+      .filter((entry) => !entry.isPureToy)
+      .sort(
+        (a, b) =>
+          b.commercialScore - a.commercialScore || a.rank - b.rank
+      )
+      .slice(0, limit)
+      .map((e) => e.item);
   } catch (err) {
     console.warn("[Collector] Product Hunt fetch skipped:", err);
     return [];
@@ -1427,6 +1482,9 @@ export async function fetchProductHuntFeed(
 // ============================================================================
 // 3. Indie Hackers（社区营收实战热帖 + Build Board Stripe 验证新品榜）
 // ============================================================================
+const UPSTREAM_CHALLENGE_MD_RE =
+  /Warning:\s*Target URL returned error 403|Performing security verification|^Title:\s*Just a moment\.\.\./im;
+
 export async function fetchIndieHackers(
   limit = 3,
   excludeUrls?: Set<string>
@@ -1449,97 +1507,113 @@ export async function fetchIndieHackers(
     ]);
 
     const candidates: Array<RawFetchedItem & { rank: number; needBodyFetch?: boolean }> = [];
+    let blockedByChallenge = false;
 
     // 3a. 解析首页顶部实时社区热帖与 Featured 当日快讯（截断底部常青分类归档区）
     if (homeRes && homeRes.ok) {
       const md = await homeRes.text();
-      // 仅取首页前 18 个实时流条目，避开页面底部数月前的 /post/tech 等静态归档块
-      const postBlocks = md.split(/^###\s+/m).slice(1, 19);
-      addScannedCount(postBlocks.length);
+      if (UPSTREAM_CHALLENGE_MD_RE.test(md)) {
+        blockedByChallenge = true;
+      } else {
+        // 仅取首页前 18 个实时流条目，避开页面底部数月前的 /post/tech 等静态归档块
+        const postBlocks = md.split(/^###\s+/m).slice(1, 19);
+        addScannedCount(postBlocks.length);
 
-      for (const block of postBlocks) {
-        const headerMatch = block.match(
-          /^\[([^\]]+)\]\((https:\/\/www\.indiehackers\.com\/(?:post|product)\/[^\s\)]+)\)/
-        );
-        if (!headerMatch) continue;
-        const rawTitle = headerMatch[1].trim();
-        const rawUrl = headerMatch[2].split("#")[0];
-        if (excludeUrls?.has(rawUrl)) continue;
-        // 跳过旧版静态专栏路径
-        if (/\/post\/(tech|lifestyle|creators|ai)\//i.test(rawUrl)) continue;
+        for (const block of postBlocks) {
+          const headerMatch = block.match(
+            /^\[([^\]]+)\]\((https:\/\/www\.indiehackers\.com\/(?:post|product)\/[^\s\)]+)\)/
+          );
+          if (!headerMatch) continue;
+          const rawTitle = headerMatch[1].trim();
+          const rawUrl = headerMatch[2].split("#")[0];
+          if (excludeUrls?.has(rawUrl)) continue;
+          // 跳过旧版静态专栏路径
+          if (/\/post\/(tech|lifestyle|creators|ai)\//i.test(rawUrl)) continue;
 
-        const upvotes = Number(block.match(/\[(\d+)\s+upvotes?\]/i)?.[1] ?? "0");
-        const comments = Number(block.match(/\[(\d+)\s+comments?\]/i)?.[1] ?? "0");
-        const hasMoneySignal =
-          /\$\d|mrr|arr|revenue|customers?|paying|launch|pricing|saas|profit/i.test(rawTitle);
+          const upvotes = Number(block.match(/\[(\d+)\s+upvotes?\]/i)?.[1] ?? "0");
+          const comments = Number(block.match(/\[(\d+)\s+comments?\]/i)?.[1] ?? "0");
+          const hasMoneySignal =
+            /\$\d|mrr|arr|revenue|customers?|paying|launch|pricing|saas|profit/i.test(rawTitle);
 
-        const isNumbersNews = rawUrl.includes("/post/numbers/") || rawUrl.includes("/post/takes/");
-        const rank =
-          upvotes * 2 +
-          comments * 0.8 +
-          (hasMoneySignal ? 25 : 0) +
-          (isNumbersNews ? 12 : 0);
+          const isNumbersNews = rawUrl.includes("/post/numbers/") || rawUrl.includes("/post/takes/");
+          const rank =
+            upvotes * 2 +
+            comments * 0.8 +
+            (hasMoneySignal ? 25 : 0) +
+            (isNumbersNews ? 12 : 0);
 
-        candidates.push({
-          title: rawTitle,
-          summary: rawTitle,
-          url: rawUrl,
-          sourcePlatform: "indiehackers",
-          sourceSublabel: isNumbersNews ? "IH 营收快讯" : "IH 实战热帖",
-          rawMetric:
-            comments > 0
-              ? `▲ ${upvotes} · 💬 ${comments} IH`
-              : `▲ ${upvotes} IH 热度`,
-          publishedAt: new Date().toISOString(),
-          rank,
-          needBodyFetch: true,
-        });
+          candidates.push({
+            title: rawTitle,
+            summary: rawTitle,
+            url: rawUrl,
+            sourcePlatform: "indiehackers",
+            sourceSublabel: isNumbersNews ? "IH 营收快讯" : "IH 实战热帖",
+            rawMetric:
+              comments > 0
+                ? `▲ ${upvotes} · 💬 ${comments} IH`
+                : `▲ ${upvotes} IH 热度`,
+            publishedAt: new Date().toISOString(),
+            rank,
+            needBodyFetch: true,
+          });
+        }
       }
     }
 
     // 3b. 解析 The Build Board 新品与里程碑更新
     if (productsRes && productsRes.ok) {
       const md = await productsRes.text();
-      const lineRegex =
-        /\[\]\((https:\/\/www\.indiehackers\.com\/product\/[^\s\)]+)\)\d+\s+!\[[^\]]*\]\([^\)]+\)\*\*([^*]+)\*\*(?:\[\]\((https?:\/\/[^\s\)]+)[^\)]*\))?([^\n]+?)\[(\d+)\]\([^\)]*"Upvote"\)/g;
-      const matches = [...md.matchAll(lineRegex)];
-      addScannedCount(matches.length);
+      if (UPSTREAM_CHALLENGE_MD_RE.test(md)) {
+        blockedByChallenge = true;
+      } else {
+        const lineRegex =
+          /\[\]\((https:\/\/www\.indiehackers\.com\/product\/[^\s\)]+)\)\d+\s+!\[[^\]]*\]\([^\)]+\)\*\*([^*]+)\*\*(?:\[\]\((https?:\/\/[^\s\)]+)[^\)]*\))?([^\n]+?)\[(\d+)\]\([^\)]*"Upvote"\)/g;
+        const matches = [...md.matchAll(lineRegex)];
+        addScannedCount(matches.length);
 
-      for (const m of matches) {
-        const productUrl = m[1].split("#")[0];
-        if (excludeUrls?.has(productUrl)) continue;
-        const productName = m[2].trim();
-        const externalSiteRaw = m[3]?.trim();
-        const externalSiteUrl =
-          externalSiteRaw &&
-          isSafePublicHttpUrl(externalSiteRaw) &&
-          !/indiehackers\.com/i.test(externalSiteRaw)
-            ? externalSiteRaw
-            : undefined;
-        const blurb = m[4].replace(/\s+/g, " ").trim();
-        const upvotes = Number(m[5] ?? "0");
-        const revenueMatch = blurb.match(
-          /(\$\s?[\d,.]+[kKmM]?|\d+\s?k\s?€|\d+\+?\s+paying customers)/i
-        );
+        for (const m of matches) {
+          const productUrl = m[1].split("#")[0];
+          if (excludeUrls?.has(productUrl)) continue;
+          const productName = m[2].trim();
+          const externalSiteRaw = m[3]?.trim();
+          const externalSiteUrl =
+            externalSiteRaw &&
+            isSafePublicHttpUrl(externalSiteRaw) &&
+            !/indiehackers\.com/i.test(externalSiteRaw)
+              ? externalSiteRaw
+              : undefined;
+          const blurb = m[4].replace(/\s+/g, " ").trim();
+          const upvotes = Number(m[5] ?? "0");
+          const revenueMatch = blurb.match(
+            /(\$\s?[\d,.]+[kKmM]?|\d+\s?k\s?€|\d+\+?\s+paying customers)/i
+          );
 
-        candidates.push({
-          title: `${productName}: ${truncateAtWordBoundary(blurb, 220)}`,
-          summary: `${productName} — ${blurb}`.slice(0, 480),
-          url: productUrl,
-          sourcePlatform: "indiehackers",
-          sourceSublabel: "IH Build Board",
-          rawMetric: revenueMatch
-            ? `${revenueMatch[1]} · ▲ ${upvotes}`
-            : `IH 新品榜 · ▲ ${upvotes}`,
-          publishedAt: new Date().toISOString(),
-          launchMeta: {
-            ...(externalSiteUrl ? { productUrl: externalSiteUrl } : {}),
-            discussionUrl: productUrl,
-          },
-          rank: upvotes * 3 + (revenueMatch ? 35 : 10),
-          needBodyFetch: false,
-        });
+          candidates.push({
+            title: `${productName}: ${truncateAtWordBoundary(blurb, 220)}`,
+            summary: `${productName} — ${blurb}`.slice(0, 480),
+            url: productUrl,
+            sourcePlatform: "indiehackers",
+            sourceSublabel: "IH Build Board",
+            rawMetric: revenueMatch
+              ? `${revenueMatch[1]} · ▲ ${upvotes}`
+              : `IH 新品榜 · ▲ ${upvotes}`,
+            publishedAt: new Date().toISOString(),
+            launchMeta: {
+              ...(externalSiteUrl ? { productUrl: externalSiteUrl } : {}),
+              discussionUrl: productUrl,
+            },
+            rank: upvotes * 3 + (revenueMatch ? 35 : 10),
+            needBodyFetch: false,
+          });
+        }
       }
+    }
+
+    if (candidates.length === 0 && blockedByChallenge) {
+      console.warn(
+        "[Collector] Indie Hackers gated by upstream anti-bot verification (403 challenge); skipping cleanly."
+      );
+      return [];
     }
 
     const picked = candidates.sort((a, b) => b.rank - a.rank).slice(0, limit + 3);
@@ -1608,7 +1682,7 @@ export async function fetchIndieHackers(
 // 4. Acquire.com（最新待售盈利 SaaS / AI / App 挂牌：真实 ARR、TTM 营收与利润）
 // ============================================================================
 const ACQUIRE_TECH_SLUG =
-  /(saas|ai|app|plugin|shopify|wordpress|chrome|extension|software|platform|micro|api|tool|automation|analytics|crm|portal|studio|directory)/i;
+  /(saas|ai|app|plugin|shopify|wordpress|chrome|extension|software|platform|micro|api|tool|automation|analytics|crm|portal|studio|directory|newsletter|b2b|agent|bot|cloud|data|seo|marketing|video|mobile|ios|android|billing|invoice|subscription|marketplace|tracker|generator|assistant)/i;
 const ACQUIRE_EXCLUDE_SLUG =
   /(hemp|cannabis|realtors-doing|trucking|cleaning-company|landscaping)/i;
 
@@ -1770,6 +1844,7 @@ export async function fetchAcquireListings(
 export const DEFAULT_REDDIT_SUBREDDITS = [
   "SaaS",
   "microsaas",
+  "EntrepreneurRideAlong",
   "SomebodyMakeThis",
   "shopify",
   "smallbusiness",
@@ -1908,75 +1983,80 @@ export async function fetchRedditSubreddits(
       if (tokenRes.ok) {
         const tokenData = (await tokenRes.json()) as { access_token?: string };
         if (tokenData.access_token) {
-          const oauthBuckets: Array<Array<RawFetchedItem & { rank: number }>> = [];
-          for (const sub of subreddits) {
-            const subLower = sub.toLowerCase();
-            const isPainSub = REDDIT_PAIN_SUBS.has(subLower);
-            const subRes = await fetchWithTimeout(
-              `https://oauth.reddit.com/r/${sub}/top?t=day&limit=${Math.max(12, perSub * 5)}`,
-              {
-                headers: {
-                  Authorization: `Bearer ${tokenData.access_token}`,
-                  "User-Agent": "nodejs:com.aifounderradar.collector:v0.3",
+          const minCreatedUtc = Math.floor(Date.now() / 1000) - 7 * 24 * 3600;
+          const oauthBuckets = await mapWithConcurrency(
+            subreddits,
+            4,
+            async (sub): Promise<Array<RawFetchedItem & { rank: number }>> => {
+              const subLower = sub.toLowerCase();
+              const isPainSub = REDDIT_PAIN_SUBS.has(subLower);
+              const subRes = await fetchWithTimeout(
+                `https://oauth.reddit.com/r/${sub}/top?t=week&limit=${Math.max(18, perSub * 6)}`,
+                {
+                  headers: {
+                    Authorization: `Bearer ${tokenData.access_token}`,
+                    "User-Agent": "nodejs:com.aifounderradar.collector:v0.3",
+                  },
                 },
-              },
-              8000
-            );
-            if (!subRes.ok) continue;
-            const listing = (await subRes.json()) as {
-              data?: {
-                children?: Array<{
-                  data: {
-                    title: string;
-                    selftext?: string;
-                    permalink: string;
-                    ups?: number;
-                    num_comments?: number;
-                    created_utc?: number;
-                  };
-                }>;
+                8000
+              ).catch(() => null);
+              if (!subRes || !subRes.ok) return [];
+              const listing = (await subRes.json()) as {
+                data?: {
+                  children?: Array<{
+                    data: {
+                      title: string;
+                      selftext?: string;
+                      permalink: string;
+                      ups?: number;
+                      num_comments?: number;
+                      created_utc?: number;
+                    };
+                  }>;
+                };
               };
-            };
-            const children = listing.data?.children ?? [];
-            addScannedCount(children.length);
-            const bucket: Array<RawFetchedItem & { rank: number }> = [];
-            for (const c of children) {
-              const d = c.data;
-              if (!d.title) continue;
-              const url = `https://www.reddit.com${d.permalink}`;
-              if (!isSafePublicHttpUrl(url) || excludeUrls?.has(url)) continue;
-              const bodyText = d.selftext ? decodeXmlEntities(d.selftext) : "";
-              const fullBlob = `${d.title} ${bodyText}`;
-              if (REDDIT_JUNK_PATTERN.test(fullBlob)) continue;
-              if (!passesSubredditRelevanceGate(subLower, d.title, fullBlob)) {
-                continue;
+              const children = listing.data?.children ?? [];
+              addScannedCount(children.length);
+              const bucket: Array<RawFetchedItem & { rank: number }> = [];
+              for (const c of children) {
+                const d = c.data;
+                if (!d.title) continue;
+                if (d.created_utc && d.created_utc < minCreatedUtc) continue;
+                const url = `https://www.reddit.com${d.permalink}`;
+                if (!isSafePublicHttpUrl(url) || excludeUrls?.has(url)) continue;
+                const bodyText = d.selftext ? decodeXmlEntities(d.selftext) : "";
+                const fullBlob = `${d.title} ${bodyText}`;
+                if (REDDIT_JUNK_PATTERN.test(fullBlob)) continue;
+                if (!passesSubredditRelevanceGate(subLower, d.title, fullBlob)) {
+                  continue;
+                }
+
+                const ups = d.ups ?? 0;
+                const cmts = d.num_comments ?? 0;
+                const rank =
+                  computeRedditSignalBoost(subLower, fullBlob) +
+                  ups * 2.5 +
+                  cmts * 1.2;
+
+                bucket.push({
+                  title: decodeXmlEntities(d.title),
+                  summary: (bodyText || decodeXmlEntities(d.title)).slice(0, 500),
+                  url,
+                  sourcePlatform: "reddit",
+                  sourceSublabel: `r/${sub}`,
+                  rawMetric: isPainSub
+                    ? `💬 ${cmts} 讨论 · ▲ ${ups}`
+                    : `▲ ${ups} · 💬 ${cmts}`,
+                  publishedAt: d.created_utc
+                    ? new Date(d.created_utc * 1000).toISOString()
+                    : new Date().toISOString(),
+                  rank,
+                });
               }
-
-              const ups = d.ups ?? 0;
-              const cmts = d.num_comments ?? 0;
-              const rank =
-                computeRedditSignalBoost(subLower, fullBlob) +
-                ups * 2.5 +
-                cmts * 1.2;
-
-              bucket.push({
-                title: decodeXmlEntities(d.title),
-                summary: (bodyText || decodeXmlEntities(d.title)).slice(0, 500),
-                url,
-                sourcePlatform: "reddit",
-                sourceSublabel: `r/${sub}`,
-                rawMetric: isPainSub
-                  ? `💬 ${cmts} 讨论 · ▲ ${ups}`
-                  : `▲ ${ups} · 💬 ${cmts}`,
-                publishedAt: d.created_utc
-                  ? new Date(d.created_utc * 1000).toISOString()
-                  : new Date().toISOString(),
-                rank,
-              });
+              bucket.sort((a, b) => b.rank - a.rank);
+              return bucket.slice(0, perSub);
             }
-            bucket.sort((a, b) => b.rank - a.rank);
-            oauthBuckets.push(bucket.slice(0, perSub));
-          }
+          );
           const oauthMerged = mergeSubredditBuckets(oauthBuckets, maxTotal);
           if (oauthMerged.length > 0) return oauthMerged;
         }
@@ -1998,14 +2078,38 @@ export async function fetchRedditSubreddits(
         const subLower = sub.toLowerCase();
         const isPainSub = REDDIT_PAIN_SUBS.has(subLower);
         const afterSec = nowSec - ARCTIC_SHIFT_LOOKBACK_HOURS * 3600;
-        const apiUrl = `https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=${encodeURIComponent(
+        const queryStr = `subreddit=${encodeURIComponent(
           sub
         )}&after=${afterSec}&sort=desc&limit=100`;
-        let res = await fetchWithTimeout(apiUrl, {}, 16000).catch(() => null);
-        if (!res || !res.ok) {
-          res = await fetchWithTimeout(apiUrl, {}, 16000);
+        const apiUrl = `https://arctic-shift.photon-reddit.com/api/posts/search?${queryStr}`;
+        let res = await fetchWithTimeout(
+          apiUrl,
+          { redirect: "manual" },
+          14000
+        ).catch(() => null);
+        // Fail fast or probe trailing-slash endpoint once when Arctic Shift nginx enters a 301 self-redirect loop
+        if (res && res.status >= 300 && res.status < 400) {
+          const loc = res.headers.get("location") ?? "";
+          await res.body?.cancel().catch(() => undefined);
+          const slashUrl = `https://arctic-shift.photon-reddit.com/api/posts/search/?${queryStr}`;
+          const nextUrl =
+            loc && loc !== apiUrl && isSafePublicHttpUrl(loc) ? loc : slashUrl;
+          res = await fetchWithTimeout(
+            nextUrl,
+            { redirect: "manual" },
+            10000
+          ).catch(() => null);
+        } else if (!res) {
+          res = await fetchWithTimeout(
+            apiUrl,
+            { redirect: "manual" },
+            12000
+          ).catch(() => null);
         }
-        if (!res.ok) return [];
+        if (!res || !res.ok) {
+          await res?.body?.cancel().catch(() => undefined);
+          return [];
+        }
 
         const payload = (await res.json()) as {
           data?: Array<{

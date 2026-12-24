@@ -1184,7 +1184,10 @@ async function main() {
     githubItems,
     redditItems,
   ] = await Promise.all([
-    fetchProductHuntFeed(quotas.producthunt, syncPlan.collectorExcludeUrls),
+    fetchProductHuntFeed(quotas.producthunt, syncPlan.collectorExcludeUrls, {
+      topRankWindow: 18,
+      prioritizeCommercial: true,
+    }),
     fetchHackerNewsShowHN(quotas.showHn, syncPlan.collectorExcludeUrls),
     fetchHackerNewsAskHN(quotas.askHn, syncPlan.collectorExcludeUrls),
     fetchIndieHackers(quotas.indiehackers, syncPlan.collectorExcludeUrls),
@@ -1213,16 +1216,18 @@ async function main() {
     ),
   ]);
 
+  // Order streams by verified user click ROI so high-conviction revenue & buyer pain-point
+  // signals (Acquire 3.59x, TrustMRR 2.00x, Reddit/AppStore) always lead round-robin interleaving.
   const rawStreams = [
-    trustItems,
-    appStoreItems,
-    phItems,
-    hnItems,
-    askHnItems,
-    ihItems,
     acquireOrEmpty(acqItems),
-    githubItems,
+    trustItems,
     redditItems,
+    appStoreItems,
+    ihItems,
+    askHnItems,
+    phItems,
+    githubItems,
+    hnItems,
   ];
   const totalMatchedCount = rawStreams.reduce((acc, s) => acc + s.length, 0);
   const rawScannedTotal = Math.max(

@@ -221,32 +221,32 @@ export interface SyncCollectorQuotas {
 }
 
 export const PRIMARY_SYNC_QUOTAS: Readonly<SyncCollectorQuotas> = {
-  producthunt: 15,
-  showHn: 10,
+  producthunt: 8,
+  showHn: 4,
   askHn: 4,
-  indiehackers: 6,
-  acquire: 6,
-  trustmrr: 8,
+  indiehackers: 4,
+  acquire: 12,
+  trustmrr: 14,
   appstore: 10,
-  githubTrending: 7,
-  githubBreakout: 3,
-  redditPerSub: 2,
-  redditTotal: 8,
+  githubTrending: 5,
+  githubBreakout: 2,
+  redditPerSub: 3,
+  redditTotal: 14,
   interleaveMax: 80,
 };
 
 export const SUPPLEMENT_SYNC_QUOTAS: Readonly<SyncCollectorQuotas> = {
-  producthunt: 5,
-  showHn: 4,
+  producthunt: 3,
+  showHn: 2,
   askHn: 2,
   indiehackers: 2,
-  acquire: 2,
-  trustmrr: 3,
+  acquire: 4,
+  trustmrr: 5,
   appstore: 0,
-  githubTrending: 3,
+  githubTrending: 2,
   githubBreakout: 1,
-  redditPerSub: 1,
-  redditTotal: 4,
+  redditPerSub: 2,
+  redditTotal: 6,
   interleaveMax: 36,
 };
 
@@ -282,6 +282,9 @@ export function buildIncrementalSyncPlan(params: {
   let todayAppStoreCount = 0;
   let todayPhCount = 0;
   let todayHnCount = 0;
+  let todayAcquireCount = 0;
+  let todayTrustMrrCount = 0;
+  let todayRedditCount = 0;
 
   for (const row of params.todayRows) {
     if (row.sourceUrl) {
@@ -293,6 +296,12 @@ export function buildIncrementalSyncPlan(params: {
       todayPhCount += 1;
     } else if (row.sourcePlatform === "hackernews") {
       todayHnCount += 1;
+    } else if (row.sourcePlatform === "acquire") {
+      todayAcquireCount += 1;
+    } else if (row.sourcePlatform === "trustmrr") {
+      todayTrustMrrCount += 1;
+    } else if (row.sourcePlatform === "reddit") {
+      todayRedditCount += 1;
     }
   }
 
@@ -306,17 +315,29 @@ export function buildIncrementalSyncPlan(params: {
     ? {
         ...SUPPLEMENT_SYNC_QUOTAS,
         producthunt:
-          todayPhCount < 10
-            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.producthunt, 12 - todayPhCount)
+          todayPhCount < 6
+            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.producthunt, 7 - todayPhCount)
             : SUPPLEMENT_SYNC_QUOTAS.producthunt,
         showHn:
-          todayHnCount < 10
-            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.showHn, 10 - todayHnCount)
+          todayHnCount < 4
+            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.showHn, 5 - todayHnCount)
             : SUPPLEMENT_SYNC_QUOTAS.showHn,
+        acquire:
+          todayAcquireCount < 6
+            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.acquire, 8 - todayAcquireCount)
+            : SUPPLEMENT_SYNC_QUOTAS.acquire,
+        trustmrr:
+          todayTrustMrrCount < 8
+            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.trustmrr, 10 - todayTrustMrrCount)
+            : SUPPLEMENT_SYNC_QUOTAS.trustmrr,
+        redditTotal:
+          todayRedditCount < 6
+            ? Math.max(SUPPLEMENT_SYNC_QUOTAS.redditTotal, 10 - todayRedditCount)
+            : SUPPLEMENT_SYNC_QUOTAS.redditTotal,
         appstore: appStoreLimit,
         interleaveMax: Math.max(
           SUPPLEMENT_SYNC_QUOTAS.interleaveMax,
-          appStoreLimit + 36
+          appStoreLimit + 40
         ),
       }
     : {

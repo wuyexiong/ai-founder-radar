@@ -551,7 +551,7 @@ export async function refreshCorpusRuntimeSnapshot(
     const sub8DossierRes = await d1.query<{ date_key: string; score: number }>(
       `SELECT s.date_key, s.score
        FROM signal_dossiers d
-       JOIN signal_items s ON s.id = d.signal_id
+       CROSS JOIN signal_items s ON s.id = d.signal_id
        WHERE s.score < 8.0 AND s.seo_slug != ''`
     );
     if (sub8DossierRes.results.length > 0) {
