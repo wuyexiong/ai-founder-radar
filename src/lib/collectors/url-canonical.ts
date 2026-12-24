@@ -307,6 +307,35 @@ export function canonicalizeUrl(rawUrl: string | null | undefined): string {
 }
 
 /**
+ * Extracts Apple's canonical numeric App Store track ID (5–15 digits) from an
+ * `apps.apple.com` / `itunes.apple.com` URL (with optional query or `#milestone-*`
+ * fragment) or a raw numeric `im:id` string.
+ */
+export function extractAppStoreTrackId(
+  rawUrlOrId: string | null | undefined
+): string | null {
+  if (!rawUrlOrId || typeof rawUrlOrId !== "string") return null;
+  const trimmed = rawUrlOrId.trim();
+  if (!trimmed) return null;
+  if (/^\d{5,15}$/.test(trimmed)) return trimmed;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    const host = normalizeHostname(parsed.hostname);
+    if (host !== "apps.apple.com" && host !== "itunes.apple.com") {
+      return null;
+    }
+    const idMatch = parsed.pathname.match(/\/id(\d{5,15})(?:\/|$)/i);
+    return idMatch?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Extracts a canonical product identity key from a single URL, strictly distinguishing
  * standalone product domains from community/aggregator/multi-tenant hosts so unrelated
  * products hosted on the same platform never collide.
@@ -354,9 +383,9 @@ export function extractProductKeyFromUrl(
 
   // 2. Apple App Store identity: `appstore:id<digits>` (unifies US/JP regional URLs for same app)
   if (host === "apps.apple.com" || host === "itunes.apple.com") {
-    const idMatch = parsed.pathname.match(/\/id(\d{5,15})(?:\/|$)/i);
-    if (idMatch?.[1]) {
-      return `appstore:id${idMatch[1]}`;
+    const trackId = extractAppStoreTrackId(canonical);
+    if (trackId) {
+      return `appstore:id${trackId}`;
     }
     return `url:${canonical}`;
   }

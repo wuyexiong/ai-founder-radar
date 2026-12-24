@@ -33,6 +33,7 @@ import {
 } from "../src/lib/collectors/sources";
 import {
   canonicalizeUrl,
+  extractAppStoreTrackId,
   MILESTONE_ELIGIBLE_PLATFORMS,
   resolveCandidatesWithHistory,
   type HistoricalSignalMatch,
@@ -1024,6 +1025,7 @@ async function main() {
 
   const historicalUrls = new Set<string>();
   const recentWindowHistory: HistoricalSignalMatch[] = [];
+  const olderAppStoreHistory: HistoricalSignalMatch[] = [];
   const todayExistingByUrl = new Map<string, SignalItem>();
   const todayExistingMatches: HistoricalSignalMatch[] = [];
   let existingTodayStat: D1DailyStatRow | undefined;
@@ -1033,35 +1035,57 @@ async function main() {
       const thirtyDaysAgoDateKey = getShanghaiDateKey(
         new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
       );
-      const [recentUrlRes, todayRowsRes, todayStatRow] = await Promise.all([
-        d1.query<{
-          id: string;
-          date_key: string;
-          source_platform: string;
-          source_sublabel: string;
-          source_url: string;
-          metrics_badge: string;
-          score: number;
-          product_url: string | null;
-        }>(
-          `SELECT
-             id, date_key, source_platform, source_sublabel, source_url,
-             metrics_badge, score,
-             json_extract(translations_json, '$._meta.productUrl') AS product_url
-           FROM signal_items
-           WHERE date_key >= ?1
-           ORDER BY date_key DESC, score DESC`,
-          [thirtyDaysAgoDateKey]
-        ),
-        d1.query<D1SignalRow>(
-          `SELECT * FROM signal_items WHERE date_key = ?1`,
-          [today]
-        ),
-        d1.first<D1DailyStatRow>(
-          `SELECT * FROM daily_stats WHERE date_key = ?1 LIMIT 1`,
-          [today]
-        ),
-      ]);
+      const [recentUrlRes, olderAppStoreRes, todayRowsRes, todayStatRow] =
+        await Promise.all([
+          d1.query<{
+            id: string;
+            date_key: string;
+            source_platform: string;
+            source_sublabel: string;
+            source_url: string;
+            metrics_badge: string;
+            score: number;
+            product_url: string | null;
+          }>(
+            `SELECT
+               id, date_key, source_platform, source_sublabel, source_url,
+               metrics_badge, score,
+               json_extract(translations_json, '$._meta.productUrl') AS product_url
+             FROM signal_items
+             WHERE date_key > ?1
+             ORDER BY date_key DESC, score DESC`,
+            [thirtyDaysAgoDateKey]
+          ),
+          // Indexed lookup (`signal_items_platform_date_score_idx`) for >= 30d App Store
+          // baselines so sticky non-milestone apps don't consume the 10-slot chart quota
+          // and cross-region / renamed-slug >= 30d apps stay deduplicated by Apple track ID.
+          d1.query<{
+            id: string;
+            date_key: string;
+            source_platform: string;
+            source_sublabel: string;
+            source_url: string;
+            metrics_badge: string;
+            score: number;
+          }>(
+            `SELECT
+               id, date_key, source_platform, source_sublabel, source_url,
+               metrics_badge, score
+             FROM signal_items
+             WHERE source_platform = 'appstore' AND date_key <= ?1
+             ORDER BY date_key DESC
+             LIMIT 1000`,
+            [thirtyDaysAgoDateKey]
+          ),
+          d1.query<D1SignalRow>(
+            `SELECT * FROM signal_items WHERE date_key = ?1`,
+            [today]
+          ),
+          d1.first<D1DailyStatRow>(
+            `SELECT * FROM daily_stats WHERE date_key = ?1 LIMIT 1`,
+            [today]
+          ),
+        ]);
 
       existingTodayStat = todayStatRow ?? undefined;
 
@@ -1070,6 +1094,11 @@ async function main() {
           historicalUrls.add(row.source_url);
           const canon = canonicalizeUrl(row.source_url);
           if (canon) historicalUrls.add(canon);
+          // If a recent non-AppStore signal (e.g., PH/HN) linked directly to an App Store app,
+          // include its App Store URL so the chart collector avoids re-picking the same App ID.
+          if (row.product_url && extractAppStoreTrackId(row.product_url)) {
+            historicalUrls.add(row.product_url);
+          }
           recentWindowHistory.push({
             id: row.id,
             dateKey: row.date_key,
@@ -1081,6 +1110,20 @@ async function main() {
             score: Number(row.score),
           });
         }
+      }
+
+      for (const row of olderAppStoreRes.results) {
+        if (row.date_key === today) continue;
+        olderAppStoreHistory.push({
+          id: row.id,
+          dateKey: row.date_key,
+          sourcePlatform: row.source_platform as SourcePlatform,
+          sourceSublabel: row.source_sublabel,
+          sourceUrl: row.source_url,
+          productUrl: null,
+          metricsBadge: row.metrics_badge,
+          score: Number(row.score),
+        });
       }
 
       for (const row of todayRowsRes.results) {
@@ -1150,7 +1193,11 @@ async function main() {
     quotas.appstore > 0
       ? fetchAppStoreTopGrossing(
           quotas.appstore,
-          syncPlan.collectorExcludeUrls
+          syncPlan.collectorExcludeUrls,
+          {
+            olderHistoricalMatches: olderAppStoreHistory,
+            todayDateKey: today,
+          }
         )
       : Promise.resolve([]),
     fetchGitHubTrending(
@@ -1207,7 +1254,9 @@ async function main() {
   );
 
   const deduped = interleaveCandidateStreams(rawStreams, quotas.interleaveMax);
-  const olderHistoricalMatches: HistoricalSignalMatch[] = [];
+  const olderHistoricalMatches: HistoricalSignalMatch[] = [
+    ...olderAppStoreHistory,
+  ];
 
   if (d1 && deduped.length > 0) {
     type OlderMatchRow = {
@@ -1247,7 +1296,11 @@ async function main() {
       }
     }
 
-    const seenHistoricalIds = new Set<string>();
+    const seenHistoricalIds = new Set<string>(
+      olderAppStoreHistory
+        .map((m) => m.id)
+        .filter((id): id is string => Boolean(id))
+    );
     const pushOlderRow = (row: OlderMatchRow) => {
       if (row.date_key === today || seenHistoricalIds.has(row.id)) return;
       seenHistoricalIds.add(row.id);

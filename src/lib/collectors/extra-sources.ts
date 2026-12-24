@@ -5,6 +5,11 @@ import {
   type GitHubStats,
   type RawFetchedItem,
 } from "@/lib/collectors/sources";
+import {
+  evaluateGrowthMilestoneReentry,
+  extractAppStoreTrackId,
+  type HistoricalSignalMatch,
+} from "@/lib/collectors/url-canonical";
 import { truncateAtWordBoundary } from "@/lib/utils";
 
 const USER_AGENT =
@@ -649,17 +654,57 @@ interface ItunesRssEntry {
   "im:releaseDate"?: { label?: string };
 }
 
+export interface AppStoreFetchOptions {
+  /**
+   * Optional >= 30-day historical App Store records. When supplied, previously-seen
+   * apps that do NOT qualify for a 30+ day Growth Milestone rank jump are filtered
+   * out before occupying `limit` slots, while breakout rank jumps are preserved so
+   * `resolveCandidatesWithHistory` can admit them as `#milestone-*` entries.
+   */
+  olderHistoricalMatches?: readonly HistoricalSignalMatch[];
+  todayDateKey?: string;
+}
+
 export async function fetchAppStoreTopGrossing(
   limit = 10,
-  excludeUrls?: Set<string>
+  excludeUrls?: Set<string>,
+  options?: AppStoreFetchOptions
 ): Promise<RawFetchedItem[]> {
   type AppStoreCandidate = RawFetchedItem & {
     score: number;
     bundleId: string;
+    trackId: string | null;
     chartKey: string;
   };
   const usCandidates: AppStoreCandidate[] = [];
   const jpCandidates: AppStoreCandidate[] = [];
+
+  // Pre-index Apple numeric App IDs from `excludeUrls` so cross-region (/us/ vs /jp/)
+  // and renamed-slug variants of recently-ingested apps are filtered BEFORE eating quota.
+  const excludedAppIds = new Set<string>();
+  if (excludeUrls) {
+    for (const excludedUrl of excludeUrls) {
+      const id = extractAppStoreTrackId(excludedUrl);
+      if (id) excludedAppIds.add(id);
+    }
+  }
+
+  // Keep latest >= 30d historical baseline per Apple numeric App ID for milestone pre-check
+  const olderLatestByAppId = new Map<string, HistoricalSignalMatch>();
+  if (options?.olderHistoricalMatches) {
+    for (const row of options.olderHistoricalMatches) {
+      const id =
+        extractAppStoreTrackId(row.sourceUrl) ??
+        extractAppStoreTrackId(row.productUrl);
+      if (!id) continue;
+      const prev = olderLatestByAppId.get(id);
+      if (!prev || row.dateKey > prev.dateKey) {
+        olderLatestByAppId.set(id, row);
+      }
+    }
+  }
+  const milestoneTodayDateKey =
+    options?.todayDateKey ?? new Date().toISOString().slice(0, 10);
 
   await Promise.all(
     APPSTORE_CHARTS.map(async (chart) => {
@@ -680,6 +725,9 @@ export async function fetchAppStoreTopGrossing(
           const artist = entry["im:artist"]?.label?.trim() ?? "";
           const rawSummary = entry.summary?.label ?? "";
           const rawLink = entry.id?.label?.split("?")[0] ?? "";
+          const trackId =
+            extractAppStoreTrackId(rawLink) ??
+            extractAppStoreTrackId(entry.id?.attributes?.["im:id"]);
           const bundleId =
             entry.id?.attributes?.["im:bundleId"] ??
             entry.id?.attributes?.["im:id"] ??
@@ -688,6 +736,7 @@ export async function fetchAppStoreTopGrossing(
 
           if (!appName || !rawLink || !isSafeHttpsUrl(rawLink)) return;
           if (excludeUrls?.has(rawLink)) return;
+          if (trackId && excludedAppIds.has(trackId)) return;
 
           if (
             BIG_TECH_PUBLISHER_PATTERN.test(artist) ||
@@ -746,8 +795,24 @@ export async function fetchAppStoreTopGrossing(
               : undefined,
             score: totalScore,
             bundleId,
+            trackId,
             chartKey: `${chart.country}:${chart.genreId}`,
           };
+
+          // Skip >= 30d previously-ingested apps unless they qualify for a Growth Milestone rank jump
+          if (trackId) {
+            const olderMatch = olderLatestByAppId.get(trackId);
+            if (olderMatch) {
+              const milestone = evaluateGrowthMilestoneReentry({
+                candidate,
+                previous: olderMatch,
+                todayDateKey: milestoneTodayDateKey,
+              });
+              if (!milestone.eligible) {
+                return;
+              }
+            }
+          }
 
           if (chart.country === "us") {
             usCandidates.push(candidate);
@@ -764,9 +829,10 @@ export async function fetchAppStoreTopGrossing(
   usCandidates.sort((a, b) => b.score - a.score);
   jpCandidates.sort((a, b) => b.score - a.score);
 
-  // 美区选 Top N/2 + 日区选 Top N/2（按 bundleId 跨区防重，第一轮限制单类目上限确保六大类目百花齐放，第二轮兜底补满）
+  // 美区选 Top N/2 + 日区选 Top N/2（按 bundleId 与 Apple 数字 trackId 双重跨区防重，第一轮限制单类目上限确保六大类目百花齐放，第二轮兜底补满）
   const selected: RawFetchedItem[] = [];
   const usedBundles = new Set<string>();
+  const usedTrackIds = new Set<string>();
   const chartPickedCounts = new Map<string, number>();
   const maxPerChartFirstPass = Math.max(1, Math.ceil(limit / 6));
   let qrPickedCount = 0;
@@ -775,6 +841,7 @@ export async function fetchAppStoreTopGrossing(
 
   const tryPick = (item: AppStoreCandidate, enforceChartCap: boolean) => {
     if (usedBundles.has(item.bundleId)) return false;
+    if (item.trackId && usedTrackIds.has(item.trackId)) return false;
     const currentChartCount = chartPickedCounts.get(item.chartKey) ?? 0;
     if (enforceChartCap && currentChartCount >= maxPerChartFirstPass) {
       return false;
@@ -793,8 +860,15 @@ export async function fetchAppStoreTopGrossing(
     if (isVpn) vpnPickedCount++;
 
     usedBundles.add(item.bundleId);
+    if (item.trackId) usedTrackIds.add(item.trackId);
     chartPickedCounts.set(item.chartKey, currentChartCount + 1);
-    const { score: _s, bundleId: _b, chartKey: _c, ...cleanItem } = item;
+    const {
+      score: _s,
+      bundleId: _b,
+      trackId: _t,
+      chartKey: _c,
+      ...cleanItem
+    } = item;
     selected.push(cleanItem);
     return true;
   };

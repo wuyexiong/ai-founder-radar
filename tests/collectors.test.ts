@@ -26,6 +26,10 @@ import {
   resetScannedCandidatesCount,
 } from "../src/lib/collectors/sources";
 import {
+  resolveCandidatesWithHistory,
+  type HistoricalSignalMatch,
+} from "../src/lib/collectors/url-canonical";
+import {
   installFetchMock,
   jsonResponse,
   resetOfflineTestGuard,
@@ -1390,6 +1394,340 @@ describe("Collectors & Jina Throttling Pool", () => {
         assert.ok(sublabels.some((s) => s.startsWith("日区健康畅销")));
         assert.ok(sublabels.some((s) => s.startsWith("日区教育畅销")));
         assert.ok(sublabels.some((s) => s.startsWith("日区商务畅销")));
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("excludes recent cross-region & renamed-slug duplicates by Apple track ID before consuming quota and deduplicates same-run entries without bundleId", async () => {
+      const recentIso = new Date(Date.now() - 20 * 86400 * 1000).toISOString();
+      const makeEntry = (
+        trackId: string,
+        slug: string,
+        name: string,
+        artist: string,
+        country: "us" | "jp",
+        bundleId?: string
+      ) => ({
+        "im:name": { label: name },
+        "im:artist": { label: artist },
+        summary: { label: "Weekly & annual subscription AI assistant tool" },
+        id: {
+          label: `https://apps.apple.com/${country}/app/${slug}/id${trackId}?uo=2`,
+          attributes: {
+            "im:id": trackId,
+            ...(bundleId ? { "im:bundleId": bundleId } : {}),
+          },
+        },
+        "im:releaseDate": { label: recentIso },
+      });
+
+      // Mirror the exact 5 failure patterns from 2026-12-21:
+      // 1) US renamed slug, 2) JP->US cross-region, 3) JP renamed slug,
+      // 4) US->JP cross-region, 5) US milestone URL -> JP cross-region
+      const excludeUrls = new Set<string>([
+        "https://apps.apple.com/us/app/lens-scan-identify-anything/id6560107458",
+        "https://apps.apple.com/jp/app/pollo-ai-video/id6740024098",
+        "https://apps.apple.com/jp/app/pulsewell-heart-rate-health/id6758427290",
+        "https://apps.apple.com/us/app/praktika-ai-language-tutor/id1624701477",
+        "https://apps.apple.com/us/app/kick-live-streaming/id6446202561#milestone-2026-12-04",
+      ]);
+
+      const recentHistory: HistoricalSignalMatch[] = [
+        {
+          id: "sig-hist-1",
+          dateKey: "2026-11-26",
+          sourcePlatform: "appstore",
+          sourceSublabel: "美区工具畅销 #41",
+          sourceUrl:
+            "https://apps.apple.com/us/app/lens-scan-identify-anything/id6560107458",
+        },
+        {
+          id: "sig-hist-2",
+          dateKey: "2026-12-02",
+          sourcePlatform: "appstore",
+          sourceSublabel: "日区摄影畅销 #17",
+          sourceUrl: "https://apps.apple.com/jp/app/pollo-ai-video/id6740024098",
+        },
+        {
+          id: "sig-hist-3",
+          dateKey: "2026-12-08",
+          sourcePlatform: "appstore",
+          sourceSublabel: "日区健康畅销 #50",
+          sourceUrl:
+            "https://apps.apple.com/jp/app/pulsewell-heart-rate-health/id6758427290",
+        },
+        {
+          id: "sig-hist-4",
+          dateKey: "2026-12-12",
+          sourcePlatform: "appstore",
+          sourceSublabel: "美区教育畅销 #31",
+          sourceUrl:
+            "https://apps.apple.com/us/app/praktika-ai-language-tutor/id1624701477",
+        },
+        {
+          id: "sig-hist-5",
+          dateKey: "2026-12-04",
+          sourcePlatform: "appstore",
+          sourceSublabel: "美区摄影畅销 #21",
+          sourceUrl:
+            "https://apps.apple.com/us/app/kick-live-streaming/id6446202561",
+        },
+      ];
+
+      const mock = installFetchMock((url) => {
+        const m = url.match(
+          /\/(us|jp)\/rss\/topgrossingapplications\/limit=60\/genre=(\d+)\/json/
+        );
+        assert.ok(m, `Unexpected AppStore URL: ${url}`);
+        const key = `${m[1]}:${m[2]}`;
+
+        if (key === "us:6002") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                // Renamed slug (same US region, same id6560107458) -> MUST skip
+                makeEntry(
+                  "6560107458",
+                  "scan-search-identify-anything",
+                  "Scan Search: Identify Anything",
+                  "EvenEdge",
+                  "us"
+                ),
+                // Cross-region duplicate (previously in JP, same id6740024098) -> MUST skip
+                makeEntry(
+                  "6740024098",
+                  "pollo-ai-video-image",
+                  "Pollo AI: AI Video & Image",
+                  "COCOSOFT",
+                  "us"
+                ),
+                // Brand new US app #1 (appears in JP too with different/missing bundleId)
+                makeEntry(
+                  "6800001001",
+                  "fresh-us-one",
+                  "FreshNote AI",
+                  "IndieOne",
+                  "us",
+                  "com.indie.fresh.us"
+                ),
+                // Brand new US app #2
+                makeEntry(
+                  "6800001002",
+                  "fresh-us-two",
+                  "PromptDeck Studio",
+                  "IndieTwo",
+                  "us",
+                  "com.indie.two"
+                ),
+              ],
+            },
+          });
+        }
+        if (key === "jp:6013") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                // Renamed slug in JP (id6758427290) -> MUST skip
+                makeEntry(
+                  "6758427290",
+                  "pulsewell-blood-sugar",
+                  "PulseWell: 血糖値トラッカー",
+                  "novaxhk",
+                  "jp"
+                ),
+                // Cross-region duplicate from US (id1624701477) -> MUST skip
+                makeEntry(
+                  "1624701477",
+                  "praktika-jp-tutor",
+                  "AI英会話アプリ Praktika",
+                  "Praktika.ai",
+                  "jp"
+                ),
+                // Cross-region duplicate from US milestone URL (id6446202561) -> MUST skip
+                makeEntry(
+                  "6446202561",
+                  "kick-live-jp",
+                  "Kick - ライブ配信",
+                  "Kick Streaming",
+                  "jp"
+                ),
+                // Same-run cross-region duplicate of FreshNote AI (same trackId 6800001001, different bundleId!) -> MUST skip
+                makeEntry(
+                  "6800001001",
+                  "fresh-jp-dup",
+                  "FreshNote AI 日本語版",
+                  "IndieOne",
+                  "jp",
+                  "com.indie.fresh.jp"
+                ),
+                // Brand new JP app #1
+                makeEntry(
+                  "6800002001",
+                  "fresh-jp-one",
+                  "AI単語帳 Master",
+                  "Tokyo Indie",
+                  "jp",
+                  "jp.indie.one"
+                ),
+                // Brand new JP app #2
+                makeEntry(
+                  "6800002002",
+                  "fresh-jp-two",
+                  "レシート整理 AI",
+                  "Osaka Indie",
+                  "jp",
+                  "jp.indie.two"
+                ),
+              ],
+            },
+          });
+        }
+        return jsonResponse({ feed: { entry: [] } });
+      });
+
+      try {
+        const items = await fetchAppStoreTopGrossing(4, excludeUrls);
+        assert.equal(items.length, 4, "fills 100% of requested quota with brand-new apps");
+        assert.deepEqual(
+          items.map((i) => i.title),
+          [
+            "FreshNote AI (IndieOne)",
+            "PromptDeck Studio (IndieTwo)",
+            "AI単語帳 Master (Tokyo Indie)",
+            "レシート整理 AI (Osaka Indie)",
+          ]
+        );
+
+        // Downstream resolveCandidatesWithHistory admits ALL 4 with 0 skipped!
+        const resolved = resolveCandidatesWithHistory({
+          candidates: items,
+          todayDateKey: "2026-12-21",
+          todayExisting: [],
+          recentWindowHistory: recentHistory,
+          olderHistoricalMatches: [],
+        });
+        assert.equal(resolved.toDistill.length, 4);
+        assert.equal(resolved.skipped.length, 0);
+      } finally {
+        mock.restore();
+      }
+    });
+
+    it("pre-filters >= 30d sticky App Store duplicates while preserving breakout Growth Milestone rank jumps", async () => {
+      const recentIso = new Date(Date.now() - 45 * 86400 * 1000).toISOString();
+      const makeEntry = (
+        trackId: string,
+        slug: string,
+        name: string,
+        artist: string,
+        country: "us" | "jp"
+      ) => ({
+        "im:name": { label: name },
+        "im:artist": { label: artist },
+        summary: { label: "Annual subscription AI workflow tool" },
+        id: {
+          label: `https://apps.apple.com/${country}/app/${slug}/id${trackId}`,
+          attributes: { "im:id": trackId, "im:bundleId": `com.app.${trackId}` },
+        },
+        "im:releaseDate": { label: recentIso },
+      });
+
+      const olderMatches: HistoricalSignalMatch[] = [
+        {
+          id: "sig-old-sticky",
+          dateKey: "2026-11-15",
+          sourcePlatform: "appstore",
+          sourceSublabel: "美区效率畅销 #5",
+          sourceUrl: "https://apps.apple.com/us/app/sticky-pro/id6900000001",
+          metricsBadge: "美区效率畅销 #5",
+        },
+        {
+          id: "sig-old-cross-sticky",
+          dateKey: "2026-11-10",
+          sourcePlatform: "appstore",
+          sourceSublabel: "美区健康畅销 #4",
+          sourceUrl: "https://apps.apple.com/us/app/cross-sticky/id6900000002",
+          metricsBadge: "美区健康畅销 #4",
+        },
+        {
+          id: "sig-old-breakout",
+          dateKey: "2026-11-15",
+          sourcePlatform: "appstore",
+          sourceSublabel: "美区效率畅销 #24",
+          sourceUrl: "https://apps.apple.com/us/app/rocket-notes/id6900000003",
+          metricsBadge: "美区效率畅销 #24",
+        },
+      ];
+
+      const mock = installFetchMock((url) => {
+        const m = url.match(
+          /\/(us|jp)\/rss\/topgrossingapplications\/limit=60\/genre=(\d+)\/json/
+        );
+        assert.ok(m, `Unexpected AppStore URL: ${url}`);
+        const key = `${m[1]}:${m[2]}`;
+
+        if (key === "us:6007") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                // Rank #1: sticky app (was #5, rankJump = 4 < 10) -> MUST be skipped pre-quota
+                makeEntry("6900000001", "sticky-pro", "StickyPro AI", "StickyCo", "us"),
+                // Rank #2: breakout app (was #24, rankJump = 22 >= 10) -> MUST be kept!
+                makeEntry("6900000003", "rocket-notes-v2", "RocketNotes AI", "RocketLab", "us"),
+                // Rank #3: brand-new US app filling second US slot
+                makeEntry("6900000004", "fresh-us-app", "FocusTimer AI", "SoloDev", "us"),
+              ],
+            },
+          });
+        }
+        if (key === "jp:6013") {
+          return jsonResponse({
+            feed: {
+              entry: [
+                // Rank #1: cross-region sticky app (was US #4, rankJump = 3 < 10) -> MUST be skipped
+                makeEntry("6900000002", "cross-sticky-jp", "CrossSticky JP", "GlobalCo", "jp"),
+                // Rank #2 & #3: brand-new JP apps filling both JP slots
+                makeEntry("6900000005", "fresh-jp-1", "睡眠メモ AI", "TokyoLab", "jp"),
+                makeEntry("6900000006", "fresh-jp-2", "家計簿スキャン AI", "KyotoLab", "jp"),
+              ],
+            },
+          });
+        }
+        return jsonResponse({ feed: { entry: [] } });
+      });
+
+      try {
+        const items = await fetchAppStoreTopGrossing(4, new Set(), {
+          olderHistoricalMatches: olderMatches,
+          todayDateKey: "2026-12-22",
+        });
+        assert.equal(items.length, 4);
+        assert.ok(
+          !items.some((i) => i.title.includes("StickyPro") || i.title.includes("CrossSticky")),
+          "sticky >= 30d non-milestone apps must not eat quota"
+        );
+        assert.ok(
+          items.some((i) => i.title.includes("RocketNotes AI")),
+          "breakout >= 30d rank-jump app is preserved for milestone re-entry"
+        );
+
+        const resolved = resolveCandidatesWithHistory({
+          candidates: items,
+          todayDateKey: "2026-12-22",
+          todayExisting: [],
+          recentWindowHistory: [],
+          olderHistoricalMatches: olderMatches,
+        });
+        assert.equal(resolved.toDistill.length, 4);
+        assert.equal(resolved.skipped.length, 0);
+        assert.equal(resolved.stats.milestoneReentries, 1);
+        const milestone = resolved.toDistill.find((e) => e.isMilestoneReentry);
+        assert.ok(milestone);
+        assert.equal(
+          milestone.item.url,
+          "https://apps.apple.com/us/app/rocket-notes-v2/id6900000003#milestone-2026-12-22"
+        );
       } finally {
         mock.restore();
       }

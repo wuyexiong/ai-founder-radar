@@ -5,6 +5,7 @@ import type { RawFetchedItem } from "../src/lib/collectors/sources";
 import {
   canonicalizeUrl,
   evaluateGrowthMilestoneReentry,
+  extractAppStoreTrackId,
   extractCanonicalProductKey,
   extractProductKeyFromUrl,
   mergeCrossSourceBatchCandidates,
@@ -105,6 +106,28 @@ describe("Task 2 (P1): Offline URL canonicalization, cross-source merge & 30-day
       extractProductKeyFromUrl("https://apps.apple.com/us/app/cal-ai/id6480417616?uo=2"),
       extractProductKeyFromUrl("https://itunes.apple.com/jp/app/cal-ai/id6480417616")
     );
+
+    // extractAppStoreTrackId unifies storefronts, renamed slugs, query params, milestone fragments, and raw im:id
+    assert.equal(
+      extractAppStoreTrackId("https://apps.apple.com/us/app/lens-scan-identify-anything/id6560107458"),
+      "6560107458"
+    );
+    assert.equal(
+      extractAppStoreTrackId("https://apps.apple.com/jp/app/pulsewell-%E8%A1%80%E7%B3%96%E5%80%A4/id6758427290?uo=2"),
+      "6758427290"
+    );
+    assert.equal(
+      extractAppStoreTrackId("https://itunes.apple.com/us/app/voice-notes/id6480417616#milestone-2026-12-14"),
+      "6480417616"
+    );
+    assert.equal(extractAppStoreTrackId("6480417616"), "6480417616");
+    assert.equal(
+      extractAppStoreTrackId("https://evil.com/apps.apple.com/us/app/fake/id6480417616"),
+      null
+    );
+    assert.equal(extractAppStoreTrackId("https://producthunt.com/posts/id6480417616"), null);
+    assert.equal(extractAppStoreTrackId("104"), null);
+    assert.equal(extractAppStoreTrackId(""), null);
 
     // Same GitHub repo across main page & releases DOES share one key
     assert.equal(
