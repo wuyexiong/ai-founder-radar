@@ -51,6 +51,124 @@ export interface SignalFtsSourceInput {
   sourceSublabel: string;
   tags: readonly string[];
   translations?: SignalTranslations | null;
+  sourceUrl?: string | null;
+  productUrl?: string | null;
+}
+
+const AGGREGATOR_HOSTS = new Set([
+  "producthunt.com",
+  "news.ycombinator.com",
+  "reddit.com",
+  "old.reddit.com",
+  "indiehackers.com",
+  "trustmrr.com",
+  "acquire.com",
+  "app.acquire.com",
+  "apps.apple.com",
+  "github.com",
+]);
+
+const COMMON_DOMAIN_TLDS = new Set([
+  "com",
+  "net",
+  "org",
+  "io",
+  "ai",
+  "co",
+  "app",
+  "dev",
+  "pro",
+  "tools",
+  "site",
+  "xyz",
+  "me",
+  "so",
+  "sh",
+  "gg",
+  "tech",
+  "cloud",
+  "studio",
+  "video",
+  "art",
+  "cn",
+  "jp",
+  "tw",
+  "uk",
+  "de",
+  "fr",
+]);
+
+/**
+ * Extracts clean brand domain / slug tokens from a signal's `sourceUrl` or `productUrl`
+ * so founder/competitor domain lookups (e.g. `magicspeak.app`, `unforbid.com`, `owner/repo`)
+ * match in `signal_fts` without polluting FTS with generic aggregator hostnames.
+ */
+export function extractIndexableDomainTokens(
+  rawUrl: string | undefined | null
+): string[] {
+  if (!rawUrl) return [];
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return [];
+
+  try {
+    const parsed = new URL(
+      /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+    );
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (!host) return [];
+
+    const out: string[] = [];
+    const pushUnique = (tok: string) => {
+      const clean = tok.trim().toLowerCase();
+      if (clean.length >= 2 && !out.includes(clean)) {
+        out.push(clean);
+      }
+    };
+
+    const isAggregator =
+      AGGREGATOR_HOSTS.has(host) ||
+      host.endsWith(".reddit.com") ||
+      host.endsWith(".producthunt.com");
+
+    if (isAggregator) {
+      const segments = parsed.pathname
+        .split("/")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      if (host === "github.com" && segments.length >= 2) {
+        pushUnique(segments[0]!);
+        pushUnique(segments[1]!);
+      } else if (
+        (host.endsWith("producthunt.com") &&
+          (segments[0] === "products" || segments[0] === "posts") &&
+          segments[1]) ||
+        (host === "trustmrr.com" && segments[0] === "startup" && segments[1]) ||
+        (host === "indiehackers.com" &&
+          segments[0] === "product" &&
+          segments[1])
+      ) {
+        const cleanSlug = segments[1]!.replace(/-\d+$/, "");
+        pushUnique(cleanSlug);
+        for (const part of cleanSlug.split("-")) {
+          if (part.length >= 3) pushUnique(part);
+        }
+      }
+      return out;
+    }
+
+    pushUnique(host);
+    for (const label of host.split(".")) {
+      if (label.length >= 2 && !COMMON_DOMAIN_TLDS.has(label)) {
+        pushUnique(label);
+        for (const part of label.split("-")) {
+          if (part.length >= 3) pushUnique(part);
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export interface SignalFtsColumns {
@@ -97,8 +215,18 @@ function flattenLocaleBlock(
 export function buildSignalFtsColumns(
   input: SignalFtsSourceInput
 ): SignalFtsColumns {
-  const tagsText = (input.tags ?? []).filter(Boolean).join(" ");
   const translations = input.translations ?? {};
+  const domainTokens = Array.from(
+    new Set([
+      ...extractIndexableDomainTokens(input.sourceUrl),
+      ...extractIndexableDomainTokens(
+        input.productUrl ?? translations._meta?.productUrl
+      ),
+    ])
+  );
+  const tagsText = [...(input.tags ?? []), ...domainTokens]
+    .filter(Boolean)
+    .join(" ");
   const enText = flattenLocaleBlock(translations.en);
   const rawZhTw = flattenLocaleBlock(translations["zh-TW"]);
   const zhTwText =
@@ -154,10 +282,22 @@ function wrapFtsPhrase(token: string, usePrefix: boolean): string {
   return usePrefix ? `"${escaped}"*` : `"${escaped}"`;
 }
 
+const DOMAIN_QUERY_RE =
+  /(?:https?:\/\/)?(?:www\.)?([a-z0-9][a-z0-9-]{1,62})\.(com|net|org|io|ai|co|app|dev|pro|tools|site|xyz|me|so|sh|gg|tech|cloud|studio|video|art|cn|jp|tw|uk|de|fr)(?:\/[^\s]*)?/gi;
+
+export function normalizeDomainLikeSearchQuery(rawQuery: string): string {
+  if (!rawQuery) return "";
+  return rawQuery
+    .replace(DOMAIN_QUERY_RE, (_full, brandLabel: string) =>
+      brandLabel.replace(/-/g, " ")
+    )
+    .replace(/\bhttps?:\/\/(?:www\.)?/gi, " ");
+}
+
 function extractFtsTokens(
   rawQuery: string
 ): Array<{ value: string; prefix: boolean }> {
-  const trimmed = rawQuery.trim();
+  const trimmed = normalizeDomainLikeSearchQuery(rawQuery).trim();
   if (!trimmed) return [];
 
   const seen = new Set<string>();

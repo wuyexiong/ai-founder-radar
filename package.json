@@ -25,7 +25,9 @@
     "radar:weekly-reports": "node --import tsx --use-env-proxy scripts/sync-radar.ts --weekly-reports-only",
     "radar:post-publish": "node --import tsx scripts/post-deploy-publish.ts",
     "radar:post-publish:web": "node --import tsx scripts/post-deploy-publish.ts --web-only",
-    "ops:check": "node --import tsx --use-env-proxy scripts/ops-check.ts"
+    "ops:check": "node --import tsx --use-env-proxy scripts/ops-check.ts",
+    "submissions:review": "node --import tsx --use-env-proxy scripts/review-submissions.ts",
+    "newsletter:rescue-pending": "node --import tsx --use-env-proxy scripts/resend-pending-confirmations.ts"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^13.0.0",

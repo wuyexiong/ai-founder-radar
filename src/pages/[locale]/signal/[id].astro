@@ -54,8 +54,8 @@ import {
   buildSignalSeoSlug,
   cn,
   extractCanonicalSignalId,
-  INDEXABLE_SIGNAL_MIN_SCORE,
   resolveOriginalSubtitle,
+  shouldFollowSignalDetailLink,
 } from "@/lib/utils";
 import { toTraditionalTwLight } from "@/lib/zh-tw-light";
 import type { SignalDossierVitalCard } from "@/types/signal";
@@ -536,6 +536,71 @@ const effectiveCalcCopy =
             </div>
           )
         }
+
+        {/* Above-the-Fold Peer Benchmark & Weekly Revenue Retention Strip (0 extra DB queries, 0 JS) */}
+        {
+          payload.relatedItems.length > 0 && (
+            <div
+              data-hero-peer-strip="true"
+              class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/60"
+            >
+              <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span class="shrink-0 font-semibold text-slate-700 dark:text-slate-200">
+                  {v2.peerTableHeading(nicheLabel)}:
+                </span>
+                {payload.relatedItems.slice(0, 2).map((peer) => {
+                  const peerSlug =
+                    peer.slug ||
+                    buildSignalSeoSlug({
+                      id: peer.id,
+                      titleOrig: peer.titleOrig,
+                      title: peer.title,
+                      metricsBadge: peer.metricsBadge,
+                    });
+                  const peerHref = `/${locale}/signal/${encodeURIComponent(peerSlug)}`;
+                  const peerBadgeTone =
+                    peer.metricType === "revenue"
+                      ? "text-emerald-700 dark:text-emerald-300"
+                      : "text-blue-700 dark:text-blue-300";
+                  return (
+                    <a
+                      href={peerHref}
+                      rel={
+                        !shouldFollowSignalDetailLink(peer)
+                          ? "nofollow"
+                          : undefined
+                      }
+                      data-detail-signal-id={peer.id}
+                      class="inline-flex max-w-[260px] items-center gap-1.5 truncate rounded-md border border-slate-200/90 bg-white px-2 py-0.5 font-medium text-slate-800 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+                    >
+                      <span class={cn("shrink-0 font-mono text-[11px] font-semibold tabular-nums", peerBadgeTone)}>
+                        {peer.metricsBadge}
+                      </span>
+                      <span class="truncate">{peer.title}</span>
+                    </a>
+                  );
+                })}
+              </div>
+
+              <div class="flex shrink-0 items-center gap-3">
+                {showWeeklyReportLink && isoWeek && (
+                  <a
+                    href={weeklyReportHref}
+                    class="font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                  >
+                    {v2.weeklyReportInlineCta(isoWeek.weekKey)}
+                  </a>
+                )}
+                <a
+                  href={nicheHubHref}
+                  class="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                >
+                  {v2.peerExploreHubCta(nicheLabel)}
+                </a>
+              </div>
+            </div>
+          )
+        }
       </article>
 
       {/* ================================================================= */}
@@ -827,7 +892,7 @@ const effectiveCalcCopy =
                                   <a
                                     href={rowHref}
                                     rel={
-                                      row.score < INDEXABLE_SIGNAL_MIN_SCORE
+                                      !shouldFollowSignalDetailLink(row)
                                         ? "nofollow"
                                         : undefined
                                     }

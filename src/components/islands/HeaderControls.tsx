@@ -21,6 +21,7 @@ import {
   type Locale,
 } from "@/i18n/config";
 import { formatTpl, type HeaderIslandCopy } from "@/i18n/island-copy";
+import { trackRadarEvent } from "@/lib/analytics";
 import {
   AFR_FOCUS_SEARCH_EVENT,
   AFR_RESET_BOARD_HOME_EVENT,
@@ -592,6 +593,13 @@ export function HeaderControls({
                       aria-selected={active}
                       onClick={() => {
                         persistLocaleCookie(loc);
+                        if (!active) {
+                          trackRadarEvent("locale_switch", {
+                            from_locale: locale,
+                            to_locale: loc,
+                            variant,
+                          });
+                        }
                         if (variant === "detail" && !active && detailSignalId) {
                           incrementDetailReturnDepth(detailSignalId);
                         }

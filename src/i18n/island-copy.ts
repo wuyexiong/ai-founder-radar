@@ -146,6 +146,10 @@ export interface BoardIslandCopy {
   expandAnglesTpl: string;
   emptySaved: string;
   emptyFiltered: string;
+  emptySearchTitleTpl: string;
+  emptySearchSubmitDesc: string;
+  emptySearchSubmitCta: string;
+  searchAllScopesCta: string;
   emptyHub: string;
   backToLatest: string;
   resetAll: string;
@@ -331,6 +335,10 @@ export function buildBoardIslandCopy(locale: Locale): BoardIslandCopy {
       .replaceAll(String(SENTINEL_A), "{0}"),
     emptySaved: dict.filters.emptySaved,
     emptyFiltered: dict.filters.emptyFiltered,
+    emptySearchTitleTpl: dict.filters.emptySearchTitle("{0}"),
+    emptySearchSubmitDesc: dict.filters.emptySearchSubmitDesc,
+    emptySearchSubmitCta: dict.filters.emptySearchSubmitCta,
+    searchAllScopesCta: dict.filters.searchAllScopesCta,
     emptyHub: dict.hub.emptyHub,
     backToLatest: dict.hub.backToLatest,
     resetAll: dict.filters.resetAll,

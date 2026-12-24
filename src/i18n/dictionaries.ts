@@ -65,6 +65,10 @@ export interface Dictionary {
     expandAngles: (more: number) => string;
     emptySaved: string;
     emptyFiltered: string;
+    emptySearchTitle: (query: string) => string;
+    emptySearchSubmitDesc: string;
+    emptySearchSubmitCta: string;
+    searchAllScopesCta: string;
     resetAll: string;
     searchingArchive: string;
     archiveMatchesHeading: (count: number) => string;
@@ -308,6 +312,11 @@ const EN_DICT: Dictionary = {
     emptySaved:
       "No saved signals yet. Click 'Save' on any card to bookmark product ideas.",
     emptyFiltered: "No signal cards match your active filter combination.",
+    emptySearchTitle: (q) => `No signals found for "${q}"`,
+    emptySearchSubmitDesc:
+      "Looking up your own product or an indie tool we missed? Submit it for free editorial review.",
+    emptySearchSubmitCta: "Submit a Product Free →",
+    searchAllScopesCta: "Search all categories & sources",
     resetAll: "Reset all filters",
     searchingArchive: "Searching full historical archive...",
     archiveMatchesHeading: (count) =>
@@ -664,6 +673,11 @@ const ZH_DICT: Dictionary = {
     emptySaved:
       "你还没有收藏任何商机卡片，看到有启发的点子可点右下角「收藏」沉淀灵感。",
     emptyFiltered: "没有找到匹配当前交叉筛选条件的信号卡片。",
+    emptySearchTitle: (q) => `暂未检索到与「${q}」相关的信号`,
+    emptySearchSubmitDesc:
+      "正在查找你自己的产品或尚未收录的出海工具？可免费提交自荐，过审后将生成专属四语种商业拆解页。",
+    emptySearchSubmitCta: "免费提交产品收录 →",
+    searchAllScopesCta: "清空分类限制搜全库",
     resetAll: "重置全部筛选条件",
     searchingArchive: "正在跨期检索全量历史归档...",
     archiveMatchesHeading: (count) => `📚 跨期历史归档匹配（${count} 条）`,
@@ -1012,6 +1026,11 @@ const ZH_TW_DICT: Dictionary = {
     emptySaved:
       "你還沒有收藏任何商機卡片，看到有啟發的點子可點擊右下角「收藏」累積靈感。",
     emptyFiltered: "找不到符合目前交叉篩選條件的信號卡片。",
+    emptySearchTitle: (q) => `暫未檢索到與「${q}」相關的信號`,
+    emptySearchSubmitDesc:
+      "正在查找你自己的產品或尚未收錄的出海工具？可免費提交自薦，過審後將生成專屬四語種商業拆解頁。",
+    emptySearchSubmitCta: "免費提交產品收錄 →",
+    searchAllScopesCta: "清除分類限制搜全庫",
     resetAll: "重設所有篩選條件",
     searchingArchive: "正在跨期檢索全量歷史歸檔...",
     archiveMatchesHeading: (count) => `📚 跨期歷史歸檔匹配（${count} 則）`,
@@ -1360,6 +1379,11 @@ const JA_DICT: Dictionary = {
     emptySaved:
       "まだ保存されたカードはありません。気になったアイデアの右下「保存」からブックマークできます。",
     emptyFiltered: "現在の絞り込み条件に一致するシグナルカードが見つかりません。",
+    emptySearchTitle: (q) => `「${q}」に一致するシグナルはまだ収録されていません`,
+    emptySearchSubmitDesc:
+      "ご自身のプロダクトや未掲載の海外個人開発ツールをお探しですか？無料で掲載審査に申請できます。",
+    emptySearchSubmitCta: "プロダクトを無料申請する →",
+    searchAllScopesCta: "カテゴリ絞り込みを解除して全件検索",
     resetAll: "すべての条件をリセット",
     searchingArchive: "全期間の過去アーカイブを横断検索中...",
     archiveMatchesHeading: (count) => `📚 過去アーカイブ横断一致（${count} 件）`,

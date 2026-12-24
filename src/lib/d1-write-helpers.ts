@@ -160,6 +160,8 @@ export function buildSignalUpsertStatements(
     sourceSublabel: record.sourceSublabel,
     tags: meta.tags,
     translations: meta.translations,
+    sourceUrl: record.sourceUrl,
+    productUrl: meta.translations._meta?.productUrl,
   });
 
   const tagsJson = JSON.stringify(meta.tags);
@@ -547,15 +549,22 @@ export async function refreshCorpusRuntimeSnapshot(
     dateKey: String(r.date_key ?? ""),
     score: Number(r.score ?? 8.0),
   }));
+  const subThresholdDossierIds: string[] = [];
   try {
-    const sub8DossierRes = await d1.query<{ date_key: string; score: number }>(
-      `SELECT s.date_key, s.score
+    const sub8DossierRes = await d1.query<{
+      id: string;
+      date_key: string;
+      score: number;
+    }>(
+      `SELECT s.id, s.date_key, s.score
        FROM signal_dossiers d
        CROSS JOIN signal_items s ON s.id = d.signal_id
        WHERE s.score < 8.0 AND s.seo_slug != ''`
     );
     if (sub8DossierRes.results.length > 0) {
       for (const row of sub8DossierRes.results) {
+        const sid = String(row.id ?? "").trim();
+        if (sid) subThresholdDossierIds.push(sid);
         indexableDateScoreRows.push({
           dateKey: String(row.date_key ?? ""),
           score: Number(row.score ?? 0),
@@ -588,6 +597,7 @@ export async function refreshCorpusRuntimeSnapshot(
     availableDates,
     hubDirectory: { topics, sources },
     sitemapShardSummary,
+    ...(subThresholdDossierIds.length > 0 ? { subThresholdDossierIds } : {}),
   };
 
   await d1.run(

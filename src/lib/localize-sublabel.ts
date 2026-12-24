@@ -81,6 +81,18 @@ const EXACT_SUBLABEL_MAP: Record<string, LocalizedText> = {
     "zh-TW": "美區效率異動",
     ja: "US 仕事効率化急上昇",
   },
+  "Community Launch": {
+    en: "Community Launch",
+    zh: "社区自荐",
+    "zh-TW": "社群自薦",
+    ja: "コミュニティ掲載",
+  },
+  "Featured Launch": {
+    en: "Featured Launch",
+    zh: "精选置顶",
+    "zh-TW": "精選置頂",
+    ja: "注目フィーチャー",
+  },
 };
 
 const APPSTORE_PREFIX_MAP: Array<{

@@ -5,10 +5,15 @@ export type RadarEventName =
   | "signal_share_x"
   | "signal_bookmark"
   | "signal_tag_filter"
+  | "board_tab_change"
+  | "board_platform_filter"
+  | "locale_switch"
   | "topic_hub_click"
   | "toolbox_click"
   | "newsletter_submit"
+  | "newsletter_cadence_change"
   | "search_query"
+  | "search_empty_submit_click"
   | "saved_export"
   | "saved_import"
   | "feedback_open"
@@ -20,6 +25,16 @@ export type RadarEventName =
   | "detail_copy_ai_prompt"
   | "detail_verdict_set"
   | "detail_note_saved";
+
+export function sanitizeSearchQueryPreview(rawQuery: string): string {
+  if (!rawQuery) return "";
+  return rawQuery
+    .trim()
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+    .replace(/\?[^\s]*/g, "")
+    .replace(/\s+/g, " ")
+    .slice(0, 32);
+}
 
 export type RadarEventProps = Record<
   string,

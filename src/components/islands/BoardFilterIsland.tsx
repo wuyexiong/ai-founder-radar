@@ -25,7 +25,10 @@ import {
 } from "lucide-preact";
 import { buildLocalePath, type Locale } from "@/i18n/config";
 import { type BoardIslandCopy, formatTpl } from "@/i18n/island-copy";
-import { trackRadarEvent } from "@/lib/analytics";
+import {
+  sanitizeSearchQueryPreview,
+  trackRadarEvent,
+} from "@/lib/analytics";
 import {
   AFR_FOCUS_SEARCH_EVENT,
   AFR_RESET_BOARD_HOME_EVENT,
@@ -607,6 +610,8 @@ export function BoardFilterIsland({
         item.businessSignal,
         item.indieTakeaway,
         item.metricsBadge,
+        item.sourceUrl,
+        item.productUrl ?? "",
         ...item.tags,
       ]
         .join(" ")
@@ -696,7 +701,9 @@ export function BoardFilterIsland({
         setCompletedSearchKey(searchRequestKey);
         trackRadarEvent("search_query", {
           query_length: trimmedSearch.length,
+          query_preview: sanitizeSearchQueryPreview(trimmedSearch),
           archive_hits: nextItems.length,
+          local_hits: filteredItemsRef.current.length,
           category: activeSearchCategory ?? "all",
           platform: activeSearchPlatform ?? "all",
           locale,
@@ -893,6 +900,7 @@ export function BoardFilterIsland({
           toolboxLink.getAttribute("data-toolbox-category") || undefined;
         if (toolName) {
           trackRadarEvent("toolbox_click", {
+            tool: toolName,
             tool_name: toolName,
             category: toolCategory,
             locale,
@@ -1139,6 +1147,11 @@ export function BoardFilterIsland({
       setActiveTab("all");
     }
     setActivePlatform(p);
+    trackRadarEvent("board_platform_filter", {
+      platform: p,
+      tab: shouldSwitchToAll ? "all" : activeTab,
+      locale,
+    });
 
     if (deferredLoaded) {
       const targetPool = shouldSwitchToAll ? items : tabScopedItems;
@@ -1319,6 +1332,13 @@ export function BoardFilterIsland({
               key={tab.id}
               type="button"
               onClick={() => {
+                if (tab.id !== activeTab) {
+                  trackRadarEvent("board_tab_change", {
+                    from_tab: activeTab,
+                    to_tab: tab.id,
+                    locale,
+                  });
+                }
                 setActiveTab(tab.id);
                 if (activePlatform && tab.id !== "all") {
                   const hasMatchInTab =
@@ -1377,7 +1397,16 @@ export function BoardFilterIsland({
               </span>
               <button
                 type="button"
-                onClick={() => setActivePlatform(null)}
+                onClick={() => {
+                  if (activePlatform !== null) {
+                    trackRadarEvent("board_platform_filter", {
+                      platform: "all",
+                      tab: activeTab,
+                      locale,
+                    });
+                  }
+                  setActivePlatform(null);
+                }}
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer tabular-nums",
                   activePlatform === null
@@ -1592,7 +1621,7 @@ export function BoardFilterIsland({
           {filteredItems.map((item, idx) => {
             const inlineSubscribeIdx =
               activeTab !== "saved"
-                ? Math.min(3, filteredItems.length - 1)
+                ? Math.min(2, filteredItems.length - 1)
                 : -1;
             const deferOffscreen = idx >= 4 && highlightedId !== item.id;
             return (
@@ -1643,37 +1672,99 @@ export function BoardFilterIsland({
           <span>{copy.searchingArchive}</span>
         </div>
       ) : crossArchiveMatches.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-[#111827]">
-          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-            {activeTab === "saved"
-              ? copy.emptySaved
-              : isHubPage && items.length === 0
-                ? copy.emptyHub
-                : copy.emptyFiltered}
-          </p>
-          {isHubPage && items.length === 0 ? (
-            <a
-              href={`/${locale}`}
-              className="mt-3 inline-block rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white dark:bg-blue-600"
-            >
-              {copy.backToLatest}
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("all");
-                setActivePlatform(null);
-                setActiveTag(null);
-                setSearchQuery("");
-                syncSearchToHeader("");
-              }}
-              className="mt-3 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white dark:bg-blue-600 cursor-pointer"
-            >
-              {copy.resetAll}
-            </button>
-          )}
-        </div>
+        trimmedSearch.length > 0 && activeTab !== "saved" ? (
+          <div
+            data-search-empty-state="true"
+            className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center sm:p-10 dark:border-slate-800 dark:bg-[#111827]"
+          >
+            <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              {formatTpl(copy.emptySearchTitleTpl, trimmedSearch.slice(0, 36))}
+            </p>
+
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {(activeSearchCategory ||
+                activePlatform !== null ||
+                activeTag !== null) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("all");
+                    setActivePlatform(null);
+                    setActiveTag(null);
+                  }}
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 cursor-pointer dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300"
+                >
+                  {copy.searchAllScopesCta}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("all");
+                  setActivePlatform(null);
+                  setActiveTag(null);
+                  setSearchQuery("");
+                  syncSearchToHeader("");
+                }}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {copy.resetAll}
+              </button>
+            </div>
+
+            <div className="mx-auto mt-5 max-w-lg rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/70 via-white to-white p-4 text-left dark:border-blue-500/30 dark:from-blue-950/25 dark:via-slate-900 dark:to-slate-900">
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {copy.emptySearchSubmitDesc}
+              </p>
+              <a
+                href={`/${locale}/submit`}
+                data-search-empty-submit="true"
+                onClick={() => {
+                  trackRadarEvent("search_empty_submit_click", {
+                    locale,
+                    query_length: trimmedSearch.length,
+                    query_preview: sanitizeSearchQueryPreview(trimmedSearch),
+                  });
+                }}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                <span>{copy.emptySearchSubmitCta}</span>
+              </a>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-[#111827]">
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+              {activeTab === "saved"
+                ? copy.emptySaved
+                : isHubPage && items.length === 0
+                  ? copy.emptyHub
+                  : copy.emptyFiltered}
+            </p>
+            {isHubPage && items.length === 0 ? (
+              <a
+                href={`/${locale}`}
+                className="mt-3 inline-block rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white dark:bg-blue-600"
+              >
+                {copy.backToLatest}
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("all");
+                  setActivePlatform(null);
+                  setActiveTag(null);
+                  setSearchQuery("");
+                  syncSearchToHeader("");
+                }}
+                className="mt-3 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white dark:bg-blue-600 cursor-pointer"
+              >
+                {copy.resetAll}
+              </button>
+            )}
+          </div>
+        )
       ) : null}
 
       {/* Deferred homepage remainder auto-load sentinel (loads remaining static JSON on scroll/click) */}

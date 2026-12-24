@@ -225,7 +225,16 @@ export function NewsletterCard({
               role="radio"
               aria-checked={cadence === "weekly"}
               data-cadence-option="weekly"
-              onClick={() => setCadence("weekly")}
+              onClick={() => {
+                if (cadence !== "weekly") {
+                  setCadence("weekly");
+                  trackRadarEvent("newsletter_cadence_change", {
+                    locale,
+                    placement,
+                    cadence: "weekly",
+                  });
+                }
+              }}
               className={cn(
                 "flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
                 cadence === "weekly"
@@ -243,7 +252,16 @@ export function NewsletterCard({
               role="radio"
               aria-checked={cadence === "daily"}
               data-cadence-option="daily"
-              onClick={() => setCadence("daily")}
+              onClick={() => {
+                if (cadence !== "daily") {
+                  setCadence("daily");
+                  trackRadarEvent("newsletter_cadence_change", {
+                    locale,
+                    placement,
+                    cadence: "daily",
+                  });
+                }
+              }}
               className={cn(
                 "flex items-center justify-center rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
                 cadence === "daily"
@@ -305,7 +323,16 @@ export function NewsletterCard({
                   role="radio"
                   aria-checked={cadence === "weekly"}
                   data-cadence-option="weekly"
-                  onClick={() => setCadence("weekly")}
+                  onClick={() => {
+                if (cadence !== "weekly") {
+                  setCadence("weekly");
+                  trackRadarEvent("newsletter_cadence_change", {
+                    locale,
+                    placement,
+                    cadence: "weekly",
+                  });
+                }
+              }}
                   className={cn(
                     "flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
                     cadence === "weekly"
@@ -323,7 +350,16 @@ export function NewsletterCard({
                   role="radio"
                   aria-checked={cadence === "daily"}
                   data-cadence-option="daily"
-                  onClick={() => setCadence("daily")}
+                  onClick={() => {
+                if (cadence !== "daily") {
+                  setCadence("daily");
+                  trackRadarEvent("newsletter_cadence_change", {
+                    locale,
+                    placement,
+                    cadence: "daily",
+                  });
+                }
+              }}
                   className={cn(
                     "flex items-center justify-center rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
                     cadence === "daily"
