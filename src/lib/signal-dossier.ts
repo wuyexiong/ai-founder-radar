@@ -357,6 +357,8 @@ function inferProfitabilityStatus(
   const hasVerifiedSource =
     item.sourcePlatform === "trustmrr" ||
     item.sourcePlatform === "acquire" ||
+    item.sourcePlatform === "microns" ||
+    item.sourcePlatform === "skool" ||
     item.sourcePlatform === "appstore";
   if (
     hasVerifiedSource &&

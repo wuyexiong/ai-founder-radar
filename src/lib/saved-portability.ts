@@ -74,6 +74,8 @@ const SOURCE_LABELS: Record<SourcePlatform, string> = {
   github: "GitHub",
   trustmrr: "TrustMRR",
   appstore: "App Store",
+  microns: "Microns.io",
+  skool: "Skool",
 };
 
 function isKnownSourcePlatform(raw: unknown): raw is SourcePlatform {

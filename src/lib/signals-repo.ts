@@ -710,6 +710,8 @@ export const DAILY_PRIORITY_PLATFORM_FLOORS: Readonly<
   reddit: 6,
   trustmrr: 4,
   acquire: 4,
+  microns: 3,
+  skool: 3,
   indiehackers: 3,
 };
 
@@ -723,6 +725,8 @@ export const DAILY_PLATFORM_SOFT_CAPS: Readonly<
   reddit: 10,
   trustmrr: 8,
   acquire: 6,
+  microns: 6,
+  skool: 6,
   indiehackers: 6,
 };
 

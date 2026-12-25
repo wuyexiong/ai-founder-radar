@@ -211,6 +211,8 @@ export interface SyncCollectorQuotas {
   askHn: number;
   indiehackers: number;
   acquire: number;
+  microns: number;
+  skool: number;
   trustmrr: number;
   appstore: number;
   githubTrending: number;
@@ -226,13 +228,15 @@ export const PRIMARY_SYNC_QUOTAS: Readonly<SyncCollectorQuotas> = {
   askHn: 4,
   indiehackers: 4,
   acquire: 12,
+  microns: 6,
+  skool: 6,
   trustmrr: 14,
   appstore: 10,
   githubTrending: 5,
   githubBreakout: 2,
   redditPerSub: 3,
   redditTotal: 14,
-  interleaveMax: 80,
+  interleaveMax: 88,
 };
 
 export const SUPPLEMENT_SYNC_QUOTAS: Readonly<SyncCollectorQuotas> = {
@@ -241,13 +245,15 @@ export const SUPPLEMENT_SYNC_QUOTAS: Readonly<SyncCollectorQuotas> = {
   askHn: 2,
   indiehackers: 2,
   acquire: 4,
+  microns: 2,
+  skool: 2,
   trustmrr: 5,
   appstore: 0,
   githubTrending: 2,
   githubBreakout: 1,
   redditPerSub: 2,
   redditTotal: 6,
-  interleaveMax: 36,
+  interleaveMax: 40,
 };
 
 export interface IncrementalSyncPlan {

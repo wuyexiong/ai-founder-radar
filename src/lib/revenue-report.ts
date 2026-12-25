@@ -304,10 +304,12 @@ function extractFirstAmount(
 const AMT = "(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)\\s*(k|m|b|million|thousand|万)?\\+?";
 
 const MONTHLY_PATTERNS: readonly RegExp[] = [
-  // "$18.9k MRR", "$351 MRR", "$144k/mo", "$363/month"
-  new RegExp(`\\$\\s*${AMT}\\s*(?:mrr|\\/mo(?:nth)?|per\\s+month|monthly(?:\\s+rev(?:enue)?)?)\\b`, "i"),
+  // Explicit MRR first ("$18.9k MRR", "$351 MRR", "$87.7k MRR") so "$87.7k MRR ($97/mo)" or "MRR $18.9k ($29/mo)" never picks unit pricing over MRR
+  new RegExp(`\\$\\s*${AMT}\\s*(?:mrr|monthly\\s+rev(?:enue)?)\\b`, "i"),
   // "MRR $18.9k", "MRR: $1,200", "月入 $5k", "月营收 $12k"
   new RegExp(`(?:\\bmrr\\b|monthly\\s+rev(?:enue)?|月入|月营收|月流水)\\s*[:：]?\\s*\\$\\s*${AMT}`, "i"),
+  // "$144k/mo", "$363/month", "$12k monthly"
+  new RegExp(`\\$\\s*${AMT}\\s*(?:\\/mo(?:nth)?|per\\s+month|monthly)\\b`, "i"),
   // "revenue: $20,670 in the last 30 days", "$4,994 in 30 days"
   new RegExp(`\\$\\s*${AMT}\\s*(?:in\\s+(?:the\\s+)?(?:last|past)\\s+)?30\\s*days?\\b`, "i"),
   new RegExp(`(?:last|past)\\s+30\\s*days?[^$\\n]{0,20}\\$\\s*${AMT}`, "i"),
@@ -357,7 +359,8 @@ export function resolveVerificationTier(
   platform: SourcePlatform
 ): RevenueVerificationTier {
   if (platform === "trustmrr") return "stripe_verified";
-  if (platform === "acquire") return "marketplace_verified";
+  if (platform === "acquire" || platform === "microns")
+    return "marketplace_verified";
   if (platform === "appstore") return "appstore_grossing";
   return "founder_disclosed";
 }

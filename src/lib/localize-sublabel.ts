@@ -63,6 +63,24 @@ const EXACT_SUBLABEL_MAP: Record<string, LocalizedText> = {
     "zh-TW": "SaaS 精選",
     ja: "SaaS 注目案件",
   },
+  "Microns 微型并购": {
+    en: "Micro-SaaS Listing",
+    zh: "微型 SaaS 挂牌",
+    "zh-TW": "微型 SaaS 掛牌",
+    ja: "Micro-SaaS 売却案件",
+  },
+  "Microns 成交案例": {
+    en: "Verified Exit",
+    zh: "已成交案例",
+    "zh-TW": "已成交案例",
+    ja: "成約済み案件",
+  },
+  "Skool 付费订阅榜": {
+    en: "Paid Subscription",
+    zh: "付费订阅榜",
+    "zh-TW": "付費訂閱榜",
+    ja: "有料サブスク",
+  },
   "Ask HN 痛点": {
     en: "Ask HN",
     zh: "Ask HN 痛点",

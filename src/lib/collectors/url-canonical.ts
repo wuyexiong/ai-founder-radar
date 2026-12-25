@@ -73,6 +73,8 @@ const PATH_SCOPED_MULTI_PRODUCT_HOSTS = new Set([
   "trustmrr.com",
   "acquire.com",
   "app.acquire.com",
+  "microns.io",
+  "skool.com",
   "github.com",
   "gist.github.com",
   "gitlab.com",
@@ -177,7 +179,9 @@ export const PLATFORM_COMMERCIAL_PRIORITY: Readonly<
 > = {
   trustmrr: 100,
   acquire: 95,
+  microns: 93,
   appstore: 90,
+  skool: 88,
   producthunt: 80,
   indiehackers: 75,
   github: 70,
@@ -188,7 +192,9 @@ export const PLATFORM_COMMERCIAL_PRIORITY: Readonly<
 const PLATFORM_SHORT_BADGE: Readonly<Record<SourcePlatform, string>> = {
   trustmrr: "TrustMRR",
   acquire: "Acquire",
+  microns: "Microns",
   appstore: "App Store",
+  skool: "Skool",
   producthunt: "PH",
   indiehackers: "IH",
   github: "GitHub",
@@ -199,6 +205,8 @@ const PLATFORM_SHORT_BADGE: Readonly<Record<SourcePlatform, string>> = {
 export const MILESTONE_ELIGIBLE_PLATFORMS = new Set<SourcePlatform>([
   "trustmrr",
   "acquire",
+  "microns",
+  "skool",
   "appstore",
 ]);
 
@@ -455,6 +463,30 @@ export function extractProductKeyFromUrl(
       segments[1]
     ) {
       return `ih:${segments[1].toLowerCase()}`;
+    }
+    return `url:${canonical}`;
+  }
+
+  // 9b. Microns.io startup listing identity
+  if (host === "microns.io") {
+    if (segments[0] === "startup-listings" && segments[1]) {
+      return `microns:${segments[1].toLowerCase()}`;
+    }
+    return `url:${canonical}`;
+  }
+
+  // 9c. Skool community identity (`https://www.skool.com/<slug>` or `/<slug>/about`)
+  if (host === "skool.com") {
+    const first = segments[0]?.toLowerCase();
+    if (
+      first &&
+      first !== "discovery" &&
+      first !== "pricing" &&
+      first !== "login" &&
+      first !== "signup" &&
+      !first.startsWith("@")
+    ) {
+      return `skool:${first}`;
     }
     return `url:${canonical}`;
   }

@@ -82,6 +82,8 @@ const GENERIC_CATEGORY_WORDS = new Set([
   "app store",
   "trustmrr",
   "acquire",
+  "microns",
+  "skool",
 ]);
 
 const SAFE_PLATFORM_NAMES: Record<SourcePlatform, string> = {
@@ -93,6 +95,8 @@ const SAFE_PLATFORM_NAMES: Record<SourcePlatform, string> = {
   github: "GitHub",
   trustmrr: "TrustMRR",
   appstore: "App Store",
+  microns: "Microns.io",
+  skool: "Skool",
 };
 
 /**

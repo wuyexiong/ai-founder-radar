@@ -614,6 +614,496 @@ const BIG_TECH_APP_TITLE_PATTERN =
 const HARDWARE_COMPANION_PATTERN =
   /\b(doorbell|pir motion|dashcam|dash cam|ip camera|security camera|earbuds|hearing aid|obd2|smart watch|smartwatch|bluetooth printer|thermal printer|smart\s*printer|airprint|thermostat|drone|baby monitor|action camera|gimbal|fitness band|smart scale|blood pressure|glucose monitor|continuous glucose|cpap|trail camera|pet feeder|baby cam)\b/i;
 
+const CORPORATE_ENTITY_SUFFIX_RE =
+  /\b(Inc\.?|LLC|L\.L\.C\.?|Ltd\.?|Limited|Corp\.?|Corporation|Company|Co\.,?\s*Ltd|GmbH|AG|UG|S\.?A\.?S?\.?|S\.?A\.?R\.?L\.?|S\.?R\.?L\.?|S\.?L\.?|B\.?V\.?|N\.?V\.?|D\.?O\.?O\.?|Anonim\s+Sirketi|A\.S\.|ApS|Oy\b|AB\b|Sp\.\s*z\s*o\.o\.|Pte\.?|Pty\.?|PLC|LLP|Holdings?|Technologies|Technology|Enterprises?|Group|Global|International|Interactive|Entertainment|Communications|Solutions|Systems|Networks?)\b|(?:株式会社|合同会社|有限会社|股份有限公司|有限公司)/i;
+
+const APPSTORE_EXCLUDED_SELLER_HOST_RE =
+  /(^|\.)(apple\.com|icloud\.com|1drv\.ms|onedrive\.live\.com|live\.com|docs\.google\.com|drive\.google\.com|sites\.google\.com|forms\.gle|notion\.site|notion\.so|linktr\.ee|beacons\.ai|x\.com|twitter\.com|facebook\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com|linkedin\.com|discord\.gg|discord\.com|t\.me|telegram\.me|medium\.com|note\.com|weibo\.com|qq\.com)$/i;
+
+const APPSTORE_LEGAL_DOC_PATH_RE =
+  /\/(?:privacy(?:[-_]?policy)?|terms(?:[-_]?of[-_]?(?:service|use))?|eula|legal|gdpr|support[-_]?policy)(?:[/?#.]|$)/i;
+
+export interface ItunesLookupAppRecord {
+  trackId: number;
+  trackName?: string;
+  artistId?: number;
+  artistName?: string;
+  sellerName?: string;
+  sellerUrl?: string;
+  price?: number;
+  formattedPrice?: string;
+  releaseDate?: string;
+  currentVersionReleaseDate?: string;
+  userRatingCount?: number;
+  averageUserRating?: number;
+  primaryGenreName?: string;
+}
+
+export interface AppStoreIapTier {
+  name: string;
+  price: string;
+  numericAmount: number | null;
+  currencySymbol: string;
+  isRecurringLike: boolean;
+}
+
+export interface ParsedAppStoreIapSummary {
+  tiers: AppStoreIapTier[];
+  compactRange?: string;
+  summaryLine?: string;
+}
+
+export function sanitizeAppStoreSellerUrl(
+  rawUrl?: string | null
+): string | undefined {
+  if (!rawUrl || typeof rawUrl !== "string") return undefined;
+  const trimmed = rawUrl.trim();
+  if (!isSafePublicHttpUrl(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (APPSTORE_EXCLUDED_SELLER_HOST_RE.test(parsed.hostname)) {
+      return undefined;
+    }
+    if (APPSTORE_LEGAL_DOC_PATH_RE.test(parsed.pathname)) {
+      return undefined;
+    }
+    if (parsed.protocol === "http:") {
+      parsed.protocol = "https:";
+    }
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (/^utm_/i.test(key) || key.toLowerCase() === "ref") {
+        parsed.searchParams.delete(key);
+      }
+    }
+    return parsed.toString().replace(/\/$/, "");
+  } catch {
+    return undefined;
+  }
+}
+
+export function isLikelyPersonalIndiePublisher(
+  sellerOrArtist: string
+): boolean {
+  const clean = sellerOrArtist.trim();
+  if (!clean || clean.length < 2) return false;
+  return !CORPORATE_ENTITY_SUFFIX_RE.test(clean);
+}
+
+function parseLocalizedPriceToken(rawPrice: string): {
+  symbol: string;
+  amount: number | null;
+} {
+  const clean = rawPrice.replace(/\s+/g, "").trim();
+  const m = clean.match(/^([$€£¥￥]|USD|JPY|EUR|GBP)?([\d,]+(?:\.\d{1,2})?)/i);
+  if (!m) return { symbol: "", amount: null };
+  const rawSym = (m[1] ?? "").toUpperCase();
+  const symbol =
+    rawSym === "USD" || rawSym === "$"
+      ? "$"
+      : rawSym === "JPY" || rawSym === "¥" || rawSym === "￥"
+        ? "¥"
+        : rawSym === "EUR" || rawSym === "€"
+          ? "€"
+          : rawSym === "GBP" || rawSym === "£"
+            ? "£"
+            : m[1] ?? "";
+  const amount = Number(m[2].replace(/,/g, ""));
+  return {
+    symbol,
+    amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+  };
+}
+
+function formatPriceWithSymbol(symbol: string, amount: number): string {
+  if (symbol === "¥") {
+    return `¥${Math.round(amount).toLocaleString("en-US")}`;
+  }
+  const sym = symbol || "$";
+  return Number.isInteger(amount)
+    ? `${sym}${amount}`
+    : `${sym}${amount.toFixed(2)}`;
+}
+
+/**
+ * Extracts structured In-App Purchase tiers & price range directly from Apple App Store SSR HTML
+ * (`<dt>In-App Purchases</dt> ... <div class="text-pair"><span>Tier</span><span>$9.99</span></div>`).
+ */
+export function parseAppStoreIapTiersFromHtml(
+  html: string
+): ParsedAppStoreIapSummary {
+  if (!html) return { tiers: [] };
+  const sectionMatch = html.match(
+    /<dt[^>]*>\s*(?:In-App Purchases|アプリ内購入|アプリ内課金|App\s*内购买项目|App\s*內購買項目)\s*<\/dt>[\s\S]{0,2400}?<ul[^>]*>([\s\S]*?)<\/ul>/i
+  );
+  if (!sectionMatch?.[1]) return { tiers: [] };
+
+  const pairRegex =
+    /<div[^>]+class=["'][^"']*text-pair[^"']*["'][^>]*>\s*<span[^>]*>([\s\S]*?)<\/span>\s*<span[^>]*>([\s\S]*?)<\/span>/gi;
+
+  const tiers: AppStoreIapTier[] = [];
+  const seenKey = new Set<string>();
+
+  for (const m of sectionMatch[1].matchAll(pairRegex)) {
+    const name = cleanText(m[1] ?? "");
+    const price = cleanText(m[2] ?? "");
+    if (!name || !price) continue;
+    const dedupKey = `${name.toLowerCase()}::${price.toLowerCase()}`;
+    if (seenKey.has(dedupKey)) continue;
+    seenKey.add(dedupKey);
+
+    const parsedPrice = parseLocalizedPriceToken(price);
+    const isRecurringLike =
+      /\b(week|weekly|month|monthly|year|yearly|annual|quarter|lifetime|pro|plus|premium|unlimited|starter|vip|plan|subscription)\b|(?:週|週間|月|月額|年|年額|買い切り|永久|会员|訂閱|订阅)/i.test(
+        name
+      ) && !/\b(credit|credits|coin|coins|gem|gems|token|tokens|pack)\b/i.test(name);
+
+    tiers.push({
+      name,
+      price,
+      numericAmount: parsedPrice.amount,
+      currencySymbol: parsedPrice.symbol,
+      isRecurringLike,
+    });
+    if (tiers.length >= 16) break;
+  }
+
+  if (tiers.length === 0) return { tiers: [] };
+
+  // Prefer recurring subscription/lifetime tiers for range calculation when available
+  const recurringPriced = tiers.filter(
+    (t) => t.isRecurringLike && t.numericAmount !== null
+  );
+  const allPriced = tiers.filter((t) => t.numericAmount !== null);
+  const rangePool = recurringPriced.length > 0 ? recurringPriced : allPriced;
+
+  let compactRange: string | undefined;
+  if (rangePool.length > 0) {
+    const symbol = rangePool[0]!.currencySymbol || "$";
+    const sameCurrency = rangePool
+      .filter((t) => (t.currencySymbol || "$") === symbol)
+      .map((t) => t.numericAmount!)
+      .sort((a, b) => a - b);
+    if (sameCurrency.length > 0) {
+      const minVal = sameCurrency[0]!;
+      const maxVal = sameCurrency[sameCurrency.length - 1]!;
+      compactRange =
+        Math.abs(maxVal - minVal) < 0.01
+          ? formatPriceWithSymbol(symbol, minVal)
+          : `${formatPriceWithSymbol(symbol, minVal)}–${formatPriceWithSymbol(symbol, maxVal)}`;
+    }
+  }
+
+  const prioritized = [
+    ...tiers.filter((t) => t.isRecurringLike),
+    ...tiers.filter((t) => !t.isRecurringLike),
+  ];
+  const distinctPrices = new Set<string>();
+  const pickedForSummary: AppStoreIapTier[] = [];
+  for (const t of prioritized) {
+    if (pickedForSummary.length >= 4) break;
+    if (distinctPrices.has(t.price) && pickedForSummary.length >= 2) continue;
+    distinctPrices.add(t.price);
+    pickedForSummary.push(t);
+  }
+
+  const summaryLine =
+    pickedForSummary.length > 0
+      ? pickedForSummary.map((t) => `${t.name} (${t.price})`).join(", ")
+      : undefined;
+
+  return {
+    tiers,
+    compactRange,
+    summaryLine,
+  };
+}
+
+export interface AppStoreIndieEvaluation {
+  rejected: boolean;
+  rejectReason?: string;
+  score: number;
+  isPersonalEntity: boolean;
+  isUnder18Months: boolean;
+  isLowReviewHighGrossing: boolean;
+  indieHighlights: string[];
+}
+
+export function evaluateAppStoreIndieLookupProfile(params: {
+  rank: number;
+  ageMonths: number;
+  hasSubscriptionCue: boolean;
+  artist: string;
+  lookupApp?: ItunesLookupAppRecord;
+  portfolioAppCount?: number;
+  nowMs?: number;
+}): AppStoreIndieEvaluation {
+  const {
+    rank,
+    ageMonths,
+    hasSubscriptionCue,
+    artist,
+    lookupApp,
+    portfolioAppCount,
+  } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  const rankBonus = Math.max(0, 55 - rank);
+  const subBonus = hasSubscriptionCue ? 14 : 0;
+
+  // Baseline RSS-only fallback (preserves 100% deterministic behavior when Lookup API is unmocked/offline)
+  if (!lookupApp) {
+    let freshnessBonus = 0;
+    if (ageMonths <= 15) freshnessBonus = 55;
+    else if (ageMonths <= 28) freshnessBonus = 32;
+    else if (ageMonths <= 42) freshnessBonus = 12;
+    else if (ageMonths > 66) freshnessBonus = -20;
+
+    return {
+      rejected: false,
+      score: freshnessBonus + rankBonus + subBonus,
+      isPersonalEntity: isLikelyPersonalIndiePublisher(artist),
+      isUnder18Months: ageMonths <= 18,
+      isLowReviewHighGrossing: false,
+      indieHighlights: [],
+    };
+  }
+
+  const legalSeller = (lookupApp.sellerName ?? lookupApp.artistName ?? artist).trim();
+  if (legalSeller && BIG_TECH_PUBLISHER_PATTERN.test(legalSeller)) {
+    return {
+      rejected: true,
+      rejectReason: "big_tech_seller",
+      score: -999,
+      isPersonalEntity: false,
+      isUnder18Months: false,
+      isLowReviewHighGrossing: false,
+      indieHighlights: [],
+    };
+  }
+
+  const reviews =
+    typeof lookupApp.userRatingCount === "number" &&
+    Number.isFinite(lookupApp.userRatingCount)
+      ? Math.max(0, Math.round(lookupApp.userRatingCount))
+      : undefined;
+
+  if (reviews !== undefined) {
+    if (reviews >= 250_000 || (ageMonths > 30 && reviews >= 80_000)) {
+      return {
+        rejected: true,
+        rejectReason: "mega_incumbent_reviews",
+        score: -999,
+        isPersonalEntity: false,
+        isUnder18Months: false,
+        isLowReviewHighGrossing: false,
+        indieHighlights: [],
+      };
+    }
+  }
+
+  if (
+    portfolioAppCount !== undefined &&
+    portfolioAppCount >= 18 &&
+    ageMonths > 18
+  ) {
+    return {
+      rejected: true,
+      rejectReason: "app_factory_portfolio",
+      score: -999,
+      isPersonalEntity: false,
+      isUnder18Months: false,
+      isLowReviewHighGrossing: false,
+      indieHighlights: [],
+    };
+  }
+
+  const highlights: string[] = [];
+  let freshnessBonus = 0;
+  if (ageMonths <= 6) {
+    freshnessBonus = 78;
+    highlights.push(`上线仅 ${Math.max(1, Math.round(ageMonths))} 个月`);
+  } else if (ageMonths <= 12) {
+    freshnessBonus = 66;
+    highlights.push(`上线 ${Math.round(ageMonths)} 个月`);
+  } else if (ageMonths <= 18) {
+    freshnessBonus = 54;
+    highlights.push(`上线 ${Math.round(ageMonths)} 个月 (<18m 新锐)`);
+  } else if (ageMonths <= 30) {
+    freshnessBonus = 24;
+  } else if (ageMonths <= 42) {
+    freshnessBonus = 8;
+  } else if (ageMonths > 54) {
+    freshnessBonus = -28;
+  }
+
+  const isPersonalEntity = isLikelyPersonalIndiePublisher(legalSeller);
+  let entityBonus = 0;
+  if (isPersonalEntity) {
+    entityBonus += 20;
+    highlights.push("个人主体开发者");
+  }
+  if (portfolioAppCount !== undefined && portfolioAppCount > 0) {
+    if (portfolioAppCount <= 3) {
+      entityBonus += 26;
+      highlights.push(`名下仅 ${portfolioAppCount} 款精品应用`);
+    } else if (portfolioAppCount <= 6) {
+      entityBonus += 12;
+      highlights.push(`小型团队 (${portfolioAppCount} 款应用)`);
+    } else if (portfolioAppCount >= 12) {
+      entityBonus -= 22;
+    }
+  }
+
+  let efficiencyBonus = 0;
+  let isLowReviewHighGrossing = false;
+  if (reviews !== undefined) {
+    const ratingStr =
+      typeof lookupApp.averageUserRating === "number" &&
+      lookupApp.averageUserRating > 0
+        ? ` / ${lookupApp.averageUserRating.toFixed(1)}★`
+        : "";
+    if (reviews > 0 && reviews <= 500) {
+      efficiencyBonus = 32;
+      isLowReviewHighGrossing = true;
+      highlights.push(`低评高收 (${reviews} 评${ratingStr} 冲上畅销 #${rank})`);
+    } else if (reviews > 500 && reviews <= 2500) {
+      efficiencyBonus = 22;
+      isLowReviewHighGrossing = true;
+      highlights.push(`${reviews.toLocaleString("en-US")} 评${ratingStr} 居畅销 #${rank}`);
+    } else if (reviews > 2500 && reviews <= 10_000) {
+      efficiencyBonus = 10;
+      highlights.push(`${reviews.toLocaleString("en-US")} 评${ratingStr}`);
+    } else if (reviews > 50_000) {
+      efficiencyBonus = -24;
+    }
+  }
+
+  let activeUpdateBonus = 0;
+  if (lookupApp.currentVersionReleaseDate) {
+    const updateTs = Date.parse(lookupApp.currentVersionReleaseDate);
+    if (Number.isFinite(updateTs) && nowMs - updateTs <= 60 * 86400 * 1000) {
+      activeUpdateBonus = 8;
+    }
+  }
+
+  return {
+    rejected: false,
+    score:
+      freshnessBonus +
+      entityBonus +
+      efficiencyBonus +
+      activeUpdateBonus +
+      rankBonus +
+      subBonus,
+    isPersonalEntity,
+    isUnder18Months: ageMonths <= 18,
+    isLowReviewHighGrossing,
+    indieHighlights: highlights,
+  };
+}
+
+async function fetchItunesLookupByCountry(
+  country: "us" | "jp",
+  trackIds: readonly string[]
+): Promise<Map<string, ItunesLookupAppRecord>> {
+  const map = new Map<string, ItunesLookupAppRecord>();
+  const uniqueIds = Array.from(
+    new Set(trackIds.filter((id) => /^\d{5,15}$/.test(id)))
+  );
+  const chunkSize = 140;
+
+  for (let offset = 0; offset < uniqueIds.length; offset += chunkSize) {
+    const chunk = uniqueIds.slice(offset, offset + chunkSize);
+    try {
+      const url = `https://itunes.apple.com/lookup?id=${chunk.join(",")}&country=${country}`;
+      const res = await fetchWithTimeout(url, {}, 10_000);
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        results?: Array<Record<string, unknown>>;
+      };
+      for (const rec of json.results ?? []) {
+        const tid = rec.trackId;
+        if (typeof tid !== "number" && typeof tid !== "string") continue;
+        map.set(String(tid), {
+          trackId: Number(tid),
+          trackName:
+            typeof rec.trackName === "string" ? rec.trackName : undefined,
+          artistId:
+            typeof rec.artistId === "number" ? rec.artistId : undefined,
+          artistName:
+            typeof rec.artistName === "string" ? rec.artistName : undefined,
+          sellerName:
+            typeof rec.sellerName === "string" ? rec.sellerName : undefined,
+          sellerUrl:
+            typeof rec.sellerUrl === "string" ? rec.sellerUrl : undefined,
+          price: typeof rec.price === "number" ? rec.price : undefined,
+          formattedPrice:
+            typeof rec.formattedPrice === "string"
+              ? rec.formattedPrice
+              : undefined,
+          releaseDate:
+            typeof rec.releaseDate === "string" ? rec.releaseDate : undefined,
+          currentVersionReleaseDate:
+            typeof rec.currentVersionReleaseDate === "string"
+              ? rec.currentVersionReleaseDate
+              : undefined,
+          userRatingCount:
+            typeof rec.userRatingCount === "number"
+              ? rec.userRatingCount
+              : undefined,
+          averageUserRating:
+            typeof rec.averageUserRating === "number"
+              ? rec.averageUserRating
+              : undefined,
+          primaryGenreName:
+            typeof rec.primaryGenreName === "string"
+              ? rec.primaryGenreName
+              : undefined,
+        });
+      }
+    } catch {
+      // Gracefully fall back to RSS metadata when Lookup API is unreachable or unmocked in offline tests
+    }
+  }
+
+  return map;
+}
+
+async function fetchItunesArtistPortfolioCounts(
+  artistIds: readonly number[]
+): Promise<Map<number, number>> {
+  const counts = new Map<number, number>();
+  const uniqueArtists = Array.from(
+    new Set(artistIds.filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 40);
+  const chunkSize = 20;
+
+  for (let offset = 0; offset < uniqueArtists.length; offset += chunkSize) {
+    const chunk = uniqueArtists.slice(offset, offset + chunkSize);
+    try {
+      const url = `https://itunes.apple.com/lookup?id=${chunk.join(",")}&entity=software&limit=200`;
+      const res = await fetchWithTimeout(url, {}, 10_000);
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        results?: Array<Record<string, unknown>>;
+      };
+      for (const rec of json.results ?? []) {
+        const wrapper = String(rec.wrapperType ?? "");
+        const aid = typeof rec.artistId === "number" ? rec.artistId : 0;
+        if (!aid) continue;
+        if (wrapper === "software" || rec.kind === "software") {
+          counts.set(aid, (counts.get(aid) ?? 0) + 1);
+        } else if (!counts.has(aid)) {
+          counts.set(aid, 0);
+        }
+      }
+    } catch {
+      // Optional enrichment; skip gracefully on offline/network failure
+    }
+  }
+
+  return counts;
+}
+
 export type AppStoreGenreId =
   | "6007"
   | "6002"
@@ -670,12 +1160,32 @@ export async function fetchAppStoreTopGrossing(
   excludeUrls?: Set<string>,
   options?: AppStoreFetchOptions
 ): Promise<RawFetchedItem[]> {
+  type RawAppStoreEntry = {
+    chart: ItunesChartConfig;
+    rank: number;
+    appName: string;
+    artist: string;
+    cleanedSummary: string;
+    rawLink: string;
+    trackId: string | null;
+    bundleId: string;
+    releaseTs: number;
+    ageMonths: number;
+    releaseYear: number | null;
+    hasSubscriptionCue: boolean;
+  };
   type AppStoreCandidate = RawFetchedItem & {
     score: number;
     bundleId: string;
     trackId: string | null;
+    country: "us" | "jp";
+    rank: number;
+    chartSublabel: string;
+    yearTag: string;
     chartKey: string;
+    indieHighlights: string[];
   };
+  const rawEntries: RawAppStoreEntry[] = [];
   const usCandidates: AppStoreCandidate[] = [];
   const jpCandidates: AppStoreCandidate[] = [];
 
@@ -754,71 +1264,25 @@ export async function fetchAppStoreTopGrossing(
             ? new Date(releaseTs).getUTCFullYear()
             : null;
 
-          let freshnessBonus = 0;
-          if (ageMonths <= 15) freshnessBonus = 55;
-          else if (ageMonths <= 28) freshnessBonus = 32;
-          else if (ageMonths <= 42) freshnessBonus = 12;
-          else if (ageMonths > 66) freshnessBonus = -20;
-
           const hasSubscriptionCue =
             /weekly|annual|lifetime|subscription|free trial|ai\b|gpt|scanner|voice|note|habit|widget|cleaner|pdf|translator|calorie|macro|fasting|workout|sleep|focus|adhd|flashcard|study|tutor|quiz|vocab|headshot|upscale|caption|teleprompter|invoice|receipt|contract|esign|fax|文字起こし|AI|サブスク|月額|年額|無料トライアル|カロリー|筋トレ|睡眠|単語|暗記|資格|字幕|請求書|領収書/i.test(
               `${appName} ${rawSummary}`
             );
 
-          const rankBonus = Math.max(0, 55 - rank);
-          const totalScore =
-            freshnessBonus + rankBonus + (hasSubscriptionCue ? 14 : 0);
-
-          const cleanedSummary = cleanText(rawSummary).slice(0, 500);
-          const yearTag =
-            releaseYear && releaseYear >= 2025 ? ` · ${releaseYear}新黑马` : "";
-
-          const candidate: AppStoreCandidate = {
-            title: `${appName} (${artist})`,
-            summary: `[${chart.sublabel} #${rank}${
-              releaseYear ? `, 上架年份: ${releaseYear}` : ""
-            }] 开发者: ${artist} | 功能与内购描述: ${cleanedSummary}`,
-            url: rawLink,
-            sourcePlatform: "appstore" as const,
-            sourceSublabel: `${chart.sublabel} #${rank}`,
-            rawMetric: `${chart.sublabel} #${rank}${yearTag}`,
-            publishedAt: Number.isFinite(releaseTs)
-              ? new Date(releaseTs).toISOString()
-              : new Date().toISOString(),
-            launchMeta: Number.isFinite(releaseTs)
-              ? {
-                  launchedAt: new Date(releaseTs).toISOString(),
-                  ...(releaseYear ? { releaseYear } : {}),
-                  ageMonths: Math.max(0, Math.round(ageMonths)),
-                  ageKind: "appstore_release" as const,
-                }
-              : undefined,
-            score: totalScore,
-            bundleId,
+          rawEntries.push({
+            chart,
+            rank,
+            appName,
+            artist,
+            cleanedSummary: cleanText(rawSummary).slice(0, 500),
+            rawLink,
             trackId,
-            chartKey: `${chart.country}:${chart.genreId}`,
-          };
-
-          // Skip >= 30d previously-ingested apps unless they qualify for a Growth Milestone rank jump
-          if (trackId) {
-            const olderMatch = olderLatestByAppId.get(trackId);
-            if (olderMatch) {
-              const milestone = evaluateGrowthMilestoneReentry({
-                candidate,
-                previous: olderMatch,
-                todayDateKey: milestoneTodayDateKey,
-              });
-              if (!milestone.eligible) {
-                return;
-              }
-            }
-          }
-
-          if (chart.country === "us") {
-            usCandidates.push(candidate);
-          } else {
-            jpCandidates.push(candidate);
-          }
+            bundleId,
+            releaseTs,
+            ageMonths,
+            releaseYear,
+            hasSubscriptionCue,
+          });
         });
       } catch (err) {
         console.warn(`[Collector] AppStore ${chart.sublabel} skipped:`, err);
@@ -826,11 +1290,160 @@ export async function fetchAppStoreTopGrossing(
     })
   );
 
+  // Batch enrich via Apple official iTunes Lookup API (1 call per storefront + bounded artist portfolio lookup)
+  const usTrackIds = rawEntries
+    .filter((e) => e.chart.country === "us" && e.trackId)
+    .map((e) => e.trackId!);
+  const jpTrackIds = rawEntries
+    .filter((e) => e.chart.country === "jp" && e.trackId)
+    .map((e) => e.trackId!);
+
+  const [usLookupMap, jpLookupMap] = await Promise.all([
+    usTrackIds.length > 0
+      ? fetchItunesLookupByCountry("us", usTrackIds)
+      : Promise.resolve(new Map<string, ItunesLookupAppRecord>()),
+    jpTrackIds.length > 0
+      ? fetchItunesLookupByCountry("jp", jpTrackIds)
+      : Promise.resolve(new Map<string, ItunesLookupAppRecord>()),
+  ]);
+
+  const candidateArtistIds: number[] = [];
+  for (const raw of rawEntries) {
+    if (!raw.trackId) continue;
+    const lookup =
+      raw.chart.country === "us"
+        ? usLookupMap.get(raw.trackId)
+        : jpLookupMap.get(raw.trackId);
+    if (
+      lookup?.artistId &&
+      (lookup.userRatingCount ?? 0) < 80_000 &&
+      !(lookup.sellerName && BIG_TECH_PUBLISHER_PATTERN.test(lookup.sellerName))
+    ) {
+      candidateArtistIds.push(lookup.artistId);
+    }
+  }
+  const artistPortfolioCounts =
+    candidateArtistIds.length > 0
+      ? await fetchItunesArtistPortfolioCounts(candidateArtistIds)
+      : new Map<number, number>();
+
+  for (const raw of rawEntries) {
+    const { chart, rank, appName, artist, rawLink, trackId, bundleId } = raw;
+    const lookup = trackId
+      ? chart.country === "us"
+        ? usLookupMap.get(trackId)
+        : jpLookupMap.get(trackId)
+      : undefined;
+
+    const effectiveReleaseTs =
+      lookup?.releaseDate && Number.isFinite(Date.parse(lookup.releaseDate))
+        ? Date.parse(lookup.releaseDate)
+        : raw.releaseTs;
+    const effectiveAgeMonths = Number.isFinite(effectiveReleaseTs)
+      ? Math.max(0, (Date.now() - effectiveReleaseTs) / (30.44 * 86400 * 1000))
+      : raw.ageMonths;
+    const effectiveReleaseYear = Number.isFinite(effectiveReleaseTs)
+      ? new Date(effectiveReleaseTs).getUTCFullYear()
+      : raw.releaseYear;
+
+    const portfolioAppCount =
+      lookup?.artistId !== undefined
+        ? artistPortfolioCounts.get(lookup.artistId)
+        : undefined;
+
+    const indieEval = evaluateAppStoreIndieLookupProfile({
+      rank,
+      ageMonths: effectiveAgeMonths,
+      hasSubscriptionCue: raw.hasSubscriptionCue,
+      artist,
+      lookupApp: lookup,
+      portfolioAppCount,
+    });
+    if (indieEval.rejected) {
+      continue;
+    }
+
+    const sellerWebsite = sanitizeAppStoreSellerUrl(lookup?.sellerUrl);
+    const displaySeller = (lookup?.sellerName || artist).trim();
+    const yearTag =
+      effectiveReleaseYear && effectiveReleaseYear >= 2025
+        ? ` · ${effectiveReleaseYear}新黑马`
+        : indieEval.isUnder18Months
+          ? " · 新锐黑马"
+          : "";
+
+    const indieProfileNote =
+      indieEval.indieHighlights.length > 0
+        ? ` | 独立黑马画像: ${indieEval.indieHighlights.join(" · ")}`
+        : "";
+    const websiteNote = sellerWebsite ? ` | 独立官网: ${sellerWebsite}` : "";
+
+    const candidate: AppStoreCandidate = {
+      title: `${appName} (${artist})`,
+      summary: `[${chart.sublabel} #${rank}${
+        effectiveReleaseYear ? `, 上架年份: ${effectiveReleaseYear}` : ""
+      }] 开发者: ${displaySeller}${indieProfileNote}${websiteNote} | 功能与内购描述: ${raw.cleanedSummary}`,
+      url: rawLink,
+      sourcePlatform: "appstore" as const,
+      sourceSublabel: `${chart.sublabel} #${rank}`,
+      rawMetric: `${chart.sublabel} #${rank}${yearTag}`,
+      publishedAt: Number.isFinite(effectiveReleaseTs)
+        ? new Date(effectiveReleaseTs).toISOString()
+        : new Date().toISOString(),
+      launchMeta:
+        Number.isFinite(effectiveReleaseTs) || sellerWebsite
+          ? {
+              ...(sellerWebsite
+                ? { productUrl: sellerWebsite, discussionUrl: rawLink }
+                : {}),
+              ...(Number.isFinite(effectiveReleaseTs)
+                ? {
+                    launchedAt: new Date(effectiveReleaseTs).toISOString(),
+                    ...(effectiveReleaseYear
+                      ? { releaseYear: effectiveReleaseYear }
+                      : {}),
+                    ageMonths: Math.max(0, Math.round(effectiveAgeMonths)),
+                    ageKind: "appstore_release" as const,
+                  }
+                : {}),
+            }
+          : undefined,
+      score: indieEval.score,
+      bundleId,
+      trackId,
+      country: chart.country,
+      rank,
+      chartSublabel: chart.sublabel,
+      yearTag,
+      chartKey: `${chart.country}:${chart.genreId}`,
+      indieHighlights: indieEval.indieHighlights,
+    };
+
+    if (trackId) {
+      const olderMatch = olderLatestByAppId.get(trackId);
+      if (olderMatch) {
+        const milestone = evaluateGrowthMilestoneReentry({
+          candidate,
+          previous: olderMatch,
+          todayDateKey: milestoneTodayDateKey,
+        });
+        if (!milestone.eligible) {
+          continue;
+        }
+      }
+    }
+
+    if (chart.country === "us") {
+      usCandidates.push(candidate);
+    } else {
+      jpCandidates.push(candidate);
+    }
+  }
+
   usCandidates.sort((a, b) => b.score - a.score);
   jpCandidates.sort((a, b) => b.score - a.score);
 
-  // 美区选 Top N/2 + 日区选 Top N/2（按 bundleId 与 Apple 数字 trackId 双重跨区防重，第一轮限制单类目上限确保六大类目百花齐放，第二轮兜底补满）
-  const selected: RawFetchedItem[] = [];
+  const selectedCandidates: AppStoreCandidate[] = [];
   const usedBundles = new Set<string>();
   const usedTrackIds = new Set<string>();
   const chartPickedCounts = new Map<string, number>();
@@ -862,45 +1475,77 @@ export async function fetchAppStoreTopGrossing(
     usedBundles.add(item.bundleId);
     if (item.trackId) usedTrackIds.add(item.trackId);
     chartPickedCounts.set(item.chartKey, currentChartCount + 1);
-    const {
-      score: _s,
-      bundleId: _b,
-      trackId: _t,
-      chartKey: _c,
-      ...cleanItem
-    } = item;
-    selected.push(cleanItem);
+    selectedCandidates.push(item);
     return true;
   };
 
   const usQuota = Math.ceil(limit / 2);
   // US Pass 1 (diverse genres) + Pass 2 (fill remaining US quota)
   for (const item of usCandidates) {
-    if (selected.length >= usQuota) break;
+    if (selectedCandidates.length >= usQuota) break;
     tryPick(item, true);
   }
   for (const item of usCandidates) {
-    if (selected.length >= usQuota) break;
+    if (selectedCandidates.length >= usQuota) break;
     tryPick(item, false);
   }
 
   // JP Pass 1 (diverse genres) + Pass 2 (fill remaining JP quota)
   for (const item of jpCandidates) {
-    if (selected.length >= limit) break;
+    if (selectedCandidates.length >= limit) break;
     tryPick(item, true);
   }
   for (const item of jpCandidates) {
-    if (selected.length >= limit) break;
+    if (selectedCandidates.length >= limit) break;
     tryPick(item, false);
   }
 
   // Final cross-region fallback if JP had fewer items than half
   for (const item of usCandidates) {
-    if (selected.length >= limit) break;
+    if (selectedCandidates.length >= limit) break;
     tryPick(item, false);
   }
 
-  return selected;
+  // Enrich ONLY the final selected `<= limit` apps with App Store SSR HTML In-App Purchase tiers (bounded concurrency = 4)
+  const iapConcurrency = 4;
+  for (let offset = 0; offset < selectedCandidates.length; offset += iapConcurrency) {
+    const batch = selectedCandidates.slice(offset, offset + iapConcurrency);
+    await Promise.all(
+      batch.map(async (cand) => {
+        if (!cand.trackId) return;
+        try {
+          const detailUrl = `https://apps.apple.com/${cand.country}/app/id${cand.trackId}`;
+          const res = await fetchWithTimeout(detailUrl, {}, 6500);
+          if (!res.ok) return;
+          const html = await res.text();
+          const iap = parseAppStoreIapTiersFromHtml(html);
+          if (iap.compactRange) {
+            cand.rawMetric = `${cand.chartSublabel} #${cand.rank} · 内购 ${iap.compactRange}${cand.yearTag}`;
+          }
+          if (iap.summaryLine) {
+            cand.summary = `${cand.summary} | 内购定价档位: ${iap.summaryLine}`;
+          }
+        } catch {
+          // Gracefully preserve RSS + Lookup metadata if detail HTML fetch fails or is unmocked
+        }
+      })
+    );
+  }
+
+  return selectedCandidates.map(
+    ({
+      score: _s,
+      bundleId: _b,
+      trackId: _t,
+      country: _co,
+      rank: _rk,
+      chartSublabel: _cs,
+      yearTag: _yt,
+      chartKey: _c,
+      indieHighlights: _ih,
+      ...cleanItem
+    }) => cleanItem
+  );
 }
 
 // ============================================================================
@@ -1236,4 +1881,772 @@ function formatDeltaCount(n: number): string {
   const safe = Math.max(0, Math.round(n));
   if (safe >= 10_000) return `${(safe / 1000).toFixed(1)}k`;
   return safe.toLocaleString("en-US");
+}
+
+// ============================================================================
+// 4. Microns.io 微型 SaaS / Shopify 插件 / 独立 App 并购挂牌市场（专挖 $1k–$100k ARR 一人公司真实成交与在售标的）
+// ============================================================================
+const MICRONS_SOFTWARE_CATEGORY_RE =
+  /\b(micro[\s-]?saas|saas|web\s*app|mobile\s*app|ios\s*app|android\s*app|shopify\s*app|chrome\s*extension|browser\s*extension|plugin|add[\s-]?on|ai\b|developer\s*tool|api|sdk|software|automation|platform|directory)\b/i;
+
+const MICRONS_NON_SOFTWARE_REJECT_RE =
+  /\b(dropshipping|supplements?\b|youtube\s+channel|tiktok\s+account|instagram\s+page|pdf\s+guide|ebook|merch|physical\s+product|apparel|clothing)\b/i;
+
+const MICRONS_PURE_AGENCY_CATEGORY_RE =
+  /^(?:agency|e-?commerce|youtube|newsletter|blog|content|community|marketplace\s+store)$/i;
+
+export interface MicronsCatalogCard {
+  slug: string;
+  url: string;
+  title: string;
+  pitch: string;
+  category: string;
+  annualRevenueUsd: number;
+  askingPriceUsd: number;
+  isSold: boolean;
+}
+
+export interface MicronsDetailParsed {
+  title?: string;
+  category?: string;
+  pitch?: string;
+  publishedAtIso?: string;
+  arrUsd?: number;
+  askingPriceUsd?: number;
+  customersCount?: number;
+  launchedYear?: number;
+  isSold: boolean;
+  overviewText?: string;
+}
+
+function humanizeMicronsSlug(slug: string): string {
+  return slug
+    .replace(/-[a-f0-9]{5}$/i, "")
+    .split("-")
+    .filter(Boolean)
+    .map((w) =>
+      /^(ai|saas|ios|api|sdk|sdks|seo|crm|erp|llm|b2b|pdf|pos|mac)$/i.test(w)
+        ? w.toUpperCase()
+        : w.charAt(0).toUpperCase() + w.slice(1)
+    )
+    .join(" ");
+}
+
+function tokenizeHtmlSegments(fragment: string): string[] {
+  return fragment
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .split(/<[^>]+>/g)
+    .map((t) => cleanText(decodeBasicHtmlEntities(t)))
+    .filter((t) => t.length > 0);
+}
+
+export function parseMicronsCatalogHtml(html: string): MicronsCatalogCard[] {
+  if (!html) return [];
+  const bySlug = new Map<string, MicronsCatalogCard>();
+
+  const ingestTokens = (slug: string, rawSegmentHtml: string) => {
+    const tokens = tokenizeHtmlSegments(rawSegmentHtml);
+    if (tokens.length === 0) return;
+
+    let isSold = false;
+    let category = "";
+    let annualRevenueUsd = 0;
+    let askingPriceUsd = 0;
+    const narrativeTokens: string[] = [];
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!;
+      const nextTok = tokens[i + 1] ?? "";
+
+      if (/^(?:sold|already\s+sold)$/i.test(tok)) {
+        isSold = true;
+        continue;
+      }
+      if (/^(?:exit\s+price)$/i.test(tok)) {
+        isSold = true;
+        continue;
+      }
+      if (
+        /^\$[\d,]+(?:\.\d+)?[kKmM]?$/.test(tok) &&
+        /^(?:ttm\s+revenue|annual\s+revenue|arr|mrr|monthly\s+revenue)$/i.test(
+          nextTok
+        )
+      ) {
+        const val = parseDollarValue(tok);
+        annualRevenueUsd = /mrr|monthly/i.test(nextTok) ? val * 12 : val;
+        i += 1;
+        continue;
+      }
+      if (
+        /^\$[\d,]+(?:\.\d+)?[kKmM]?$/.test(tok) &&
+        /^(?:asking\s+price|exit\s+price|price)$/i.test(nextTok)
+      ) {
+        askingPriceUsd = parseDollarValue(tok);
+        if (/exit\s+price/i.test(nextTok)) isSold = true;
+        i += 1;
+        continue;
+      }
+      if (
+        !category &&
+        /^(?:Micro-SaaS|SaaS|Mobile\s+App|Web\s+App|Shopify\s+App|AI(?:\s+Tool|\s+App)?|Chrome\s+Extension|Plugin|Developer\s+Tool|Directory|Newsletter|Agency|E-commerce|YouTube|Content|Community|Marketplace)$/i.test(
+          tok
+        )
+      ) {
+        category = tok;
+        continue;
+      }
+      if (
+        !/^(?:ttm\s+revenue|annual\s+revenue|asking\s+price|exit\s+price|view\s+startup|learn\s+more|new|featured)$/i.test(
+          tok
+        ) &&
+        !/^\$[\d,]+/.test(tok)
+      ) {
+        narrativeTokens.push(tok);
+      }
+    }
+
+    const title = narrativeTokens[0] || humanizeMicronsSlug(slug);
+    const pitch = narrativeTokens
+      .slice(1)
+      .join(" ")
+      .replace(/\b(?:Want to see all listings\?|No items found\.)[\s\S]*$/i, "")
+      .trim()
+      .slice(0, 280);
+    const url = `https://www.microns.io/startup-listings/${slug}`;
+
+    const prev = bySlug.get(slug);
+    if (!prev || annualRevenueUsd > prev.annualRevenueUsd || pitch.length > prev.pitch.length) {
+      bySlug.set(slug, {
+        slug,
+        url,
+        title,
+        pitch,
+        category: category || prev?.category || "",
+        annualRevenueUsd: annualRevenueUsd || prev?.annualRevenueUsd || 0,
+        askingPriceUsd: askingPriceUsd || prev?.askingPriceUsd || 0,
+        isSold: isSold || Boolean(prev?.isSold),
+      });
+    }
+  };
+
+  for (const m of html.matchAll(
+    /<a[^>]+href=["'](?:https:\/\/www\.microns\.io)?\/startup-listings\/([a-z0-9-]+)["'][^>]*>([\s\S]*?)<\/a>/gi
+  )) {
+    const slug = m[1]?.toLowerCase();
+    const inner = m[2] ?? "";
+    if (slug && inner.replace(/<[^>]+>/g, "").trim().length > 12) {
+      ingestTokens(slug, inner);
+    }
+  }
+
+  const rawListBlocks = html.split(/<div[^>]+role=["']listitem["'][^>]*>/i).slice(1);
+  let activeSlug: string | null = null;
+  let activeBuffer = "";
+
+  const flushActive = () => {
+    if (activeSlug && activeBuffer) {
+      const clipped = activeBuffer.split(/<div[^>]+class=["'][^"']*w-pagination/i)[0] ?? activeBuffer;
+      ingestTokens(activeSlug, clipped.slice(0, 4500));
+    }
+    activeSlug = null;
+    activeBuffer = "";
+  };
+
+  for (const block of rawListBlocks) {
+    const slugMatch = block.match(
+      /href=["'](?:https:\/\/www\.microns\.io)?\/startup-listings\/([a-z0-9-]+)["']/i
+    );
+    if (slugMatch?.[1]) {
+      flushActive();
+      activeSlug = slugMatch[1].toLowerCase();
+      activeBuffer = block;
+    } else if (activeSlug) {
+      activeBuffer += ` ${block}`;
+    }
+  }
+  flushActive();
+
+  return Array.from(bySlug.values());
+}
+
+export function parseMicronsDetailHtml(html: string): MicronsDetailParsed {
+  if (!html) return { isSold: false };
+  const tokens = tokenizeHtmlSegments(html);
+
+  // Scope hero metric & Sold status scanning strictly before "Overview" / "Similar startups"
+  // so SOLD badges in the bottom "Similar Startups" carousel never taint active For-Sale listings.
+  const ovIdx = tokens.findIndex((t) => /^overview$/i.test(t));
+  const simIdx = tokens.findIndex((t) =>
+    /^(?:similar\s+startups?|other\s+startups?|more\s+startups?)$/i.test(t)
+  );
+  const headerBoundary =
+    ovIdx !== -1
+      ? ovIdx
+      : simIdx !== -1
+        ? simIdx
+        : Math.min(tokens.length, 45);
+  const headerTokens = tokens.slice(0, headerBoundary);
+  const isSold = headerTokens.some((t) =>
+    /^(?:already\s+sold|sold|exit\s+price)$/i.test(t)
+  );
+
+  let arrUsd: number | undefined;
+  let askingPriceUsd: number | undefined;
+  let customersCount: number | undefined;
+  let launchedYear: number | undefined;
+  let publishedAtIso: string | undefined;
+
+  for (let i = 0; i < headerTokens.length; i++) {
+    const tok = headerTokens[i]!;
+    const nextTok = headerTokens[i + 1] ?? "";
+
+    if (/^published\s+on$/i.test(tok) && nextTok) {
+      const parsedTs = Date.parse(nextTok);
+      if (Number.isFinite(parsedTs)) {
+        publishedAtIso = new Date(parsedTs).toISOString();
+      }
+    } else if (
+      /^\$[\d,]+(?:\.\d+)?[kKmM]?$/.test(tok) &&
+      /^(?:arr|ttm\s+revenue|annual\s+revenue|mrr)$/i.test(nextTok)
+    ) {
+      const val = parseDollarValue(tok);
+      if (val > 0) {
+        arrUsd = /mrr/i.test(nextTok) ? val * 12 : val;
+      }
+    } else if (
+      /^\$[\d,]+(?:\.\d+)?[kKmM]?$/.test(tok) &&
+      /^(?:asking\s+price|exit\s+price)$/i.test(nextTok)
+    ) {
+      const val = parseDollarValue(tok);
+      if (val > 0) askingPriceUsd = val;
+    } else if (/^[\d,]+$/.test(tok) && /^customers?$/i.test(nextTok)) {
+      const c = Number(tok.replace(/,/g, ""));
+      if (Number.isFinite(c) && c > 0) customersCount = c;
+    } else if (/^(?:19|20)\d{2}$/.test(tok) && /^launched$/i.test(nextTok)) {
+      launchedYear = Number(tok);
+    }
+  }
+
+  const h1Raw = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+  const title = h1Raw ? cleanText(decodeBasicHtmlEntities(h1Raw)) : undefined;
+
+  let overviewText: string | undefined;
+  if (ovIdx !== -1 && tokens[ovIdx + 1]) {
+    const ovEnd =
+      simIdx !== -1 && simIdx > ovIdx ? Math.min(simIdx, ovIdx + 10) : ovIdx + 8;
+    const joined = tokens
+      .slice(ovIdx + 1, ovEnd)
+      .filter(
+        (t) =>
+          !/^(?:contact\s+founder|join\s+microns|similar\s+startups|subscribe|buy\s+startup|want\s+to\s+see\s+all\s+listings|no\s+items\s+found)/i.test(
+            t
+          )
+      )
+      .join(" ");
+    const decoded = cleanText(decodeBasicHtmlEntities(joined)).replace(
+      /\b(?:Want to see all listings\?|No items found\.)[\s\S]*$/i,
+      ""
+    );
+    if (decoded.length >= 40) {
+      overviewText = decoded.slice(0, 520);
+    }
+  }
+
+  return {
+    title,
+    publishedAtIso,
+    arrUsd,
+    askingPriceUsd,
+    customersCount,
+    launchedYear,
+    isSold,
+    overviewText,
+  };
+}
+
+export async function fetchMicronsListings(
+  limit = 6,
+  excludeUrls?: Set<string>
+): Promise<RawFetchedItem[]> {
+  if (limit <= 0) return [];
+  try {
+    const [catalogRes, homeRes] = await Promise.allSettled([
+      fetchWithTimeout(
+        "https://www.microns.io/online-businesses-and-startups-for-sale",
+        {},
+        12_000
+      ),
+      fetchWithTimeout("https://www.microns.io/", {}, 12_000),
+    ]);
+
+    const mergedBySlug = new Map<string, MicronsCatalogCard>();
+    for (const settled of [catalogRes, homeRes]) {
+      if (settled.status !== "fulfilled" || !settled.value.ok) continue;
+      const html = await settled.value.text();
+      const cards = parseMicronsCatalogHtml(html);
+      addScannedCountFromExternal(cards.length);
+      for (const card of cards) {
+        const existing = mergedBySlug.get(card.slug);
+        if (
+          !existing ||
+          card.annualRevenueUsd > existing.annualRevenueUsd ||
+          card.pitch.length > existing.pitch.length
+        ) {
+          mergedBySlug.set(card.slug, {
+            ...existing,
+            ...card,
+            category: card.category || existing?.category || "",
+            annualRevenueUsd:
+              card.annualRevenueUsd || existing?.annualRevenueUsd || 0,
+            askingPriceUsd:
+              card.askingPriceUsd || existing?.askingPriceUsd || 0,
+          });
+        }
+      }
+    }
+
+    const excludedLower = new Set(
+      Array.from(excludeUrls ?? [], (u) => u.trim().toLowerCase().replace(/\/+$/, ""))
+    );
+
+    const eligible = Array.from(mergedBySlug.values())
+      .filter((card) => {
+        if (!isSafeHttpsUrl(card.url)) return false;
+        if (excludedLower.has(card.url.toLowerCase())) return false;
+        const blob = `${card.title} ${card.pitch} ${card.category} ${card.slug.replace(/-/g, " ")}`;
+        if (MICRONS_NON_SOFTWARE_REJECT_RE.test(blob)) return false;
+        if (
+          card.category &&
+          MICRONS_PURE_AGENCY_CATEGORY_RE.test(card.category.trim()) &&
+          !MICRONS_SOFTWARE_CATEGORY_RE.test(`${card.title} ${card.slug.replace(/-/g, " ")}`)
+        ) {
+          return false;
+        }
+        if (!MICRONS_SOFTWARE_CATEGORY_RE.test(blob)) return false;
+        return card.annualRevenueUsd >= 300 || card.askingPriceUsd >= 1_000;
+      })
+      .map((card) => {
+        const activeBonus = card.isSold ? 0 : 120;
+        const revScore = Math.min(85, Math.log10(Math.max(10, card.annualRevenueUsd)) * 20);
+        const microSaasSweetSpot =
+          card.annualRevenueUsd >= 1_200 && card.annualRevenueUsd <= 180_000
+            ? 25
+            : 8;
+        return {
+          card,
+          rankScore: activeBonus + revScore + microSaasSweetSpot,
+        };
+      })
+      .sort((a, b) => b.rankScore - a.rankScore)
+      .slice(0, limit);
+
+    const results: RawFetchedItem[] = [];
+    const detailConcurrency = 3;
+
+    for (let offset = 0; offset < eligible.length; offset += detailConcurrency) {
+      const slice = eligible.slice(offset, offset + detailConcurrency);
+      const batchItems = await Promise.all(
+        slice.map(async ({ card }): Promise<RawFetchedItem> => {
+          let detail: MicronsDetailParsed = { isSold: card.isSold };
+          try {
+            const dRes = await fetchWithTimeout(card.url, {}, 9000);
+            if (dRes.ok) {
+              detail = parseMicronsDetailHtml(await dRes.text());
+            }
+          } catch {
+            // Fall back to catalog card metrics
+          }
+
+          const arrUsd = detail.arrUsd ?? card.annualRevenueUsd;
+          const askUsd = detail.askingPriceUsd ?? card.askingPriceUsd;
+          const isSold = detail.isSold || card.isSold;
+          const multiple =
+            arrUsd > 0 && askUsd > 0 && askUsd / arrUsd <= 25
+              ? (askUsd / arrUsd).toFixed(1).replace(/\.0$/, "")
+              : null;
+
+          const metricParts: string[] = [];
+          if (arrUsd > 0) metricParts.push(`ARR ${formatCompactUsd(arrUsd)}`);
+          if (askUsd > 0) {
+            metricParts.push(
+              `${isSold ? "成交价" : "售价"} ${formatCompactUsd(askUsd)}${
+                multiple ? ` (${multiple}x)` : ""
+              }`
+            );
+          }
+          if (detail.customersCount && metricParts.length < 3) {
+            metricParts.push(`${detail.customersCount} 付费客户`);
+          }
+
+          const cleanTitle = (detail.title || card.title)
+            .replace(/\s+For\s+Sale$/i, "")
+            .trim();
+          const headlineSuffix =
+            arrUsd > 0
+              ? ` — ARR ${formatCompactUsd(arrUsd)}${
+                  askUsd > 0 ? ` (${isSold ? "Sold" : "Asking"} ${formatCompactUsd(askUsd)})` : ""
+                }`
+              : "";
+
+          const metaBits = [
+            card.category || "Micro-SaaS",
+            arrUsd > 0 ? `ARR/TTM Revenue: ${formatCompactUsd(arrUsd)}` : "",
+            askUsd > 0
+              ? `${isSold ? "Exit Price" : "Asking Price"}: ${formatCompactUsd(askUsd)}${
+                  multiple ? ` (${multiple}x ARR multiple)` : ""
+                }`
+              : "",
+            detail.customersCount ? `Paying Customers: ${detail.customersCount}` : "",
+            detail.launchedYear ? `Launched: ${detail.launchedYear}` : "",
+          ].filter(Boolean);
+
+          const summaryBody = detail.overviewText || card.pitch || cleanTitle;
+
+          return {
+            title: `${cleanTitle}${headlineSuffix}`,
+            summary: `[Microns.io ${isSold ? "Verified Exit Case" : "Micro-SaaS For Sale"} | ${metaBits.join(" | ")}] ${
+              card.pitch && detail.overviewText ? `${card.pitch} — ` : ""
+            }${summaryBody}`.slice(0, 820),
+            url: card.url,
+            sourcePlatform: "microns",
+            sourceSublabel: isSold ? "Microns 成交案例" : "Microns 微型并购",
+            rawMetric:
+              metricParts.join(" · ") ||
+              (isSold ? "Microns 成交案例" : "Microns 待售标的"),
+            publishedAt: detail.publishedAtIso || new Date().toISOString(),
+            launchMeta: {
+              discussionUrl: card.url,
+              ...(detail.launchedYear
+                ? { releaseYear: detail.launchedYear }
+                : {}),
+            },
+          };
+        })
+      );
+      results.push(...batchItems);
+    }
+
+    return results;
+  } catch (err) {
+    console.warn("[Collector] Microns.io fetch skipped:", err);
+    return [];
+  }
+}
+
+// ============================================================================
+// 5. Skool Discovery 付费订阅榜（公开精确 `付费会员数 × 月费 = 真实订阅 MRR`，专筛 AI 自动化 / SaaS / 出海工作流）
+// ============================================================================
+export const DEFAULT_SKOOL_SEARCH_QUERIES = [
+  "",
+  "ai automation",
+  "saas",
+  "ai agents",
+  "shopify",
+  "nocode",
+  "claude code",
+] as const;
+
+const SKOOL_BUILDER_RE =
+  /\b(ai\b|agent|agents|agentic|automation|automate|n8n|make\.com|zapier|saas|micro[\s-]?saas|software|app|apps|shopify|ecom|ecommerce|nocode|no[\s-]?code|low[\s-]?code|claude|gpt|llm|rag|mcp|cursor|coding|developer|dev\b|workflow|workflows|b2b|outbound|cold\s+email|seo|lead\s+gen|crm|ghl|gohighlevel|scraper|scraping|api|voice\s+ai|ai\s+video)\b/i;
+
+const SKOOL_NOISE_RE =
+  /\b(manifest\w*|biblia|bible|church|christ\w*|jesus|god\b|prayer|faith|spiritual\w*|astrology|tarot|horoscope|dating|seduction|relationship\w*|marriag\w*|divorce|parenting|pregnancy|peptides?|testosterone|steroid\w*|weight\s*loss|keto|fasting|yoga|pilates|meditation|breathwork|calisthenics|soccer|basketball|golf|tennis|pickleball|baseball|mma|boxing|guitar|piano|singing|drumming|forex|trading\s+bots?|day\s*trading|crypto\s*trading|options?\s*trading|stock\s*signals?|prop\s*firm|memecoin|shitcoin|sports?\s*bet\w*|betting|parlay|gambling|casino|poker|credit\s*repair|sober|addiction|dog\s+training|horse)\b/i;
+
+export interface SkoolParsedGroup {
+  id: string;
+  slug: string;
+  url: string;
+  displayName: string;
+  description: string;
+  totalMembers: number;
+  monthlyPriceUsd: number;
+  billingInterval: "month" | "year";
+  rawAmountUsd: number;
+  estimatedMrrUsd: number;
+  membershipModel: number;
+  categoryName?: string;
+  reviewCount?: number;
+  reviewRating?: string;
+  createdAt?: string;
+}
+
+export function evaluateSkoolPaidGroup(
+  rawGroup: Record<string, unknown>,
+  categoryMap?: ReadonlyMap<string, string>
+): SkoolParsedGroup | null {
+  const groupNode =
+    rawGroup.group && typeof rawGroup.group === "object"
+      ? (rawGroup.group as Record<string, unknown>)
+      : rawGroup;
+
+  const slug = String(groupNode.name ?? "").trim().toLowerCase();
+  if (!slug || !/^[a-z0-9][a-z0-9-]{1,70}$/.test(slug)) return null;
+
+  const meta =
+    groupNode.metadata && typeof groupNode.metadata === "object"
+      ? (groupNode.metadata as Record<string, unknown>)
+      : null;
+  if (!meta) return null;
+
+  const membershipModel = Number(meta.membershipModel ?? 0);
+  if (membershipModel !== 2 && membershipModel !== 4) {
+    return null;
+  }
+
+  const rawDisplayPrice =
+    typeof meta.displayPrice === "string" ? meta.displayPrice.trim() : "";
+  if (!rawDisplayPrice) return null;
+
+  let priceObj: {
+    currency?: string;
+    amount?: number;
+    recurring_interval?: string;
+  };
+  try {
+    priceObj = JSON.parse(rawDisplayPrice) as {
+      currency?: string;
+      amount?: number;
+      recurring_interval?: string;
+    };
+  } catch {
+    return null;
+  }
+
+  const currency = String(priceObj.currency ?? "").toLowerCase();
+  const interval = String(priceObj.recurring_interval ?? "").toLowerCase();
+  const cents = Number(priceObj.amount ?? 0);
+  if (currency !== "usd" || !Number.isFinite(cents) || cents <= 0) {
+    return null;
+  }
+  if (interval !== "month" && interval !== "year") {
+    return null;
+  }
+
+  const rawAmountUsd = cents / 100;
+  const monthlyPriceUsd =
+    interval === "year" ? rawAmountUsd / 12 : rawAmountUsd;
+
+  const totalMembers = Number(meta.totalMembers ?? 0);
+  if (
+    monthlyPriceUsd < 15 ||
+    monthlyPriceUsd > 500 ||
+    !Number.isFinite(totalMembers) ||
+    totalMembers < 15 ||
+    totalMembers > 4500
+  ) {
+    return null;
+  }
+
+  const displayName = cleanText(String(meta.displayName ?? "")).trim();
+  const description = cleanText(String(meta.description ?? "")).trim();
+  if (!displayName || displayName.length < 2) return null;
+
+  const categoryId =
+    typeof meta.discoveryCategoryId === "string"
+      ? meta.discoveryCategoryId
+      : "";
+  const categoryName = categoryId ? categoryMap?.get(categoryId) : undefined;
+
+  const textBlob = `${displayName} ${description} ${slug.replace(/-/g, " ")} ${categoryName ?? ""}`;
+  if (SKOOL_NOISE_RE.test(textBlob)) return null;
+  if (!SKOOL_BUILDER_RE.test(textBlob)) return null;
+
+  const estimatedMrrUsd = Math.round(totalMembers * monthlyPriceUsd);
+  if (estimatedMrrUsd < 1_000) return null;
+
+  const reviewCount =
+    typeof meta.reviewCount === "number" && meta.reviewCount > 0
+      ? meta.reviewCount
+      : undefined;
+  const reviewRating =
+    typeof meta.reviewAverageRating === "string" && meta.reviewAverageRating
+      ? meta.reviewAverageRating
+      : undefined;
+
+  return {
+    id: String(groupNode.id ?? slug),
+    slug,
+    url: `https://www.skool.com/${slug}/about`,
+    displayName,
+    description,
+    totalMembers: Math.round(totalMembers),
+    monthlyPriceUsd: Math.round(monthlyPriceUsd * 100) / 100,
+    billingInterval: interval as "month" | "year",
+    rawAmountUsd: Math.round(rawAmountUsd * 100) / 100,
+    estimatedMrrUsd,
+    membershipModel,
+    categoryName,
+    reviewCount,
+    reviewRating,
+    createdAt:
+      typeof groupNode.createdAt === "string" ? groupNode.createdAt : undefined,
+  };
+}
+
+export function parseSkoolDiscoveryNextData(html: string): SkoolParsedGroup[] {
+  if (!html) return [];
+  const nextJsonStr = html.match(
+    /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+  )?.[1];
+  if (!nextJsonStr) return [];
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(nextJsonStr) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+
+  const props =
+    parsed.props && typeof parsed.props === "object"
+      ? (parsed.props as Record<string, unknown>)
+      : null;
+  const pageProps =
+    props?.pageProps && typeof props.pageProps === "object"
+      ? (props.pageProps as Record<string, unknown>)
+      : null;
+  if (!pageProps) return [];
+
+  const categoryMap = new Map<string, string>();
+  if (Array.isArray(pageProps.categories)) {
+    for (const c of pageProps.categories) {
+      if (c && typeof c === "object") {
+        const rec = c as Record<string, unknown>;
+        if (typeof rec.id === "string" && typeof rec.name === "string") {
+          categoryMap.set(rec.id, rec.name);
+        }
+      }
+    }
+  }
+
+  const rawGroups = Array.isArray(pageProps.groups) ? pageProps.groups : [];
+  const out: SkoolParsedGroup[] = [];
+  const seenSlugs = new Set<string>();
+
+  for (const entry of rawGroups) {
+    if (!entry || typeof entry !== "object") continue;
+    const evaluated = evaluateSkoolPaidGroup(
+      entry as Record<string, unknown>,
+      categoryMap
+    );
+    if (!evaluated || seenSlugs.has(evaluated.slug)) continue;
+    seenSlugs.add(evaluated.slug);
+    out.push(evaluated);
+  }
+
+  return out;
+}
+
+export async function fetchSkoolPaidCommunities(
+  limit = 6,
+  excludeUrls?: Set<string>,
+  queries: readonly string[] = DEFAULT_SKOOL_SEARCH_QUERIES
+): Promise<RawFetchedItem[]> {
+  if (limit <= 0) return [];
+  try {
+    const excludedLower = new Set(
+      Array.from(excludeUrls ?? [], (u) => u.trim().toLowerCase().replace(/\/+$/, ""))
+    );
+    const bySlug = new Map<string, SkoolParsedGroup>();
+    const concurrency = 3;
+
+    for (let offset = 0; offset < queries.length; offset += concurrency) {
+      const batchQueries = queries.slice(offset, offset + concurrency);
+      await Promise.all(
+        batchQueries.map(async (q) => {
+          try {
+            const url = q
+              ? `https://www.skool.com/discovery?q=${encodeURIComponent(q)}`
+              : "https://www.skool.com/discovery";
+            const res = await fetchWithTimeout(url, {}, 10_000);
+            if (!res.ok) return;
+            const html = await res.text();
+            const rawCountMatch = html.match(/"groups":\[/);
+            const parsedGroups = parseSkoolDiscoveryNextData(html);
+            addScannedCountFromExternal(
+              rawCountMatch ? Math.max(30, parsedGroups.length) : parsedGroups.length
+            );
+
+            for (const g of parsedGroups) {
+              if (!isSafeHttpsUrl(g.url)) continue;
+              if (
+                excludedLower.has(g.url.toLowerCase()) ||
+                excludedLower.has(`https://www.skool.com/${g.slug}`)
+              ) {
+                continue;
+              }
+              if (!bySlug.has(g.slug)) {
+                bySlug.set(g.slug, g);
+              }
+            }
+          } catch {
+            // Single query failure does not abort remaining vertical queries
+          }
+        })
+      );
+    }
+
+    const nowMs = Date.now();
+    const ranked = Array.from(bySlug.values())
+      .map((g) => {
+        const createdTs = g.createdAt ? Date.parse(g.createdAt) : NaN;
+        const ageMonths = Number.isFinite(createdTs)
+          ? Math.max(1, (nowMs - createdTs) / (30.44 * 86400 * 1000))
+          : 18;
+        const freshnessBonus =
+          ageMonths <= 6 ? 30 : ageMonths <= 14 ? 18 : ageMonths <= 24 ? 8 : 0;
+        const mrrScore = Math.min(90, Math.log10(Math.max(100, g.estimatedMrrUsd)) * 22);
+        const priceArpuBonus = g.monthlyPriceUsd >= 49 ? 14 : 6;
+        return {
+          group: g,
+          ageMonths: Math.round(ageMonths),
+          rankScore: mrrScore + freshnessBonus + priceArpuBonus,
+        };
+      })
+      .sort((a, b) => b.rankScore - a.rankScore)
+      .slice(0, limit);
+
+    return ranked.map(({ group, ageMonths }): RawFetchedItem => {
+      const mrrLabel = formatCompactUsd(group.estimatedMrrUsd);
+      const unitPriceLabel =
+        group.billingInterval === "year"
+          ? `$${Math.round(group.rawAmountUsd)}/yr`
+          : `$${Number.isInteger(group.monthlyPriceUsd) ? group.monthlyPriceUsd : group.monthlyPriceUsd.toFixed(2)}/mo`;
+
+      const reviewBit =
+        group.reviewCount && group.reviewRating
+          ? ` | 评分: ${group.reviewRating}★ (${group.reviewCount} 条评价)`
+          : "";
+      const tierBit =
+        group.membershipModel === 4
+          ? `起步档 ${unitPriceLabel} (多档付费会员)`
+          : `${unitPriceLabel} 纯付费订阅门槛`;
+
+      return {
+        title: `${group.displayName} — ${mrrLabel} MRR (${group.totalMembers.toLocaleString("en-US")} Paid Members × ${unitPriceLabel})`,
+        summary: `[Skool 付费订阅实算 MRR: ${mrrLabel}/mo = ${group.totalMembers.toLocaleString("en-US")} 付费会员 × ${tierBit} | 上线 ${ageMonths} 个月${
+          group.categoryName ? ` | 赛道: ${group.categoryName}` : ""
+        }${reviewBit}] 产品化工作流与定位: ${group.description || group.displayName}`,
+        url: group.url,
+        sourcePlatform: "skool",
+        sourceSublabel: "Skool 付费订阅榜",
+        rawMetric: `${mrrLabel} MRR · ${group.totalMembers} 会员 (${unitPriceLabel})`,
+        publishedAt: group.createdAt || new Date().toISOString(),
+        launchMeta: {
+          discussionUrl: group.url,
+          ...(group.createdAt
+            ? {
+                launchedAt: group.createdAt,
+                ageMonths,
+              }
+            : {}),
+        },
+      };
+    });
+  } catch (err) {
+    console.warn("[Collector] Skool Discovery fetch skipped:", err);
+    return [];
+  }
 }

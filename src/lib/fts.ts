@@ -64,6 +64,8 @@ const AGGREGATOR_HOSTS = new Set([
   "trustmrr.com",
   "acquire.com",
   "app.acquire.com",
+  "microns.io",
+  "skool.com",
   "apps.apple.com",
   "github.com",
 ]);
@@ -143,11 +145,25 @@ export function extractIndexableDomainTokens(
           (segments[0] === "products" || segments[0] === "posts") &&
           segments[1]) ||
         (host === "trustmrr.com" && segments[0] === "startup" && segments[1]) ||
+        (host === "microns.io" &&
+          segments[0] === "startup-listings" &&
+          segments[1]) ||
         (host === "indiehackers.com" &&
           segments[0] === "product" &&
           segments[1])
       ) {
         const cleanSlug = segments[1]!.replace(/-\d+$/, "");
+        pushUnique(cleanSlug);
+        for (const part of cleanSlug.split("-")) {
+          if (part.length >= 3) pushUnique(part);
+        }
+      } else if (
+        host === "skool.com" &&
+        segments[0] &&
+        segments[0] !== "discovery" &&
+        !segments[0].startsWith("@")
+      ) {
+        const cleanSlug = segments[0].replace(/-\d+$/, "");
         pushUnique(cleanSlug);
         for (const part of cleanSlug.split("-")) {
           if (part.length >= 3) pushUnique(part);

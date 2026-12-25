@@ -332,7 +332,9 @@ export function computeGeoSignalPriorityScore(
   const isRev = item.category === "revenue" || item.metricType === "revenue";
   if (isRev) score += 1.65;
   if (item.sourcePlatform === "acquire") score += 1.35;
+  else if (item.sourcePlatform === "microns") score += 1.2;
   else if (item.sourcePlatform === "trustmrr") score += 1.1;
+  else if (item.sourcePlatform === "skool") score += 0.95;
   else if (
     item.sourcePlatform === "indiehackers" ||
     item.sourcePlatform === "appstore"

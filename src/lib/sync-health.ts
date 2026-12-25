@@ -100,6 +100,8 @@ export function buildSourceBreakdown(params: {
     hackernews: toNonNegInt(params.quotas.showHn + params.quotas.askHn),
     indiehackers: toNonNegInt(params.quotas.indiehackers),
     acquire: toNonNegInt(params.quotas.acquire),
+    microns: toNonNegInt(params.quotas.microns),
+    skool: toNonNegInt(params.quotas.skool),
     reddit: toNonNegInt(params.quotas.redditTotal),
     github: toNonNegInt(
       params.quotas.githubTrending + params.quotas.githubBreakout

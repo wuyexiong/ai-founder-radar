@@ -41,6 +41,14 @@ export const PLATFORM_META: Record<
   github: { label: "GitHub", dotClass: "bg-slate-700 dark:bg-slate-300" },
   trustmrr: { label: "TrustMRR", dotClass: "bg-emerald-500" },
   appstore: { label: "App Store", dotClass: "bg-blue-500" },
+  microns: {
+    label: "Microns.io",
+    dotClass: "bg-cyan-600 dark:bg-cyan-400",
+  },
+  skool: {
+    label: "Skool",
+    dotClass: "bg-violet-600 dark:bg-violet-400",
+  },
 };
 
 const CATEGORY_BORDER_CLASS: Record<SignalCategory, string> = {

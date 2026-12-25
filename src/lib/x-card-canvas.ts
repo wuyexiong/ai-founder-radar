@@ -216,6 +216,10 @@ function getPlatformDotHex(
       return "#10B981";
     case "appstore":
       return "#2563EB";
+    case "microns":
+      return "#0891B2";
+    case "skool":
+      return "#7C3AED";
   }
 }
 

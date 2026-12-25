@@ -68,14 +68,16 @@ import { NewsletterCard } from "./NewsletterCard";
 import { PLATFORM_META, SignalCard } from "./SignalCard";
 
 const PLATFORM_ORDER: SourcePlatform[] = [
+  "trustmrr",
+  "acquire",
+  "microns",
+  "skool",
+  "appstore",
+  "reddit",
   "producthunt",
+  "github",
   "hackernews",
   "indiehackers",
-  "acquire",
-  "reddit",
-  "github",
-  "trustmrr",
-  "appstore",
 ];
 
 const COLLAPSED_TAG_LIMIT = 10;

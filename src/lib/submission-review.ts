@@ -216,6 +216,8 @@ export function inferSubmissionPlatform(productUrl: string): SourcePlatform {
     const host = new URL(productUrl).hostname.toLowerCase();
     if (host.endsWith("apps.apple.com")) return "appstore";
     if (host === "github.com" || host.endsWith(".github.com")) return "github";
+    if (host === "microns.io" || host.endsWith(".microns.io")) return "microns";
+    if (host === "skool.com" || host.endsWith(".skool.com")) return "skool";
   } catch {
     // ignore
   }

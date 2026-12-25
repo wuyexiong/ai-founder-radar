@@ -56,6 +56,8 @@ function extractDomainBrand(productUrl?: string | null): string | null {
       "trustmrr.com",
       "acquire.com",
       "app.acquire.com",
+      "microns.io",
+      "skool.com",
       "apps.apple.com",
     ]);
     if (skipHosts.has(host.toLowerCase())) return null;

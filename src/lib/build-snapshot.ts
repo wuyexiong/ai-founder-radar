@@ -688,6 +688,8 @@ export function getSnapshotCuratedGeoFeedData(
     ...(snap.weeklyRevenueLeaderIds ?? []),
     ...(snap.sourceItemIds.acquire?.slice(0, 20) ?? []),
     ...(snap.sourceItemIds.trustmrr?.slice(0, 20) ?? []),
+    ...(snap.sourceItemIds.microns?.slice(0, 14) ?? []),
+    ...(snap.sourceItemIds.skool?.slice(0, 14) ?? []),
     ...(snap.sourceItemIds.indiehackers?.slice(0, 12) ?? []),
     ...(snap.sourceItemIds.appstore?.slice(0, 12) ?? []),
     ...(snap.sourceItemIds.reddit?.slice(0, 15) ?? []),

@@ -18,6 +18,8 @@ import { fetchOfflineDossierEvidence } from "../src/lib/collectors/dossier-conte
 import {
   fetchAppStoreTopGrossing,
   fetchGitHubTrending,
+  fetchMicronsListings,
+  fetchSkoolPaidCommunities,
   fetchTrustMrr,
 } from "../src/lib/collectors/extra-sources";
 import {
@@ -1179,6 +1181,8 @@ async function main() {
     askHnItems,
     ihItems,
     acqItems,
+    micronsItems,
+    skoolItems,
     trustItems,
     appStoreItems,
     githubItems,
@@ -1192,6 +1196,8 @@ async function main() {
     fetchHackerNewsAskHN(quotas.askHn, syncPlan.collectorExcludeUrls),
     fetchIndieHackers(quotas.indiehackers, syncPlan.collectorExcludeUrls),
     fetchAcquireListings(quotas.acquire, syncPlan.collectorExcludeUrls),
+    fetchMicronsListings(quotas.microns, syncPlan.collectorExcludeUrls),
+    fetchSkoolPaidCommunities(quotas.skool, syncPlan.collectorExcludeUrls),
     fetchTrustMrr(quotas.trustmrr, syncPlan.collectorExcludeUrls),
     quotas.appstore > 0
       ? fetchAppStoreTopGrossing(
@@ -1221,6 +1227,8 @@ async function main() {
   const rawStreams = [
     acquireOrEmpty(acqItems),
     trustItems,
+    micronsItems,
+    skoolItems,
     redditItems,
     appStoreItems,
     ihItems,
@@ -1245,6 +1253,8 @@ async function main() {
     hackernews: hnItems.length + askHnItems.length + redditFallbackHnCount,
     indiehackers: ihItems.length,
     acquire: acquireOrEmpty(acqItems).length,
+    microns: micronsItems.length,
+    skool: skoolItems.length,
     reddit: redditNativeCount,
     github: githubItems.length,
     trustmrr: trustItems.length,
@@ -1254,7 +1264,8 @@ async function main() {
   console.log(
     `📡 已扫描 ${rawScannedTotal} 条海外一手动态，初筛命中 ${totalMatchedCount} 条 ` +
       `(PH: ${phItems.length}, ShowHN: ${hnItems.length}, AskHN: ${askHnItems.length}, ` +
-      `IH: ${ihItems.length}, Acquire: ${acqItems.length}, TrustMRR: ${trustItems.length}, ` +
+      `IH: ${ihItems.length}, Acquire: ${acqItems.length}, Microns: ${micronsItems.length}, ` +
+      `Skool: ${skoolItems.length}, TrustMRR: ${trustItems.length}, ` +
       `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditNativeCount})`
   );
 

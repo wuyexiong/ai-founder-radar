@@ -27,6 +27,8 @@ export const SOURCE_PLATFORMS: readonly SourcePlatform[] = [
   "hackernews",
   "indiehackers",
   "acquire",
+  "microns",
+  "skool",
   "reddit",
   "github",
   "trustmrr",
@@ -909,6 +911,90 @@ export const SOURCE_DEFINITIONS: Record<SourcePlatform, SourceDefinition> = {
         h1: "App Store（日米）個人開発・少人数チームの売上上位アプリ分析",
         description:
           "大手企業やハードウェア連動アプリを除外し、日米の仕事効率化・ユーティリティ・写真／動画・ヘルスケア・教育・ビジネス売上上位のインディーアプリを追跡。",
+      },
+    },
+  },
+  microns: {
+    platform: "microns",
+    brandName: "Microns.io",
+    copy: {
+      en: {
+        label: "Microns.io Micro-SaaS M&A",
+        shortLabel: "Microns.io",
+        seoTitle:
+          "Microns.io Micro-SaaS For-Sale Listings, Verified ARR & Solo Acquisition Multiples | AI Founder Radar",
+        h1: "Microns.io Micro-SaaS & Indie App Acquisition Signals",
+        description:
+          "Curated $1K-$100K ARR Micro-SaaS, Shopify apps, and mobile tools listed on Microns.io with verified annual revenue, customer counts, and asking multiples.",
+      },
+      zh: {
+        label: "Microns 微型 SaaS 并购",
+        shortLabel: "Microns.io",
+        seoTitle:
+          "Microns.io 微型 SaaS 并购挂牌精选：$1k-$100k ARR 一人公司真实流水与估值拆解 | AI Founder Radar",
+        h1: "Microns.io 微型 SaaS 与独立应用并购挂牌信号",
+        description:
+          "专挖适合一人公司体量（$1k-$100k ARR）的 Micro-SaaS、Shopify 插件与移动端工具在售及成交标的，拆解真实付费客户数、ARR 与收购倍数。",
+      },
+      "zh-TW": {
+        label: "Microns 微型 SaaS 併購",
+        shortLabel: "Microns.io",
+        seoTitle:
+          "Microns.io 微型 SaaS 併購掛牌精選：$1k-$100k ARR 一人公司真實流水與估值拆解 | AI Founder Radar",
+        h1: "Microns.io 微型 SaaS 與獨立應用併購掛牌信號",
+        description:
+          "專挖適合一人公司體量（$1k-$100k ARR）的 Micro-SaaS、Shopify 外掛與行動端工具在售及成交標的，拆解真實付費客戶數、ARR 與收購倍數。",
+      },
+      ja: {
+        label: "Microns.io マイクロSaaS売却案件",
+        shortLabel: "Microns.io",
+        seoTitle:
+          "Microns.io マイクロSaaS M&A売却案件：ARR $1K〜$100K 個人開発プロダクトの収益＆評価倍率 | AI Founder Radar",
+        h1: "Microns.io マイクロSaaS・個人開発アプリM&Aシグナル",
+        description:
+          "個人開発者が再現・買収しやすいARR $1K〜$100K規模のMicro-SaaS、Shopifyアプリ、モバイルツールの実績売上・顧客数・売却希望倍率を分析。",
+      },
+    },
+  },
+  skool: {
+    platform: "skool",
+    brandName: "Skool",
+    copy: {
+      en: {
+        label: "Skool Paid Subscriptions",
+        shortLabel: "Skool",
+        seoTitle:
+          "Skool Paid AI & SaaS Subscriptions: Public Member Count x Monthly Price MRR Breakdowns | AI Founder Radar",
+        h1: "Skool Paid AI Workflow & Builder Subscription MRR Signals",
+        description:
+          "Transparent recurring revenue signals from Skool paid subscription products and AI workflow memberships, calculated directly from active paid members times monthly price.",
+      },
+      zh: {
+        label: "Skool 付费订阅榜",
+        shortLabel: "Skool",
+        seoTitle:
+          "Skool 付费订阅榜：按「真实付费会员数 × 月费」实算 MRR 的海外 AI 工作流与垂直工具商业拆解 | AI Founder Radar",
+        h1: "Skool 海外付费订阅（人数 × 月费实算 MRR）高变现案例",
+        description:
+          "追踪海外创作者与开发者在 Skool 上跑通高客单价月付订阅的 AI 自动化工作流、SaaS 增长系统与垂直行业工具会员，直接通过公开付费人数 × 月费还原真实 MRR。",
+      },
+      "zh-TW": {
+        label: "Skool 付費訂閱榜",
+        shortLabel: "Skool",
+        seoTitle:
+          "Skool 付費訂閱榜：按「真實付費會員數 × 月費」實算 MRR 的海外 AI 工作流與垂直工具商業拆解 | AI Founder Radar",
+        h1: "Skool 海外付費訂閱（人數 × 月費實算 MRR）高變現案例",
+        description:
+          "追蹤海外創作者與開發者在 Skool 上跑通高客單價月付訂閱的 AI 自動化工作流、SaaS 成長系統與垂直產業工具會員，直接透過公開付費人數 × 月費還原真實 MRR。",
+      },
+      ja: {
+        label: "Skool 有料サブスク収益ランキング",
+        shortLabel: "Skool",
+        seoTitle:
+          "Skool 有料サブスク分析：公開会員数×月額料金で算出するAI自動化・SaaSモデルのリアルMRR | AI Founder Radar",
+        h1: "Skool 有料AIワークフロー＆サブスクモデルMRRシグナル",
+        description:
+          "公開されている有料会員数×月額単価からリアルなMRRを直接算出。AIエージェント自動化、SaaSグロース、バーティカル業務支援の高収益サブスク事例を厳選。",
       },
     },
   },

@@ -10,7 +10,9 @@ export type SourcePlatform =
   | "acquire"
   | "github"
   | "trustmrr"
-  | "appstore";
+  | "appstore"
+  | "microns"
+  | "skool";
 
 export type MetricType = "revenue" | "heat" | "pain";
 

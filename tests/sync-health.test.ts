@@ -38,6 +38,8 @@ function makeHealthyBreakdown(
       hackernews: 14,
       indiehackers: 3,
       acquire: 3,
+      microns: 4,
+      skool: 4,
       reddit: 8,
       github: 14,
       trustmrr: 10,

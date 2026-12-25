@@ -5,7 +5,7 @@ const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const COMMUNITY_HOSTS_RE =
-  /(^|\.)(reddit\.com|redd\.it|news\.ycombinator\.com|producthunt\.com|indiehackers\.com|trustmrr\.com|acquire\.com|apps\.apple\.com)$/i;
+  /(^|\.)(reddit\.com|redd\.it|news\.ycombinator\.com|producthunt\.com|indiehackers\.com|trustmrr\.com|acquire\.com|microns\.io|skool\.com|apps\.apple\.com)$/i;
 
 interface FingerprintRule {
   label: string;
