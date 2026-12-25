@@ -157,6 +157,20 @@ export function formatSqlWithInlineParams(
       continue;
     }
 
+    if (ch === "/" && sql[i + 1] === "*") {
+      out += "/*";
+      i += 2;
+      while (i < sql.length && !(sql[i] === "*" && sql[i + 1] === "/")) {
+        out += sql[i]!;
+        i += 1;
+      }
+      if (i < sql.length) {
+        out += "*/";
+        i += 2;
+      }
+      continue;
+    }
+
     if (ch === "?") {
       let digits = "";
       let j = i + 1;
@@ -321,6 +335,25 @@ export function createHttpD1Executor(config: HttpD1Config): D1Executor {
     config.accountId.trim()
   )}/d1/database/${encodeURIComponent(config.databaseId.trim())}/query`;
   const fetchFn = config.fetchImpl ?? globalThis.fetch;
+  let batchPayloadUnsupported = false;
+
+  class D1HttpStatusError extends Error {
+    readonly status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.name = "D1HttpStatusError";
+      this.status = status;
+    }
+  }
+
+  const isBatchSchemaRejection = (err: unknown): boolean => {
+    if (!(err instanceof D1HttpStatusError) || err.status !== 400) {
+      return false;
+    }
+    return !/SQLITE_|no such table|no such column|syntax error|constraint failed|UNIQUE constraint|CHECK constraint/i.test(
+      err.message
+    );
+  };
 
   const postQuery = async <T = Record<string, unknown>>(
     body: Record<string, unknown>
@@ -343,7 +376,7 @@ export function createHttpD1Executor(config: HttpD1Config): D1Executor {
       const errMsg =
         payload?.errors?.map((e) => e.message).filter(Boolean).join("; ") ||
         `D1 HTTP API ${res.status}`;
-      throw new Error(errMsg);
+      throw new D1HttpStatusError(errMsg, res.status);
     }
 
     return payload.result.map((entry) => ({
@@ -381,10 +414,25 @@ export function createHttpD1Executor(config: HttpD1Config): D1Executor {
     ): Promise<D1QueryResult<T>[]> {
       if (statements.length === 0) return [];
       const out: D1QueryResult<T>[] = [];
+      const runCombinedSql = async (
+        chunk: readonly D1StatementSpec[]
+      ): Promise<D1QueryResult<T>[]> => {
+        const combinedSql = chunk
+          .map((s) =>
+            formatSqlWithInlineParams(s.sql, s.params).replace(/;\s*$/, "")
+          )
+          .join(";\n");
+        return postQuery<T>({ sql: combinedSql });
+      };
+
       for (let i = 0; i < statements.length; i += D1_MAX_BATCH_STATEMENTS) {
         const chunk = statements.slice(i, i + D1_MAX_BATCH_STATEMENTS);
         if (chunk.length === 1) {
           out.push(await this.query<T>(chunk[0]!.sql, chunk[0]!.params));
+          continue;
+        }
+        if (batchPayloadUnsupported) {
+          out.push(...(await runCombinedSql(chunk)));
           continue;
         }
         try {
@@ -396,12 +444,14 @@ export function createHttpD1Executor(config: HttpD1Config): D1Executor {
           };
           const batchRes = await postQuery<T>(batchBody);
           out.push(...batchRes);
-        } catch {
-          const combinedSql = chunk
-            .map((s) => formatSqlWithInlineParams(s.sql, s.params).replace(/;\s*$/, ""))
-            .join(";\n");
-          const multiRes = await postQuery<T>({ sql: combinedSql });
-          out.push(...multiRes);
+        } catch (err) {
+          // Only fall back & memoize when the D1 REST endpoint rejects the `{ batch }` JSON schema (HTTP 400).
+          // Never re-execute write batches on network timeouts, HTTP 429/5xx, or SQLite constraint/table errors.
+          if (!isBatchSchemaRejection(err)) {
+            throw err;
+          }
+          batchPayloadUnsupported = true;
+          out.push(...(await runCombinedSql(chunk)));
         }
       }
       return out;

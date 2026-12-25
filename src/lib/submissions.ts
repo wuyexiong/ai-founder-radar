@@ -16,7 +16,9 @@ export const SUBMISSION_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const MAX_SUBMISSIONS_PER_WINDOW = 5;
 
 const PRIVATE_IPV4_RE =
-  /^(?:127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
+  /^(?:127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|(?:22[4-9]|23\d|24\d|25[0-5])\.)/;
+const REBINDING_HOST_SUFFIX_RE =
+  /\.(?:nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)$/;
 
 const submissionIpLimiter = createBoundedIpRateLimiter({
   windowMs: SUBMISSION_RATE_WINDOW_MS,
@@ -35,9 +37,11 @@ export function checkSubmissionMemoryRateLimit(bucketKey: string): boolean {
 export function sanitizeSubmissionName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = raw.replace(/[\r\n\0\t]+/g, " ").replace(/\s+/g, " ").trim();
+  const cpLen = Array.from(cleaned).length;
   if (
-    cleaned.length < SUBMISSION_NAME_MIN ||
-    cleaned.length > SUBMISSION_NAME_MAX
+    cpLen < SUBMISSION_NAME_MIN ||
+    cleaned.length > SUBMISSION_NAME_MAX ||
+    cpLen > SUBMISSION_NAME_MAX
   ) {
     return null;
   }
@@ -60,7 +64,10 @@ export function sanitizeSubmissionUrl(raw: unknown): string | null {
     if (parsed.username || parsed.password) {
       return null;
     }
-    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const host = parsed.hostname
+      .replace(/^\[|\]$/g, "")
+      .replace(/\.+$/, "")
+      .toLowerCase();
     if (
       !host ||
       !host.includes(".") ||
@@ -68,11 +75,13 @@ export function sanitizeSubmissionUrl(raw: unknown): string | null {
       host.endsWith(".localhost") ||
       host.endsWith(".local") ||
       host.endsWith(".internal") ||
+      REBINDING_HOST_SUFFIX_RE.test(host) ||
       host.includes(":") ||
       PRIVATE_IPV4_RE.test(host)
     ) {
       return null;
     }
+    parsed.hostname = host;
     return parsed.toString();
   } catch {
     return null;
@@ -86,9 +95,11 @@ export function sanitizeSubmissionTagline(raw: unknown): string | null {
     .replace(/[\r\n]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  const cpLen = Array.from(cleaned).length;
   if (
-    cleaned.length < SUBMISSION_TAGLINE_MIN ||
-    cleaned.length > SUBMISSION_TAGLINE_MAX
+    cpLen < SUBMISSION_TAGLINE_MIN ||
+    cleaned.length > SUBMISSION_TAGLINE_MAX ||
+    cpLen > SUBMISSION_TAGLINE_MAX
   ) {
     return null;
   }

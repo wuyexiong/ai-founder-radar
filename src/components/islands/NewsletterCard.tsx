@@ -45,6 +45,7 @@ export function NewsletterCard({
   const [turnstileActivated, setTurnstileActivated] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+  const [turnstileFailed, setTurnstileFailed] = useState(false);
   const [status, setStatus] = useState<SubscribeUiStatus>("idle");
   const tokenWaiterRef = useRef<((tok: string) => void) | null>(null);
 
@@ -60,10 +61,20 @@ export function NewsletterCard({
 
   const handleTurnstileTokenChange = (tok: string) => {
     setTurnstileToken(tok);
+    if (tok) setTurnstileFailed(false);
     if (tok && tokenWaiterRef.current) {
       const resolve = tokenWaiterRef.current;
       tokenWaiterRef.current = null;
       resolve(tok);
+    }
+  };
+
+  const handleTurnstileLoadError = () => {
+    setTurnstileFailed(true);
+    if (tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve("");
     }
   };
 
@@ -74,7 +85,7 @@ export function NewsletterCard({
 
     setStatus("submitting");
     let effectiveToken = turnstileToken;
-    if (turnstileSiteKey?.trim() && !effectiveToken) {
+    if (turnstileSiteKey?.trim() && !effectiveToken && !turnstileFailed) {
       setTurnstileActivated(true);
       effectiveToken = await new Promise<string>((resolve) => {
         const timer = setTimeout(() => {
@@ -424,6 +435,7 @@ export function NewsletterCard({
               active={turnstileActivated || emailInput.trim().length > 0}
               resetNonce={turnstileResetNonce}
               onTokenChange={handleTurnstileTokenChange}
+              onLoadError={handleTurnstileLoadError}
             />
             {status === "rate_limited" && (
               <p className="text-[11px] text-amber-700 dark:text-amber-400">

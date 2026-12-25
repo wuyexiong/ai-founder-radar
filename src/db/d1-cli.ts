@@ -83,19 +83,23 @@ export function createSqliteD1Executor(sqliteDb: DatabaseSync): D1Executor {
     ): Promise<D1QueryResult<T>[]> {
       if (statements.length === 0) return [];
       const out: D1QueryResult<T>[] = [];
-      sqliteDb.exec("BEGIN IMMEDIATE");
-      try {
-        for (const s of statements) {
-          out.push(execSingle<T>(s.sql, s.params));
-        }
-        sqliteDb.exec("COMMIT");
-      } catch (err) {
+      // Mirror Cloudflare D1's hard 40-statement per-batch transaction boundary
+      for (let i = 0; i < statements.length; i += D1_MAX_BATCH_STATEMENTS) {
+        const chunk = statements.slice(i, i + D1_MAX_BATCH_STATEMENTS);
+        sqliteDb.exec("BEGIN IMMEDIATE");
         try {
-          sqliteDb.exec("ROLLBACK");
-        } catch {
-          // ignore rollback error
+          for (const s of chunk) {
+            out.push(execSingle<T>(s.sql, s.params));
+          }
+          sqliteDb.exec("COMMIT");
+        } catch (err) {
+          try {
+            sqliteDb.exec("ROLLBACK");
+          } catch {
+            // ignore rollback error
+          }
+          throw err;
         }
-        throw err;
       }
       return out;
     },

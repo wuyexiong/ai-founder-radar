@@ -208,6 +208,7 @@ export function buildSignalUpsertStatements(
         )
         ON CONFLICT(source_url) DO UPDATE SET
           title_zh = excluded.title_zh,
+          title_orig = excluded.title_orig,
           category = excluded.category,
           what_it_is = excluded.what_it_is,
           business_signal = excluded.business_signal,
@@ -216,10 +217,14 @@ export function buildSignalUpsertStatements(
           metric_type = excluded.metric_type,
           tags_json = excluded.tags_json,
           topics_json = excluded.topics_json,
-          seo_slug = excluded.seo_slug,
+          seo_slug = CASE
+            WHEN signal_items.id = excluded.id THEN excluded.seo_slug
+            ELSE replace(excluded.seo_slug, excluded.id, signal_items.id)
+          END,
           translations_json = excluded.translations_json,
           score = excluded.score,
-          is_top_pick = excluded.is_top_pick`;
+          is_top_pick = excluded.is_top_pick,
+          source_sublabel = excluded.source_sublabel`;
 
   const lookupCol = conflictTarget === "id" ? "id" : "source_url";
   const lookupVal = conflictTarget === "id" ? record.id : record.sourceUrl;
@@ -386,6 +391,10 @@ export function buildHubStatsRefreshStatements(
               revenue_count = excluded.revenue_count,
               last_modified_date = excluded.last_modified_date,
               updated_at = excluded.updated_at`,
+      params: [nowIso],
+    },
+    {
+      sql: `DELETE FROM hub_stats WHERE updated_at < ?1`,
       params: [nowIso],
     },
   ];

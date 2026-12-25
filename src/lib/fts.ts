@@ -382,8 +382,10 @@ export function buildSafeFts5MatchQuery(rawQuery: string): string | null {
  * matching the highest number of tokens still surface first).
  * Returns `null` when fewer than 2 tokens exist (identical to strict query).
  */
+const MAX_RELAXED_OR_TOKENS = 6;
+
 export function buildRelaxedFts5MatchQuery(rawQuery: string): string | null {
-  const tokens = extractFtsTokens(rawQuery);
+  const tokens = extractFtsTokens(rawQuery).slice(0, MAX_RELAXED_OR_TOKENS);
   if (tokens.length < 2) {
     return null;
   }

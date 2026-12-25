@@ -655,8 +655,8 @@ describe("SEO & GEO Post-Dossier Upgrade Suite", () => {
       assert.ok(robotsTxt.includes(`User-agent: ${bot}`), `Missing ${bot} in robots.txt`);
     }
 
-    // Edge cache schema bumped to v14 for 8.0 SEO pruning cutover & nofollow alignment
-    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "15");
+    // Edge cache schema bumped to v16 for zero-CJK EN & zh-TW disambiguation cutover
+    assert.equal(EDGE_CACHE_SCHEMA_VERSION, "16");
 
     // Static web-deploy purge includes sitemaps & llms*.txt + feed.xml
     const webStaticPaths = collectWebDeployStaticPurgePaths();
@@ -665,10 +665,11 @@ describe("SEO & GEO Post-Dossier Upgrade Suite", () => {
     assert.ok(webStaticPaths.includes("/en/llms-full.txt"));
     assert.ok(webStaticPaths.includes("/zh/feed.xml"));
 
-    // Signal detail purge helper expands HTML + .md across 4 locales
+    // Signal detail purge helper expands HTML + .md + /md/... Twins across 4 locales
     const sigPurge = collectSignalDetailPurgePaths([sampleSignal.slug!]);
-    assert.equal(sigPurge.length, LOCALES.length * 2);
+    assert.equal(sigPurge.length, LOCALES.length * 3);
     assert.ok(sigPurge.includes(`/en/signal/${sampleSignal.slug}.md`));
+    assert.ok(sigPurge.includes(`/md/en/signal/${sampleSignal.slug}`));
 
     // IndexNow accepts extraSignalSlugs & pushes only indexable >= 8.0 daily signals (never < 8.0 noindex items)
     const idxUrls = buildIndexNowUrlList({

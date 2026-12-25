@@ -603,6 +603,8 @@ export async function syncRemoteD1ToLocalSqlite(options: {
         sourceSublabel,
         tags,
         translations,
+        sourceUrl,
+        productUrl: translations._meta?.productUrl,
       });
 
       insertFtsStmt.run(
@@ -687,6 +689,139 @@ export async function syncRemoteD1ToLocalSqlite(options: {
       // ignore rollback errors
     }
     throw err;
+  }
+
+  // 7. Best-effort mirror of non-PII `weekly_revenue_reports` (0006) & `signal_dossiers` (0007)
+  try {
+    const weeklyRemote = await remoteD1.query<Record<string, unknown>>(
+      `SELECT week_key, start_date, end_date, active_days, total_revenue_signals,
+              disclosed_usd_count, indie_count, scale_count, appstore_count,
+              indie_median_mrr_usd, top_monthly_usd, report_json,
+              editorial_translations_json, editorial_source, generated_at, updated_at
+       FROM weekly_revenue_reports
+       ORDER BY week_key DESC`
+    );
+    localDb.exec("BEGIN IMMEDIATE");
+    try {
+      if (effectiveMode === "full") {
+        localDb.exec("DELETE FROM weekly_revenue_reports");
+      }
+      const upsertWeekly = localDb.prepare(`
+        INSERT INTO weekly_revenue_reports (
+          week_key, start_date, end_date, active_days, total_revenue_signals,
+          disclosed_usd_count, indie_count, scale_count, appstore_count,
+          indie_median_mrr_usd, top_monthly_usd, report_json,
+          editorial_translations_json, editorial_source, generated_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(week_key) DO UPDATE SET
+          start_date = excluded.start_date,
+          end_date = excluded.end_date,
+          active_days = excluded.active_days,
+          total_revenue_signals = excluded.total_revenue_signals,
+          disclosed_usd_count = excluded.disclosed_usd_count,
+          indie_count = excluded.indie_count,
+          scale_count = excluded.scale_count,
+          appstore_count = excluded.appstore_count,
+          indie_median_mrr_usd = excluded.indie_median_mrr_usd,
+          top_monthly_usd = excluded.top_monthly_usd,
+          report_json = excluded.report_json,
+          editorial_translations_json = excluded.editorial_translations_json,
+          editorial_source = excluded.editorial_source,
+          generated_at = excluded.generated_at,
+          updated_at = excluded.updated_at
+      `);
+      for (const wr of weeklyRemote.results) {
+        upsertWeekly.run(
+          String(wr.week_key),
+          String(wr.start_date ?? ""),
+          String(wr.end_date ?? ""),
+          Number(wr.active_days ?? 0),
+          Number(wr.total_revenue_signals ?? 0),
+          Number(wr.disclosed_usd_count ?? 0),
+          Number(wr.indie_count ?? 0),
+          Number(wr.scale_count ?? 0),
+          Number(wr.appstore_count ?? 0),
+          wr.indie_median_mrr_usd == null ? null : Number(wr.indie_median_mrr_usd),
+          wr.top_monthly_usd == null ? null : Number(wr.top_monthly_usd),
+          normalizeJsonColumn(wr.report_json, "{}"),
+          normalizeJsonColumn(wr.editorial_translations_json, "{}"),
+          wr.editorial_source === "llm" ? "llm" : "fallback",
+          String(wr.generated_at ?? nowIso),
+          String(wr.updated_at ?? nowIso)
+        );
+      }
+      localDb.exec("COMMIT");
+    } catch {
+      try {
+        localDb.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // Gracefully skip if remote or local schema has not migrated 0006 yet
+  }
+
+  try {
+    const dossiersRemote = await remoteD1.query<Record<string, unknown>>(
+      effectiveMode === "incremental" && incrementalCutoffDate
+        ? `SELECT signal_id, dossier_zh_json, dossier_en_json, dossier_ja_json,
+                  dossier_zh_tw_json, metrics_json, source_version, updated_at
+           FROM signal_dossiers
+           WHERE updated_at >= ?1`
+        : `SELECT signal_id, dossier_zh_json, dossier_en_json, dossier_ja_json,
+                  dossier_zh_tw_json, metrics_json, source_version, updated_at
+           FROM signal_dossiers`,
+      effectiveMode === "incremental" && incrementalCutoffDate
+        ? [`${incrementalCutoffDate}T00:00:00.000Z`]
+        : []
+    );
+    localDb.exec("BEGIN IMMEDIATE");
+    try {
+      if (effectiveMode === "full") {
+        localDb.exec("DELETE FROM signal_dossiers");
+      }
+      const upsertDossier = localDb.prepare(`
+        INSERT INTO signal_dossiers (
+          signal_id, dossier_zh_json, dossier_en_json, dossier_ja_json,
+          dossier_zh_tw_json, metrics_json, source_version, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(signal_id) DO UPDATE SET
+          dossier_zh_json = excluded.dossier_zh_json,
+          dossier_en_json = excluded.dossier_en_json,
+          dossier_ja_json = excluded.dossier_ja_json,
+          dossier_zh_tw_json = excluded.dossier_zh_tw_json,
+          metrics_json = excluded.metrics_json,
+          source_version = excluded.source_version,
+          updated_at = excluded.updated_at
+      `);
+      for (const dr of dossiersRemote.results) {
+        upsertDossier.run(
+          String(dr.signal_id),
+          normalizeJsonColumn(dr.dossier_zh_json, "{}"),
+          normalizeJsonColumn(dr.dossier_en_json, "{}"),
+          normalizeJsonColumn(dr.dossier_ja_json, "{}"),
+          normalizeJsonColumn(dr.dossier_zh_tw_json, "{}"),
+          normalizeJsonColumn(dr.metrics_json, "{}"),
+          Math.max(1, Math.floor(Number(dr.source_version ?? 1))),
+          String(dr.updated_at ?? nowIso)
+        );
+      }
+      if (effectiveMode !== "full") {
+        localDb.exec(
+          "DELETE FROM signal_dossiers WHERE signal_id NOT IN (SELECT id FROM signal_items)"
+        );
+      }
+      localDb.exec("COMMIT");
+    } catch {
+      try {
+        localDb.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // Gracefully skip if remote or local schema has not migrated 0007 yet
   }
 
   // Fallback: if remote `hub_stats` or `corpus_meta` was empty, recompute locally at $0 cost

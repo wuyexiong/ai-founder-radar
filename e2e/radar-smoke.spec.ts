@@ -172,22 +172,29 @@ test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => 
           expect(cardCount, `/${loc} renders signal cards`).toBeGreaterThan(0);
 
           if (loc === "en") {
-            // Verify UI chrome (header, sidebar, footer, meta title/description) has zero CJK leaks
+            // Verify UI chrome, main content, and inline scripts have zero CJK leaks
             const chromeText = await page.evaluate(() => {
+              const inlineScripts = Array.from(
+                document.querySelectorAll("script:not([src])")
+              )
+                .map((s) => s.textContent ?? "")
+                .join(" ");
               const parts = [
                 document.title,
                 document
                   .querySelector('meta[name="description"]')
                   ?.getAttribute("content") ?? "",
                 document.querySelector("header")?.textContent ?? "",
+                document.querySelector("main")?.textContent ?? "",
                 document.querySelector("aside")?.textContent ?? "",
                 document.querySelector("footer")?.textContent ?? "",
+                inlineScripts,
               ];
               return parts.join(" ");
             });
             expect(
               CJK_RE.test(chromeText),
-              `/en UI chrome/metadata leaked CJK under ${timezoneId}: ${chromeText.slice(0, 200)}`
+              `/en UI/main/inline-script leaked CJK under ${timezoneId}: ${chromeText.slice(0, 200)}`
             ).toBe(false);
 
             // Verify lazy `client:visible` islands (e.g. Sidebar NewsletterCard) hydrate cleanly once scrolled into view
@@ -683,5 +690,143 @@ test.describe("AI Founder Radar — Offline Real-Browser E2E Smoke Gate", () => 
     };
     expect(honeypotJson.ok).toBe(true);
     expect(honeypotJson.status).toBe("submitted");
+  });
+
+  test("8. verifies Weekly Revenue SSR/UI, XShare & Feedback modal dialogs, edge 308 canonicalization, search noindex & 10-source /en/about", async ({
+    browser,
+    baseURL,
+    request,
+  }) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    const audit = await attachOfflineAndConsoleAudit(context, page);
+
+    try {
+      // 8a. /en/about renders 10 Primary Signal Sources (including Microns.io & Skool) with 0 EN CJK leaks
+      const aboutRes = await page.goto("/en/about", {
+        waitUntil: "networkidle",
+      });
+      expect(aboutRes?.status()).toBe(200);
+      await waitForIslandsHydrated(page);
+      const aboutText = await page.evaluate(() => document.body.innerText);
+      expect(aboutText).toContain("Microns.io");
+      expect(aboutText).toContain("Skool");
+      expect(CJK_RE.test(aboutText)).toBe(false);
+
+      // 8b. Open XShareModal & FeedbackModal on /en, verify accessible dialog + Escape close
+      await page.goto("/en", { waitUntil: "networkidle" });
+      await waitForIslandsHydrated(page);
+
+      const firstCard = page.locator("article[id^='sig-']").first();
+      const firstSignalId = await firstCard.getAttribute("id");
+      expect(firstSignalId).toMatch(/^sig-/);
+
+      const xShareBtn = firstCard
+        .locator(
+          'button[aria-label*="Share" i], button[title*="Share" i], button[data-x-share-trigger="true"]'
+        )
+        .first();
+      if ((await xShareBtn.count()) > 0) {
+        await xShareBtn.click();
+        const dialog = page.locator('[role="dialog"]').first();
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+
+      const feedbackBtn = page
+        .locator('footer button, [data-feedback-trigger="true"]')
+        .first();
+      if ((await feedbackBtn.count()) > 0) {
+        await feedbackBtn.scrollIntoViewIfNeeded();
+        await feedbackBtn.click();
+        const fbDialog = page.locator('[role="dialog"]').first();
+        await expect(fbDialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(fbDialog).toHaveCount(0);
+      }
+
+      // 8c. Weekly Revenue landing & dynamic historical week SSR + .md Twin
+      if (
+        existsSync(
+          resolve(process.cwd(), "dist/client/en/reports/weekly-revenue.html")
+        )
+      ) {
+        const weeklyLandingRes = await page.goto(
+          "/en/reports/weekly-revenue",
+          { waitUntil: "networkidle" }
+        );
+        expect(weeklyLandingRes?.status()).toBe(200);
+        await waitForIslandsHydrated(page);
+        const weeklyLandingText = await page.evaluate(
+          () => document.body.innerText
+        );
+        expect(CJK_RE.test(weeklyLandingText)).toBe(false);
+
+        const archiveWeekLink = page
+          .locator('a[href^="/en/reports/weekly-revenue/20"]')
+          .first();
+        if ((await archiveWeekLink.count()) > 0) {
+          const weekHref = await archiveWeekLink.getAttribute("href");
+          expect(weekHref).toMatch(
+            /^\/en\/reports\/weekly-revenue\/\d{4}-W\d{2}$/
+          );
+          const dynWeekRes = await page.goto(weekHref!, {
+            waitUntil: "networkidle",
+          });
+          expect(dynWeekRes?.status()).toBe(200);
+          await waitForIslandsHydrated(page);
+          const dynWeekText = await page.evaluate(
+            () => document.body.innerText
+          );
+          expect(CJK_RE.test(dynWeekText)).toBe(false);
+
+          const dynWeekMdRes = await request.get(`${weekHref!}.md`);
+          expect(dynWeekMdRes.status()).toBe(200);
+          expect(dynWeekMdRes.headers()["content-type"]).toContain(
+            "text/markdown"
+          );
+          expect(dynWeekMdRes.headers()["link"]).toContain('rel="canonical"');
+          expect(CJK_RE.test(await dynWeekMdRes.text())).toBe(false);
+        }
+      }
+
+      // 8d. Live workerd gateway canonicalization & anti-indexing headers
+      const pctSignalRes = await request.get(
+        `/en/signal/encoded%2Dprefix-${firstSignalId}`,
+        { maxRedirects: 0 }
+      );
+      expect(pctSignalRes.status()).toBe(308);
+      expect(pctSignalRes.headers()["location"]).toBe(
+        `/en/signal/encoded-prefix-${firstSignalId}`
+      );
+
+      const wrongPrefixRes = await request.get(
+        `/en/signal/wrong-junk-prefix-${firstSignalId}`,
+        { maxRedirects: 0 }
+      );
+      expect(wrongPrefixRes.status()).toBe(308);
+      expect(wrongPrefixRes.headers()["location"]).toContain(firstSignalId!);
+
+      const wrongPrefixMdRes = await request.get(
+        `/en/signal/wrong-junk-prefix-${firstSignalId}.md`,
+        { maxRedirects: 0 }
+      );
+      expect(wrongPrefixMdRes.status()).toBe(308);
+      expect(wrongPrefixMdRes.headers()["location"]).toMatch(/\.md$/);
+
+      const searchApiRes = await request.get(
+        "/api/signals/search?q=AI&locale=en"
+      );
+      expect(searchApiRes.status()).toBe(200);
+      expect(searchApiRes.headers()["x-robots-tag"]).toContain("noindex");
+
+      audit.assertClean();
+    } finally {
+      await context.close();
+    }
   });
 });

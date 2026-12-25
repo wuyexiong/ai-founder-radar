@@ -12,6 +12,7 @@ import {
 import {
   generateRandomHexToken,
   hasResendConfigured,
+  MAX_DAILY_CONFIRM_EMAILS,
   normalizeNewsletterCadence,
   sendConfirmationEmail,
 } from "@/lib/newsletter";
@@ -19,7 +20,7 @@ import { matchCanonicalTopics } from "@/lib/seo-taxonomy";
 import { buildFeaturedBadgeSnippets } from "@/lib/submissions";
 import { getShanghaiDateKey } from "@/lib/sync-schedule";
 import { buildSignalSeoSlug } from "@/lib/utils";
-import { toTraditionalTwLight } from "@/lib/zh-tw-light";
+import { toTraditionalTw } from "@/lib/zh-convert";
 import type { SignalTranslations, SourcePlatform } from "@/types/signal";
 
 const DEFAULT_RESEND_FROM =
@@ -388,14 +389,28 @@ export function buildDeterministicSubmissionSignalRecord(params: {
 
   const cleanName = submission.product_name.trim();
   const cleanTagline = submission.tagline.trim();
-  const hasCjkInTagline = /[\u3040-\u30ff\u4e00-\u9fff]/.test(cleanTagline);
-  const enTitle = `${cleanName} — Indie AI & Micro-SaaS Launch`;
+  const cleanProof = submission.metrics_proof?.trim() ?? "";
+  const cjkRe = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+  const hasCjkInName = cjkRe.test(cleanName);
+  const hasCjkInTagline = cjkRe.test(cleanTagline);
+  const hasCjkInProof = cjkRe.test(cleanProof);
+  const safeEnBrand = hasCjkInName
+    ? (() => {
+        try {
+          return new URL(canonUrl).hostname.replace(/^www\./i, "");
+        } catch {
+          return "Community Product";
+        }
+      })()
+    : cleanName;
+  const enTitle = `${safeEnBrand} — Indie AI & Micro-SaaS Launch`;
   const enWhat = hasCjkInTagline
-    ? `${cleanName} (${canonUrl}) is an independent founder-submitted product featured on AI Founder Radar.`
-    : `${cleanName}: ${cleanTagline}`;
-  const enBiz = hasProof
-    ? `Founder-disclosed traction / proof: ${submission.metrics_proof.trim().slice(0, 180)}`
-    : "Direct founder launch targeting a focused workflow wedge with lean indie distribution.";
+    ? `${safeEnBrand} (${canonUrl}) is an independent founder-submitted product featured on AI Founder Radar.`
+    : `${safeEnBrand}: ${cleanTagline}`;
+  const enBiz =
+    hasProof && !hasCjkInProof
+      ? `Founder-disclosed traction / proof: ${cleanProof.slice(0, 180)}`
+      : "Direct founder launch targeting a focused workflow wedge with lean indie distribution.";
   const enTakeaway =
     "Audit the landing page positioning, pricing conversion flow, and narrow vertical ICP wedge.";
   const enBadge = mode === "featured" ? "Featured" : "Community";
@@ -403,7 +418,7 @@ export function buildDeterministicSubmissionSignalRecord(params: {
   const zhTitle = hasCjkInTagline ? `${cleanName}：${cleanTagline.slice(0, 46)}` : `${cleanName} — 独立创始人自荐新品`;
   const zhWhat = `${cleanName}：${cleanTagline}`;
   const zhBiz = hasProof
-    ? `创始人提交验证线索：${submission.metrics_proof.trim().slice(0, 180)}`
+    ? `创始人提交验证线索：${cleanProof.slice(0, 180)}`
     : "独立创始人一线自荐产品，切入垂直细分场景实现轻量化冷启动。";
   const zhTakeaway = "建议拆解其落地页价值主张、定价转化漏斗与早期种子用户冷启动路径。";
   const zhBadge = mode === "featured" ? "精选置顶" : "社区自荐";
@@ -427,11 +442,11 @@ export function buildDeterministicSubmissionSignalRecord(params: {
       tags,
     },
     "zh-TW": {
-      title: toTraditionalTwLight(zhTitle),
-      whatItIs: toTraditionalTwLight(zhWhat),
-      businessSignal: toTraditionalTwLight(zhBiz),
-      indieTakeaway: toTraditionalTwLight(zhTakeaway),
-      metricsBadge: toTraditionalTwLight(zhBadge),
+      title: toTraditionalTw(zhTitle),
+      whatItIs: toTraditionalTw(zhWhat),
+      businessSignal: toTraditionalTw(zhBiz),
+      indieTakeaway: toTraditionalTw(zhTakeaway),
+      metricsBadge: toTraditionalTw(zhBadge),
       tags,
     },
     ja: {
@@ -526,12 +541,30 @@ export async function approveAndPublishSubmission(params: {
   const sourceSublabel =
     params.mode === "featured" ? "Featured Launch" : "Community Launch";
 
+  const existingSignal = await params.d1.first<{ id: string }>(
+    `SELECT id FROM signal_items WHERE source_url = ?1 LIMIT 1`,
+    [canonUrl]
+  );
+
   let record = buildDeterministicSubmissionSignalRecord({
     submission: row,
     mode: params.mode,
     dateKey,
     scoreOverride: params.scoreOverride,
   });
+  if (existingSignal?.id && existingSignal.id !== record.id) {
+    record = {
+      ...record,
+      id: existingSignal.id,
+      seoSlug: buildSignalSeoSlug({
+        id: existingSignal.id,
+        enTitle: record.translations?.en?.title,
+        titleOrig: record.titleOrig,
+        metricsBadge:
+          record.translations?.en?.metricsBadge ?? record.metricsBadge,
+      }),
+    };
+  }
   let usedLlm = false;
 
   if (params.useLlm !== false) {
@@ -608,6 +641,7 @@ export async function approveAndPublishSubmission(params: {
     }
   }
 
+  const nowIso = new Date().toISOString();
   const upsertStmts = buildSignalUpsertStatements(record, "source_url");
   await params.d1.batch([
     {
@@ -615,9 +649,15 @@ export async function approveAndPublishSubmission(params: {
       params: [params.mode, row.id],
     },
     ...upsertStmts,
-    ...buildHubStatsRefreshStatements(),
+    ...buildHubStatsRefreshStatements(nowIso),
+    {
+      sql: `UPDATE daily_stats
+            SET updated_at = ?1
+            WHERE date_key = (SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 1)`,
+      params: [nowIso],
+    },
   ]);
-  await refreshCorpusRuntimeSnapshot(params.d1);
+  await refreshCorpusRuntimeSnapshot(params.d1, { nowIso });
 
   const persisted = await params.d1.first<{ id: string; seo_slug: string }>(
     `SELECT id, seo_slug FROM signal_items WHERE source_url = ?1 LIMIT 1`,
@@ -659,11 +699,40 @@ export async function rescuePendingNewsletterConfirmations(params: {
   d1: D1Executor;
   limit?: number;
   dryRun?: boolean;
+  rateLimitDelayMs?: number;
+  dailyConfirmCap?: number;
   env?: Record<string, unknown> | null;
   fetchImpl?: typeof globalThis.fetch;
 }): Promise<PendingConfirmationRescueResult> {
-  const limit = Math.min(90, Math.max(1, params.limit ?? 50));
+  const requestedLimit = Math.min(90, Math.max(1, params.limit ?? 50));
   const dryRun = Boolean(params.dryRun);
+  const rateLimitDelayMs = Math.max(0, Math.floor(params.rateLimitDelayMs ?? 550));
+  const dailyCap = Math.max(
+    1,
+    Math.floor(params.dailyConfirmCap ?? MAX_DAILY_CONFIRM_EMAILS)
+  );
+
+  const now = new Date();
+  const todayUtcStartIso = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  ).toISOString();
+  const sentTodayRow = await params.d1.first<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt
+     FROM newsletter_subscribers
+     WHERE confirm_sent_at IS NOT NULL AND confirm_sent_at >= ?1`,
+    [todayUtcStartIso]
+  );
+  const remainingTodayQuota = Math.max(
+    0,
+    dailyCap - Number(sentTodayRow?.cnt ?? 0)
+  );
+  const effectiveLimit = dryRun
+    ? requestedLimit
+    : Math.min(requestedLimit, remainingTodayQuota);
+
+  if (effectiveLimit === 0) {
+    return { scanned: 0, sent: 0, failed: 0, dryRun };
+  }
 
   const pendingRes = await params.d1.query<{
     id: string;
@@ -679,7 +748,7 @@ export async function rescuePendingNewsletterConfirmations(params: {
      WHERE status = 'pending' AND confirm_sent_at IS NULL
      ORDER BY created_at ASC
      LIMIT ?1`,
-    [limit]
+    [effectiveLimit]
   );
 
   const rows = pendingRes.results;
@@ -696,11 +765,26 @@ export async function rescuePendingNewsletterConfirmations(params: {
   let sent = 0;
   let failed = 0;
 
-  for (const row of rows) {
+  for (let idx = 0; idx < rows.length; idx += 1) {
+    const row = rows[idx]!;
     const locale: Locale = isValidLocale(row.locale) ? row.locale : "en";
     const cadence = normalizeNewsletterCadence(row.cadence, "daily");
     const confirmToken = row.confirm_token || generateRandomHexToken(24);
     const nowIso = new Date().toISOString();
+
+    // Persist confirm_token & confirm_sent_at BEFORE calling Resend so an emailed link
+    // never references an unpersisted token if D1 transiently errors post-send.
+    const claimRes = await params.d1.run(
+      `UPDATE newsletter_subscribers
+       SET confirm_token = ?1,
+           confirm_sent_at = ?2,
+           updated_at = ?2
+       WHERE id = ?3 AND status = 'pending' AND confirm_sent_at IS NULL`,
+      [confirmToken, nowIso, row.id]
+    );
+    if ((claimRes.meta?.changes ?? 1) === 0) {
+      continue;
+    }
 
     const ok = await sendConfirmationEmail({
       email: row.email,
@@ -713,17 +797,21 @@ export async function rescuePendingNewsletterConfirmations(params: {
     });
 
     if (ok) {
-      await params.d1.run(
-        `UPDATE newsletter_subscribers
-         SET confirm_token = ?1,
-             confirm_sent_at = ?2,
-             updated_at = ?2
-         WHERE id = ?3 AND status = 'pending'`,
-        [confirmToken, nowIso, row.id]
-      );
       sent += 1;
     } else {
+      await params.d1
+        .run(
+          `UPDATE newsletter_subscribers
+           SET confirm_sent_at = NULL
+           WHERE id = ?1 AND status = 'pending' AND confirm_token = ?2`,
+          [row.id, confirmToken]
+        )
+        .catch(() => {});
       failed += 1;
+    }
+
+    if (idx + 1 < rows.length && rateLimitDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, rateLimitDelayMs));
     }
   }
 

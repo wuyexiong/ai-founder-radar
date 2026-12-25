@@ -304,15 +304,15 @@ describe("Astro 6 + Hono + Cloudflare D1 Migration Acceptance Suite (Plan §9)",
     const coveringPlan = testD1.sqlite
       .prepare(
         `EXPLAIN QUERY PLAN
-         SELECT id, seo_slug, date_key FROM signal_items
-         WHERE score >= 6.3 AND seo_slug != ''
+         SELECT id, seo_slug, date_key, score FROM signal_items
+         WHERE score >= 8.0 AND seo_slug != ''
          ORDER BY date_key DESC, score DESC LIMIT 5000`
       )
       .all() as Array<{ detail: string }>;
     const coveringDetail = coveringPlan.map((p) => p.detail).join(" | ");
     assert.ok(
-      coveringDetail.includes("USING COVERING INDEX signal_items_indexable_covering_idx"),
-      `Expected USING COVERING INDEX, got: ${coveringDetail}`
+      coveringDetail.includes("USING COVERING INDEX signal_items_indexable_v2_covering_idx"),
+      `Expected USING COVERING INDEX v2, got: ${coveringDetail}`
     );
 
     // Watchdog orthogonal state checks on daily_stats (single daily 23:30 PT primary + 01:30 PT watchdog):

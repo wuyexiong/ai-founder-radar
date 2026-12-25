@@ -1,5 +1,5 @@
 import type { TargetedSubmitEvent } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   Check,
   CheckCircle2,
@@ -44,6 +44,37 @@ export function SubmitProductForm({
   const [honeypot, setHoneypot] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+  const [turnstileFailed, setTurnstileFailed] = useState(false);
+  const tokenWaiterRef = useRef<((tok: string) => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tokenWaiterRef.current) {
+        const resolve = tokenWaiterRef.current;
+        tokenWaiterRef.current = null;
+        resolve("");
+      }
+    };
+  }, []);
+
+  const handleTurnstileTokenChange = (tok: string) => {
+    setTurnstileToken(tok);
+    if (tok) setTurnstileFailed(false);
+    if (tok && tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve(tok);
+    }
+  };
+
+  const handleTurnstileLoadError = () => {
+    setTurnstileFailed(true);
+    if (tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve("");
+    }
+  };
 
   const [badgeTheme, setBadgeTheme] = useState<BadgeThemeVariant>("dark");
   const [badgeFormat, setBadgeFormat] = useState<"html" | "markdown">("html");
@@ -135,6 +166,23 @@ export function SubmitProductForm({
     }
 
     setSubmitting(true);
+    let effectiveToken = turnstileToken;
+    if (turnstileSiteKey && !effectiveToken && !turnstileFailed) {
+      effectiveToken = await new Promise<string>((resolve) => {
+        const timer = setTimeout(() => {
+          if (tokenWaiterRef.current) {
+            tokenWaiterRef.current = null;
+            resolve("");
+          }
+        }, 3500);
+        tokenWaiterRef.current = (tok: string) => {
+          clearTimeout(timer);
+          resolve(tok);
+        };
+      });
+    }
+
+    let shouldResetTurnstile = Boolean(effectiveToken);
     try {
       const res = await fetch("/api/submissions", {
         method: "POST",
@@ -148,7 +196,7 @@ export function SubmitProductForm({
           contactEmail: trimmedEmail,
           locale,
           website: honeypot,
-          ...(turnstileToken ? { turnstileToken } : {}),
+          ...(effectiveToken ? { turnstileToken: effectiveToken } : {}),
         }),
       });
 
@@ -159,6 +207,7 @@ export function SubmitProductForm({
       } | null;
 
       if (res.ok && data?.ok) {
+        shouldResetTurnstile = false;
         const fastTrack = Boolean(data.fastTrack || trimmedBadgeUrl);
         trackRadarEvent("product_submission", {
           locale,
@@ -168,6 +217,10 @@ export function SubmitProductForm({
         setSubmittedProductName(trimmedName);
         setSubmitted(true);
         return;
+      }
+
+      if (data?.code === "TURNSTILE_REQUIRED" && !effectiveToken) {
+        shouldResetTurnstile = false;
       }
 
       switch (data?.code) {
@@ -204,8 +257,10 @@ export function SubmitProductForm({
       setErrorMsg(copy.errGeneric);
     } finally {
       setSubmitting(false);
-      setTurnstileToken("");
-      setTurnstileResetNonce((n) => n + 1);
+      if (shouldResetTurnstile) {
+        setTurnstileToken("");
+        setTurnstileResetNonce((n) => n + 1);
+      }
     }
   };
 
@@ -520,7 +575,8 @@ export function SubmitProductForm({
           siteKey={turnstileSiteKey}
           action="product_submit"
           resetNonce={turnstileResetNonce}
-          onTokenChange={setTurnstileToken}
+          onTokenChange={handleTurnstileTokenChange}
+          onLoadError={handleTurnstileLoadError}
         />
       )}
 

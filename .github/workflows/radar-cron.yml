@@ -138,6 +138,7 @@ jobs:
           NEXT_PUBLIC_SITE_URL: "https://radar.aibuildon.com"
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_SCHEDULE_CRON: ${{ github.event.schedule }}
+          SYNC_MODE: ${{ github.event.inputs.sync_mode }}
           GITHUB_GATE_APPROVED: ${{ steps.schedule_gate.outputs.run_sync }}
           SKIP_IF_TODAY_SYNCED: ${{ steps.schedule_gate.outputs.skip_if_synced }}
           # 方案 A：云端每日主发刊专注卡片提炼（0 额外免费 Gemini 配额消耗），详情页深度研报由本机 agy (Gemini 4 Neon) 离线写入远端 D1
@@ -210,9 +211,7 @@ jobs:
             exit 1
           fi
 
-          node --import tsx scripts/mark-static-deployed.ts
-
-      - name: Post-Deploy Global Zone Purge, Warmup, IndexNow & Digest
+      - name: Post-Deploy Global Zone Purge, Warmup, IndexNow & Digest + Mark D1 Deployed
         if: steps.schedule_gate.outputs.run_sync == 'true' && steps.sync.outputs.needs_deploy == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -225,4 +224,6 @@ jobs:
           RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
           OPS_ALERT_WEBHOOK_URL: ${{ secrets.OPS_ALERT_WEBHOOK_URL }}
           NEXT_PUBLIC_SITE_URL: "https://radar.aibuildon.com"
-        run: npm run radar:post-publish
+        run: |
+          npm run radar:post-publish
+          node --import tsx scripts/mark-static-deployed.ts

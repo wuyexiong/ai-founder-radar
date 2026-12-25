@@ -138,9 +138,9 @@ export interface SubmitDocCopy {
 
 const EN_ABOUT: AboutDocCopy = {
   seoTitle:
-    "About AI Founder Radar — 8 Primary Signal Sources & Commercial Scoring Methodology",
+    "About AI Founder Radar — 10 Primary Signal Sources & Commercial Scoring Methodology",
   description:
-    "How AI Founder Radar scans 8 global founder & buyer communities daily at 23:30 US Pacific to distill verified Micro-SaaS MRR, IAP grossing winners, and replicable solo-founder playbooks.",
+    "How AI Founder Radar scans 10 global founder & buyer communities daily at 23:30 US Pacific to distill verified Micro-SaaS MRR, IAP grossing winners, and replicable solo-founder playbooks.",
   breadcrumbLabel: "About & Methodology",
   eyebrow: "Editorial Methodology & Open Architecture",
   h1: "Signal Over Hype: How AI Founder Radar Curates Profitable Indie Opportunities",
@@ -161,9 +161,9 @@ const EN_ABOUT: AboutDocCopy = {
       body: "Published symmetrically across English, Simplified Chinese, Traditional Chinese, and Japanese with permanent daily archives, evergreen niche hubs, RSS 2.0 feeds, and llms.txt indexing.",
     },
   ],
-  sourcesHeading: "8 Primary Global Signal Sources (Daily Pre-Reset Sync)",
+  sourcesHeading: "10 Primary Global Signal Sources (Daily Pre-Reset Sync)",
   sourcesIntro:
-    "Our scheduled pipeline runs once daily at 23:30 US Pacific (auto-DST: 14:30 PDT / 15:30 PST in UTC+8), right before Product Hunt's 00:01 PT reset, across eight primary channels with cross-day URL deduplication:",
+    "Our scheduled pipeline runs once daily at 23:30 US Pacific (auto-DST: 14:30 PDT / 15:30 PST in UTC+8), right before Product Hunt's 00:01 PT reset, across ten primary channels with cross-day URL deduplication:",
   sourcesCols: {
     platform: "Primary Source",
     signalType: "Signal Category",
@@ -213,6 +213,18 @@ const EN_ABOUT: AboutDocCopy = {
         "Profitable Micro-SaaS listings revealing TTM revenue, net profit margins, low-churn niches, and exit multiples.",
     },
     {
+      name: "Microns.io",
+      signalType: "Micro-SaaS Exits",
+      commercialFocus:
+        "Verified sub-$100k Micro-SaaS acquisition listings disclosing ARR, customer counts, and solo-maintainable tech stacks.",
+    },
+    {
+      name: "Skool Paid Communities",
+      signalType: "Recurring Memberships",
+      commercialFocus:
+        "High-retention niche paid communities with transparent member counts × monthly subscription pricing ($MRR).",
+    },
+    {
       name: "Reddit (7 Buyer & SaaS Subs)",
       signalType: "Buyer Pain & MRR",
       commercialFocus:
@@ -253,7 +265,7 @@ const EN_ABOUT: AboutDocCopy = {
 
 const ZH_ABOUT: AboutDocCopy = {
   seoTitle:
-    "关于 AI Founder Radar — 8 大海外一手商业信源与评分筛选标准说明",
+    "关于 AI Founder Radar — 10 大海外一手商业信源与评分筛选标准说明",
   description:
     "透明披露 AI Founder Radar 如何于每日美西 23:30 PT（北京时间 14:30/15:30）全量扫描 TrustMRR、美日 App Store 畅销榜、Product Hunt、Show/Ask HN、Acquire 与 Reddit，提炼真实 MRR 与可复制出海商机。",
   breadcrumbLabel: "关于与算法标准",
@@ -276,7 +288,7 @@ const ZH_ABOUT: AboutDocCopy = {
       body: "原生支持简中、繁中、英语、日语四语种对称互链，配齐每日静态归档、12 大常青赛道专题库、四语种 RSS 2.0 订阅源与 llms.txt AI 搜索协议。",
     },
   ],
-  sourcesHeading: "8 大海外一手商业信源矩阵（每日美西收官全量同步）",
+  sourcesHeading: "10 大海外一手商业信源矩阵（每日美西收官全量同步）",
   sourcesIntro:
     "系统于每日美西 23:30 PT（自动适配夏/冬令时，对应北京时间 14:30 / 15:30，Product Hunt 00:01 PT 换榜前 30 分钟）自动运行完整并行采集管线，收录几乎完整一天的海外动态并执行跨日 URL 指纹防重与多语种提炼：",
   sourcesCols: {
@@ -328,6 +340,18 @@ const ZH_ABOUT: AboutDocCopy = {
         "从真实挂牌出售的微型 SaaS 中拆解年化营收（ARR）、高净利率细分赛道与买家认可的收购倍数。",
     },
     {
+      name: "Microns.io",
+      signalType: "微型 SaaS 交易标的",
+      commercialFocus:
+        "聚焦单人可维护的微并购挂牌项目，拆解真实年营收（ARR）、付费客户数与低流失率细分切口。",
+    },
+    {
+      name: "Skool 付费社群榜",
+      signalType: "高粘性订阅社群",
+      commercialFocus:
+        "通过公开会员数 × 月费直接核算真实月经常性收入（$MRR），挖掘高复购知识与垂直行业圈层变现模型。",
+    },
+    {
       name: "Reddit（7 大甲方与创业版块）",
       signalType: "真甲方痛点许愿池",
       commercialFocus:
@@ -368,7 +392,7 @@ const ZH_ABOUT: AboutDocCopy = {
 
 const ZH_TW_ABOUT: AboutDocCopy = {
   seoTitle:
-    "關於 AI Founder Radar — 8 大海外一手商業來源與評分篩選標準說明",
+    "關於 AI Founder Radar — 10 大海外一手商業來源與評分篩選標準說明",
   description:
     "透明公開 AI Founder Radar 如何於每日美西 23:30 PT（台北時間 14:30/15:30）全量掃描 TrustMRR、美日 App Store 暢銷榜、Product Hunt、Show/Ask HN、Acquire 與 Reddit，提煉真實 MRR 與獨立開發商機。",
   breadcrumbLabel: "關於與演算法標準",
@@ -391,7 +415,7 @@ const ZH_TW_ABOUT: AboutDocCopy = {
       body: "原生支援繁中、簡中、英語、日語四語系對稱互連，內建每日靜態歸檔、12 大常青賽道專題庫、四語系 RSS 2.0 訂閱源與 llms.txt AI 搜尋標準。",
     },
   ],
-  sourcesHeading: "8 大海外一手商業來源矩陣（每日美西收官全量同步）",
+  sourcesHeading: "10 大海外一手商業來源矩陣（每日美西收官全量同步）",
   sourcesIntro:
     "系統於每日美西 23:30 PT（自動適配夏/冬令時，對應台北時間 14:30 / 15:30，Product Hunt 00:01 PT 換榜前 30 分鐘）執行完整平行採集管線，收錄幾乎完整一天的海外動態並完成跨日 URL 防重與多語系商業提煉：",
   sourcesCols: {
@@ -443,6 +467,18 @@ const ZH_TW_ABOUT: AboutDocCopy = {
         "從公開掛牌出售的獲利 Micro-SaaS 中剖析年化營收（ARR）、淨利率與真實買家收購倍數。",
     },
     {
+      name: "Microns.io",
+      signalType: "微型 SaaS 併購標的",
+      commercialFocus:
+        "聚焦一人可維護的微併購掛牌專案，拆解真實年化營收（ARR）、付費客戶規模與低流失率利基市場。",
+    },
+    {
+      name: "Skool 付費社群榜",
+      signalType: "高留存訂閱社群",
+      commercialFocus:
+        "透過公開會員數 × 月費直接核算真實月經常性收入（$MRR），挖掘高留存垂直領域訂閱變現模式。",
+    },
+    {
       name: "Reddit（7 大買家與創業版塊）",
       signalType: "真買家痛點許願池",
       commercialFocus:
@@ -483,7 +519,7 @@ const ZH_TW_ABOUT: AboutDocCopy = {
 
 const JA_ABOUT: AboutDocCopy = {
   seoTitle:
-    "AI Founder Radar について — 8つの海外一次情報ソースと商業スコア採点基準",
+    "AI Founder Radar について — 10の海外一次情報ソースと商業スコア採点基準",
   description:
     "TrustMRR、日米App Store売上ランキング、Product Hunt、Hacker News、Acquire.com、Redditから毎日米国太平洋時間23:30 PTにリアルなMRR収益事例と顧客課題を厳選する仕組みを公開。",
   breadcrumbLabel: "運営・採点基準",
@@ -506,7 +542,7 @@ const JA_ABOUT: AboutDocCopy = {
       body: "日本語・英語・中国語（簡体/繁体）の4言語で完全対称のパーマリンク、テーマ別特集ハブ、RSS 2.0フィード、AI検索向け llms.txt を提供しています。",
     },
   ],
-  sourcesHeading: "8大グローバル一次情報ソース（毎日23:30 PT 自動スキャン）",
+  sourcesHeading: "10大グローバル一次情報ソース（毎日23:30 PT 自動スキャン）",
   sourcesIntro:
     "毎日米国太平洋時間 23:30 PT（夏時間・冬時間自動対応／日本時間 15:30・16:30、Product Hunt 日次更新の30分前）に並列収集パイプラインを実行し、丸1日分の海外動向をURL重複排除のうえ商業スコアリングします：",
   sourcesCols: {
@@ -556,6 +592,18 @@ const JA_ABOUT: AboutDocCopy = {
       signalType: "黒字SaaS売却査定",
       commercialFocus:
         "M&A市場に公開される黒字Micro-SaaSの年間収益（ARR）、利益率、低解約率ニッチと評価倍率。",
+    },
+    {
+      name: "Microns.io",
+      signalType: "小規模SaaS M&A",
+      commercialFocus:
+        "個人運営可能なMicro-SaaS売却案件から、実ARR・有料顧客数・低チャーン領域の評価倍率を抽出。",
+    },
+    {
+      name: "Skool 有料コミュニティ",
+      signalType: "月額課金コミュニティ",
+      commercialFocus:
+        "公開メンバー数×月額料金から検証可能な実MRRを算出し、高継続率の専門コミュニティモデルを分析。",
     },
     {
       name: "Reddit（7つの実務・SaaS板）",
@@ -614,7 +662,7 @@ const EN_PRIVACY: PrivacyDocCopy = {
         "To provide fast UI preferences and a private bookmarking vault without server-side tracking, the following keys are stored exclusively in your own browser:",
       ],
       bullets: [
-        "Theme Preference (localStorage: afr-theme-mode): Remembers Light, Dark, or System appearance.",
+        "Theme Preference (localStorage: afr-theme): Remembers Light, Dark, or System appearance.",
         "Language Preference (Cookie: indieradar-locale): Remembers your chosen locale (en, zh, zh-TW, ja) for clean routing.",
         "Saved Signals Vault (localStorage: afr-saved-items): Bookmarked signal cards stay 100% local in your browser and can be exported/restored as Markdown or JSON files.",
         "Navigation Scroll Context (sessionStorage): Temporarily remembers filter and scroll position when returning from a signal detail page.",
@@ -673,7 +721,7 @@ const ZH_PRIVACY: PrivacyDocCopy = {
         "为了在不追踪个人身份的前提下提供流畅体验，以下偏好数据仅保存在你自己的设备浏览器中，不会上传至我们的服务器：",
       ],
       bullets: [
-        "深浅色主题偏好（localStorage: afr-theme-mode）：记录跟随系统、浅色或深色阅读模式。",
+        "深浅色主题偏好（localStorage: afr-theme）：记录跟随系统、浅色或深色阅读模式。",
         "多语言路由偏好（Cookie: indieradar-locale）：记录你选择的语言（en / zh / zh-TW / ja）以便自动跳转。",
         "本地灵感收藏夹（localStorage: afr-saved-items）：你收藏的商业信号完全保存在本地浏览器，支持随时导出为 Markdown 或 JSON 备份。",
         "列表滚动恢复状态（sessionStorage）：仅用于从单条详情页返回列表时恢复原筛选条件与阅读位置。",
@@ -710,7 +758,7 @@ const ZH_PRIVACY: PrivacyDocCopy = {
       ],
     },
   ],
-  aboutCta: "← 查看 8 大信源与评分算法标准",
+  aboutCta: "← 查看 10 大信源与评分算法标准",
   exploreCta: "浏览今日最新商业信号 →",
 };
 
@@ -732,7 +780,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
         "以下個人化偏好僅儲存於你自己的裝置瀏覽器中，不會上傳至伺服器：",
       ],
       bullets: [
-        "外觀主題設定（localStorage: afr-theme-mode）：記錄跟隨系統、淺色或深色模式。",
+        "外觀主題設定（localStorage: afr-theme）：記錄跟隨系統、淺色或深色模式。",
         "語系路由偏好（Cookie: indieradar-locale）：記錄你選擇的語言（en / zh / zh-TW / ja）。",
         "本機靈感收藏夾（localStorage: afr-saved-items）：收藏卡片 100% 儲存在本機瀏覽器，支援匯出 Markdown 或 JSON 備份。",
         "列表捲動位置還原（sessionStorage）：僅用於從詳情頁返回列表時恢復篩選狀態與捲動位置。",
@@ -769,7 +817,7 @@ const ZH_TW_PRIVACY: PrivacyDocCopy = {
       ],
     },
   ],
-  aboutCta: "← 檢視 8 大來源與評分演算法標準",
+  aboutCta: "← 檢視 10 大來源與評分演算法標準",
   exploreCta: "瀏覽今日最新商業信號 →",
 };
 
@@ -791,7 +839,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
         "以下の設定データはお使いの端末ブラウザ内にのみ保存され、当サイトのサーバーへ送信されることはありません：",
       ],
       bullets: [
-        "テーマ設定（localStorage: afr-theme-mode）：ライト・ダーク・システム連動の表示設定。",
+        "テーマ設定（localStorage: afr-theme）：ライト・ダーク・システム連動の表示設定。",
         "言語設定（Cookie: indieradar-locale）：選択された表示言語（en / zh / zh-TW / ja）の保持。",
         "保存済みシグナル（localStorage: afr-saved-items）：ブックマークしたカードは100%ブラウザ内に保存され、MarkdownまたはJSON形式で出力・復元できます。",
         "一覧スクロール位置の復元（sessionStorage）：詳細ページから一覧へ戻る際のフィルタ状態・スクロール位置の一時保持。",
@@ -828,7 +876,7 @@ const JA_PRIVACY: PrivacyDocCopy = {
       ],
     },
   ],
-  aboutCta: "← 8つの一次情報ソースと採点基準を見る",
+  aboutCta: "← 10の一次情報ソースと採点基準を見る",
   exploreCta: "本日の最新シグナルを見る →",
 };
 

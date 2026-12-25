@@ -133,23 +133,82 @@ function sanitizeUntrustedForPrompt(raw: string, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+function tryParseJsonRelaxed<T>(candidate: string): T | null {
+  try {
+    return JSON.parse(candidate) as T;
+  } catch {
+    try {
+      const withoutTrailingCommas = candidate.replace(/,\s*([}\]])/g, "$1");
+      return JSON.parse(withoutTrailingCommas) as T;
+    } catch {
+      return null;
+    }
+  }
+}
+
 export function extractJsonGeneric<T>(rawText: string): T | null {
-  const cleaned = rawText
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+  let cleaned = rawText
+    .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "")
     .replace(/```json/gi, "")
     .replace(/```/g, "")
     .trim();
+
+  // Strip unclosed `<think>` / `<thinking>` preamble up to the last JSON `{` block if present
+  if (/^<think(?:ing)?>/i.test(cleaned)) {
+    const braceAfterThink = cleaned.indexOf("{");
+    if (braceAfterThink === -1) return null;
+    cleaned = cleaned.slice(braceAfterThink);
+  }
 
   const firstBrace = cleaned.indexOf("{");
   const lastBrace = cleaned.lastIndexOf("}");
   if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
     return null;
   }
-  try {
-    return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
-  } catch {
-    return null;
+
+  const fullSlice = cleaned.slice(firstBrace, lastBrace + 1);
+  const direct = tryParseJsonRelaxed<T>(fullSlice);
+  if (direct !== null) return direct;
+
+  // Fallback: scan balanced `{...}` top-level objects from right to left (handles `{...}` in CLI preamble)
+  const balancedCandidates: string[] = [];
+  let start = -1;
+  let depth = 0;
+  let inStr = false;
+  let escaped = false;
+  for (let i = firstBrace; i <= lastBrace; i += 1) {
+    const ch = cleaned[i]!;
+    if (inStr) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === "}" && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        balancedCandidates.push(cleaned.slice(start, i + 1));
+        start = -1;
+      }
+    }
   }
+
+  for (let idx = balancedCandidates.length - 1; idx >= 0; idx -= 1) {
+    const parsed = tryParseJsonRelaxed<T>(balancedCandidates[idx]!);
+    if (parsed !== null) return parsed;
+  }
+  return null;
 }
 
 interface LocalMlxEndpoint {

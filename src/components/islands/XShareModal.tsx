@@ -89,6 +89,8 @@ export function XShareModal({
   const titleId = useId();
   const editorId = useId();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const textTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -113,6 +115,9 @@ export function XShareModal({
     const onOpen = (ev: Event) => {
       const detail = (ev as CustomEvent<OpenXShareDetail>).detail;
       if (!detail?.item) return;
+      if (document.activeElement instanceof HTMLElement) {
+        openerRef.current = document.activeElement;
+      }
       setActiveState({
         item: detail.item,
         placement: detail.placement || "card",
@@ -182,19 +187,46 @@ export function XShareModal({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
+    const focusTimer = setTimeout(() => {
+      const firstBtn = dialogRef.current?.querySelector<HTMLElement>(
+        "button:not([disabled]), textarea:not([disabled])"
+      );
+      firstBtn?.focus();
+    }, 30);
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         setActiveState(null);
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
+      clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
       if (textTimerRef.current) clearTimeout(textTimerRef.current);
       if (imgTimerRef.current) clearTimeout(imgTimerRef.current);
+      openerRef.current?.focus?.();
     };
   }, [open]);
 
@@ -332,6 +364,7 @@ export function XShareModal({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

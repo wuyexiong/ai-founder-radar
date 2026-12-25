@@ -1,10 +1,14 @@
 ---
+import prerenderSnapshot from "virtual:afr-build-snapshot";
 import StaticDocShell from "@/components/astro/StaticDocShell.astro";
 import { SubmitProductForm } from "@/components/islands/SubmitProductForm";
 import { getSiteUrl, isValidLocale, LOCALES } from "@/i18n/config";
 import { getSubmitDocCopy } from "@/i18n/static-docs";
 import BaseLayout from "@/layouts/BaseLayout.astro";
-import { getSnapshotApprovedSubmissions } from "@/lib/build-snapshot";
+import {
+  getSnapshotApprovedSubmissions,
+  setInjectedBuildSnapshot,
+} from "@/lib/build-snapshot";
 import {
   resolveAstroServerEnv,
   resolveTurnstileSiteKey,
@@ -14,6 +18,7 @@ import { resolveSponsorCheckoutUrl } from "@/lib/submissions";
 import { toSafeHttpUrl } from "@/lib/utils";
 
 export function getStaticPaths() {
+  setInjectedBuildSnapshot(prerenderSnapshot);
   return LOCALES.map((locale) => ({ params: { locale } }));
 }
 
@@ -25,6 +30,7 @@ if (!isValidLocale(locale)) {
   });
 }
 
+setInjectedBuildSnapshot(prerenderSnapshot);
 const env = await resolveAstroServerEnv();
 const turnstileSiteKey = resolveTurnstileSiteKey(env);
 const sponsorCheckoutUrl = resolveSponsorCheckoutUrl(env);

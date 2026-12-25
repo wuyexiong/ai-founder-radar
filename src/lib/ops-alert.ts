@@ -166,16 +166,25 @@ export function buildAlertRequestInit(
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({
         content: combinedText.slice(0, 1900),
+        allowed_mentions: { parse: [] },
       }),
     };
   }
 
   if (channel === "slack") {
+    const safeSlackText =
+      payload.source === "product-submission"
+        ? combinedText
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/@(everyone|here|channel)\b/gi, "@\u200b$1")
+        : combinedText;
     return {
       channel,
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({
-        text: combinedText,
+        text: safeSlackText,
       }),
     };
   }

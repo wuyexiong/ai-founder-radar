@@ -332,9 +332,10 @@ export async function pullSnapshotFromD1(
               editorial_translations_json, editorial_source, generated_at, updated_at
        FROM weekly_revenue_reports
        ORDER BY week_key DESC
-       LIMIT 56`
+       LIMIT 260`
     );
-    for (const row of weeklyRes.results) {
+    for (let idx = 0; idx < weeklyRes.results.length; idx += 1) {
+      const row = weeklyRes.results[idx]!;
       const parsedData = parseJsonSafe<WeeklyRevenueReportData | null>(
         row.report_json,
         null
@@ -357,14 +358,19 @@ export async function pullSnapshotFromD1(
         generatedAt: String(row.generated_at ?? ""),
         updatedAt: String(row.updated_at ?? ""),
       });
-      for (const entry of parsedData.entries ?? []) {
-        weeklyReportSignalIds.push(entry.signalId);
-      }
-      for (const appId of parsedData.appStoreTopIds ?? []) {
-        weeklyReportSignalIds.push(appId);
-      }
-      for (const topic of parsedData.topicBreakdown ?? []) {
-        if (topic.topSignalId) weeklyReportSignalIds.push(topic.topSignalId);
+      // Only hydrate full signal records into the SSG snapshot for the latest 2 reports
+      // (used by `/[locale]/reports/weekly-revenue` latest landing page); historical `[week]`
+      // archives resolve dynamically from D1 with 30-day edge caching.
+      if (idx < 2) {
+        for (const entry of parsedData.entries ?? []) {
+          weeklyReportSignalIds.push(entry.signalId);
+        }
+        for (const appId of parsedData.appStoreTopIds ?? []) {
+          weeklyReportSignalIds.push(appId);
+        }
+        for (const topic of parsedData.topicBreakdown ?? []) {
+          if (topic.topSignalId) weeklyReportSignalIds.push(topic.topSignalId);
+        }
       }
     }
   } catch (err) {

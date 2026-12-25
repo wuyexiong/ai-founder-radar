@@ -639,7 +639,11 @@ async function purgeBackfilledSignalDetailCaches(
   for (const slug of slugs) {
     const encoded = encodeURIComponent(slug);
     for (const loc of LOCALES) {
-      paths.push(`/${loc}/signal/${encoded}`, `/${loc}/signal/${encoded}.md`);
+      paths.push(
+        `/${loc}/signal/${encoded}`,
+        `/${loc}/signal/${encoded}.md`,
+        `/md/${loc}/signal/${encoded}`
+      );
     }
   }
   const urls = expandEdgePurgeUrls(siteUrl, paths);
@@ -800,6 +804,19 @@ async function backfillMissingSignalDossiers(
     await upsertSignalDossiersInBatches(d1, generated);
   }
 
+  if (writtenSlugs.length > 0) {
+    const nowIso = new Date().toISOString();
+    await refreshCorpusRuntimeSnapshot(d1, { nowIso }).catch(() => {});
+    await d1
+      .run(
+        `UPDATE daily_stats
+         SET updated_at = ?1
+         WHERE date_key = (SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 1)`,
+        [nowIso]
+      )
+      .catch(() => {});
+  }
+
   if (options.purgeEdgeCache && writtenSlugs.length > 0) {
     await purgeBackfilledSignalDetailCaches(writtenSlugs);
   }
@@ -822,6 +839,7 @@ async function main() {
   const scheduleGate = evaluateScheduleGate({
     eventName: process.env.GITHUB_EVENT_NAME,
     scheduleCron: process.env.GITHUB_SCHEDULE_CRON,
+    syncMode: process.env.SYNC_MODE,
     gateApproved:
       process.env.GITHUB_GATE_APPROVED?.trim().toLowerCase() === "true",
   });
@@ -944,8 +962,9 @@ async function main() {
         selected_count: number;
         updated_at: string | null;
         static_deployed_at: string | null;
+        us_night_checked_at: string | null;
       }>(
-        `SELECT date_key, selected_count, updated_at, static_deployed_at
+        `SELECT date_key, selected_count, updated_at, static_deployed_at, us_night_checked_at
          FROM daily_stats
          ORDER BY date_key DESC
          LIMIT 3`
@@ -960,11 +979,14 @@ async function main() {
       const count = Number(existingToday?.selected_count ?? 0);
       const updatedAt = existingToday?.updated_at ?? null;
       const staticDeployedAt = existingToday?.static_deployed_at ?? null;
+      const usNightCheckedAt = existingToday?.us_night_checked_at ?? null;
       const staticCaughtUp = Boolean(
         staticDeployedAt && updatedAt && staticDeployedAt >= updatedAt
       );
+      const primarySatisfied =
+        !scheduleGate.isDailyPrimary || Boolean(usNightCheckedAt);
 
-      if (count >= MIN_HEALTHY_DAILY_SIGNALS) {
+      if (count >= MIN_HEALTHY_DAILY_SIGNALS && primarySatisfied) {
         // Still verify whether any newly completed ISO week needs Weekly Revenue Report synthesis/upgrade
         let newlyGeneratedWeeklyReports: string[] = [];
         try {
@@ -1029,6 +1051,7 @@ async function main() {
   const recentWindowHistory: HistoricalSignalMatch[] = [];
   const olderAppStoreHistory: HistoricalSignalMatch[] = [];
   const todayExistingByUrl = new Map<string, SignalItem>();
+  const todayRawRowById = new Map<string, D1SignalRow>();
   const todayExistingMatches: HistoricalSignalMatch[] = [];
   let existingTodayStat: D1DailyStatRow | undefined;
 
@@ -1131,6 +1154,7 @@ async function main() {
       for (const row of todayRowsRes.results) {
         const mapped = mapD1RowToSignalItem(row);
         todayExistingByUrl.set(row.source_url, mapped);
+        todayRawRowById.set(row.id, row);
         todayExistingMatches.push({
           id: row.id,
           dateKey: row.date_key,
@@ -1583,21 +1607,77 @@ async function main() {
   let todayCrossEnrichedCount = 0;
   const updatedDossierSignalIds = new Set<string>();
   if (candidatePlan.todayEnrichments.length > 0) {
-    const enrichStmts: D1StatementSpec[] = candidatePlan.todayEnrichments.map(
-      (enr) => ({
-        sql: `UPDATE signal_items
-              SET source_sublabel = ?1,
-                  score = ?2,
-                  is_top_pick = CASE WHEN ?2 >= 8.5 THEN 1 ELSE is_top_pick END
-              WHERE id = ?3`,
-        params: [enr.nextSourceSublabel, enr.nextScore, enr.signalId],
-      })
-    );
-    await executeGroupedStatementsInBatches(
-      d1,
-      enrichStmts.map((stmt) => [stmt])
-    );
-    todayCrossEnrichedCount = candidatePlan.todayEnrichments.length;
+    const enrichGroups: D1StatementSpec[][] = [];
+    for (const enr of candidatePlan.todayEnrichments) {
+      const existingRow = todayRawRowById.get(enr.signalId);
+      if (!existingRow) continue;
+      const tags = parseJsonSafe<string[]>(existingRow.tags_json, []);
+      const existingTranslations = parseJsonSafe<SignalTranslations>(
+        existingRow.translations_json,
+        {}
+      );
+      const prevCross = existingTranslations._meta?.crossVerifiedPlatforms ?? [];
+      const mergedCross = Array.from(
+        new Set<SourcePlatform>([
+          existingRow.source_platform as SourcePlatform,
+          ...prevCross,
+          enr.addedPlatform,
+        ])
+      );
+      const mergedTranslations: SignalTranslations = {
+        ...existingTranslations,
+        _meta: {
+          ...(existingTranslations._meta ?? {}),
+          crossVerifiedPlatforms: mergedCross,
+        },
+      };
+      const meta = computePersistedMetadata({
+        id: existingRow.id,
+        titleZh: existingRow.title_zh,
+        titleOrig: existingRow.title_orig,
+        whatItIs: existingRow.what_it_is,
+        businessSignal: existingRow.business_signal,
+        indieTakeaway: existingRow.indie_takeaway,
+        metricsBadge: existingRow.metrics_badge,
+        tags,
+        sourcePlatform: existingRow.source_platform as SourcePlatform,
+        sourceSublabel: enr.nextSourceSublabel,
+        translations: mergedTranslations,
+      });
+      enrichGroups.push(
+        buildSignalUpsertStatements(
+          {
+            id: existingRow.id,
+            dateKey: existingRow.date_key,
+            titleZh: existingRow.title_zh,
+            titleOrig: existingRow.title_orig,
+            category: existingRow.category,
+            whatItIs: existingRow.what_it_is,
+            businessSignal: existingRow.business_signal,
+            indieTakeaway: existingRow.indie_takeaway,
+            metricsBadge: existingRow.metrics_badge,
+            metricType: existingRow.metric_type,
+            tags,
+            topics: meta.topics,
+            seoSlug: existingRow.seo_slug || meta.seoSlug,
+            translations: mergedTranslations,
+            score: enr.nextScore,
+            isTopPick:
+              Number(existingRow.is_top_pick) !== 0 || enr.nextScore >= 8.5,
+            sourcePlatform: existingRow.source_platform,
+            sourceSublabel: enr.nextSourceSublabel,
+            sourceUrl: existingRow.source_url,
+            publishedAt: existingRow.published_at,
+            createdAt: existingRow.created_at,
+          },
+          "id"
+        )
+      );
+    }
+    if (enrichGroups.length > 0) {
+      await executeGroupedStatementsInBatches(d1, enrichGroups);
+      todayCrossEnrichedCount = enrichGroups.length;
+    }
   }
 
   if (newlyDistilled.length > 0) {

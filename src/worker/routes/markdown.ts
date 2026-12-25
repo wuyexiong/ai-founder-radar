@@ -9,6 +9,11 @@ import {
   EDGE_VARIANT_VARY,
 } from "@/lib/edge-cache";
 import { buildHubMarkdownTwin, buildSignalMarkdownTwin } from "@/lib/feeds";
+import {
+  buildWeeklyRevenueMarkdownTwin,
+  isValidIsoWeekKey,
+  resolveWeeklyRevenueReportPayload,
+} from "@/lib/revenue-report";
 import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
 import {
   getSourceHubPayload,
@@ -70,6 +75,7 @@ export async function renderSignalMarkdownTwinResponse(params: {
   rawSegment: string;
   isHead: boolean;
   isNegotiatedVariant: boolean;
+  routePrefix?: "signal" | "md";
   env?: WorkerEnv;
 }): Promise<Response> {
   if (!isValidLocale(params.locale)) {
@@ -84,7 +90,8 @@ export async function renderSignalMarkdownTwinResponse(params: {
   }
   decodedSegment = decodedSegment.replace(/\.md$/i, "");
 
-  if (!extractCanonicalSignalId(decodedSegment)) {
+  const targetId = extractCanonicalSignalId(decodedSegment);
+  if (!targetId) {
     return markdownNotFound(params.isHead, params.isNegotiatedVariant);
   }
 
@@ -101,10 +108,62 @@ export async function renderSignalMarkdownTwinResponse(params: {
     return markdownServiceUnavailable(params.isHead, params.isNegotiatedVariant);
   }
 
+  // Canonicalize arbitrary non-canonical prefix slugs on explicit `.md` twins (`308`),
+  // while continuing to serve bare short-ID (`sig-<id>.md`) and canonical `<slug>.md` directly (`200`).
+  if (resolved.status === "redirect") {
+    if (!params.isNegotiatedVariant && decodedSegment !== targetId) {
+      const targetLocation =
+        params.routePrefix === "md"
+          ? `/md/${params.locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}`
+          : `/${params.locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}.md`;
+      const redirHeaders: Record<string, string> = {
+        Location: targetLocation,
+        "Cache-Control": EXPLICIT_MD_CACHE_CONTROL,
+      };
+      if (resolved.degraded) {
+        redirHeaders[RADAR_DEGRADED_HEADER] = "1";
+      }
+      return new Response(null, { status: 308, headers: redirHeaders });
+    }
+    const rerun = await resolveSignalDetailPayload(
+      params.locale,
+      resolved.canonicalSlug,
+      { env: params.env }
+    );
+    if (rerun.status !== "ok") {
+      return rerun.status === "not_found"
+        ? markdownNotFound(params.isHead, params.isNegotiatedVariant)
+        : markdownServiceUnavailable(params.isHead, params.isNegotiatedVariant);
+    }
+    return buildResolvedSignalMarkdownResponse(params, rerun.payload, rerun.canonicalSlug, rerun.degraded);
+  }
+
+  return buildResolvedSignalMarkdownResponse(
+    params,
+    resolved.payload,
+    resolved.canonicalSlug,
+    resolved.degraded
+  );
+}
+
+function buildResolvedSignalMarkdownResponse(
+  params: {
+    locale: string;
+    isHead: boolean;
+    isNegotiatedVariant: boolean;
+    env?: WorkerEnv;
+  },
+  payload: Awaited<ReturnType<typeof resolveSignalDetailPayload>> extends infer R
+    ? R extends { status: "ok"; payload: infer P }
+      ? P
+      : never
+    : never,
+  resolvedCanonicalSlug: string,
+  degraded: boolean
+): Response {
   const siteUrl = getSiteUrl(params.env);
-  const { payload, degraded } = resolved;
   const canonicalSlug =
-    resolved.canonicalSlug ||
+    resolvedCanonicalSlug ||
     payload.item.slug ||
     buildSignalSeoSlug({
       id: payload.item.id,
@@ -130,6 +189,73 @@ export async function renderSignalMarkdownTwinResponse(params: {
     headers.Vary = EDGE_VARIANT_VARY;
   }
   if (degraded) {
+    headers[RADAR_DEGRADED_HEADER] = "1";
+  }
+
+  return new Response(params.isHead ? null : markdownBody, {
+    status: 200,
+    headers,
+  });
+}
+
+export async function renderWeeklyReportMarkdownTwinResponse(params: {
+  locale: string;
+  rawWeek: string;
+  isHead: boolean;
+  isNegotiatedVariant: boolean;
+  env?: WorkerEnv;
+}): Promise<Response> {
+  if (!isValidLocale(params.locale)) {
+    return markdownNotFound(params.isHead, params.isNegotiatedVariant);
+  }
+  let cleanWeek = params.rawWeek;
+  try {
+    cleanWeek = decodeURIComponent(params.rawWeek);
+  } catch {
+    return markdownNotFound(params.isHead, params.isNegotiatedVariant);
+  }
+  cleanWeek = cleanWeek.replace(/\.md$/i, "");
+  if (!isValidIsoWeekKey(cleanWeek)) {
+    return markdownNotFound(params.isHead, params.isNegotiatedVariant);
+  }
+
+  const resolved = await resolveWeeklyRevenueReportPayload(
+    params.locale,
+    cleanWeek,
+    { env: params.env }
+  );
+  if (resolved.status === "not_found") {
+    return markdownNotFound(params.isHead, params.isNegotiatedVariant);
+  }
+  if (resolved.status === "error") {
+    return markdownServiceUnavailable(params.isHead, params.isNegotiatedVariant);
+  }
+
+  const siteUrl = getSiteUrl(params.env);
+  const canonicalHtmlUrl = `${siteUrl}/${params.locale}/reports/weekly-revenue/${cleanWeek}`;
+  const markdownBody = buildWeeklyRevenueMarkdownTwin({
+    siteUrl,
+    locale: params.locale,
+    report: resolved.report,
+    availableWeeks: resolved.availableWeeks,
+    isLatestLanding: false,
+  });
+
+  const headers: Record<string, string> = {
+    "Content-Type": "text/markdown; charset=utf-8",
+    "Cache-Control": params.isNegotiatedVariant
+      ? EDGE_VARIANT_CLIENT_CACHE_CONTROL
+      : EXPLICIT_MD_CACHE_CONTROL,
+    "CDN-Cache-Control": params.isNegotiatedVariant
+      ? EDGE_VARIANT_CDN_CACHE_CONTROL
+      : EXPLICIT_MD_CACHE_CONTROL,
+    "X-Robots-Tag": "noindex",
+    Link: `<${canonicalHtmlUrl}>; rel="canonical"`,
+  };
+  if (params.isNegotiatedVariant) {
+    headers.Vary = EDGE_VARIANT_VARY;
+  }
+  if (resolved.degraded) {
     headers[RADAR_DEGRADED_HEADER] = "1";
   }
 
@@ -216,6 +342,7 @@ export function registerMarkdownRoutes(app: Hono<HonoAppEnv>): void {
       rawSegment: c.req.param("id"),
       isHead: c.req.method === "HEAD",
       isNegotiatedVariant: false,
+      routePrefix: "md",
       env: c.env,
     })
   );

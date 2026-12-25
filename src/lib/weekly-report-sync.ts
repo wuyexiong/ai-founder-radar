@@ -15,6 +15,7 @@ import {
 } from "@/lib/seo-taxonomy";
 import type { RawSignalRecord } from "@/lib/signals-repo";
 import { buildSignalSeoSlug } from "@/lib/utils";
+import { toTraditionalTw } from "@/lib/zh-convert";
 import type {
   MetricType,
   SignalCategory,
@@ -288,13 +289,27 @@ export async function syncCompletedWeeklyRevenueReports(
           data: reportData,
           signalsById,
         })
-      : {
-          editorialTranslations: buildFallbackWeeklyEditorial({
+      : (() => {
+          const fallback = buildFallbackWeeklyEditorial({
             data: reportData,
             signalsById,
-          }),
-          editorialSource: "fallback" as const,
-        };
+          });
+          const zh = fallback.zh;
+          return {
+            editorialTranslations: {
+              ...fallback,
+              "zh-TW": {
+                headlineSummary: toTraditionalTw(zh.headlineSummary),
+                takeaways: zh.takeaways.map((t) => toTraditionalTw(t)),
+                faqs: zh.faqs.map((f) => ({
+                  question: toTraditionalTw(f.question),
+                  answer: toTraditionalTw(f.answer),
+                })),
+              },
+            },
+            editorialSource: "fallback" as const,
+          };
+        })();
 
     // If an existing fallback row didn't upgrade to LLM and isn't forced, skip needless write
     if (

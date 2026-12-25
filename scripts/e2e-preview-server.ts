@@ -20,6 +20,7 @@ import {
 } from "../src/lib/d1-write-helpers";
 import { matchCanonicalTopics } from "../src/lib/seo-taxonomy";
 import { buildSignalSeoSlug } from "../src/lib/utils";
+import { syncCompletedWeeklyRevenueReports } from "../src/lib/weekly-report-sync";
 import type { RadarDataset } from "../src/types/signal";
 
 const PORT = Number(process.env.E2E_PORT || 4329);
@@ -209,6 +210,7 @@ async function seedOfflineTempState(cwd: string): Promise<string> {
     ]);
 
     await refreshCorpusRuntimeSnapshot(executor, { nowIso });
+    await syncCompletedWeeklyRevenueReports(executor, { useLlm: false });
   } finally {
     db.close();
   }

@@ -52,15 +52,19 @@
 
 /sitemap.xml
   Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
 
 /sitemaps/*
   Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
 
 /llms.txt
   Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
 
 /llms-full.txt
   Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
 
 /en/llms.txt
   Content-Type: text/plain; charset=utf-8
@@ -133,19 +137,3 @@
   Content-Type: text/markdown; charset=utf-8
   X-Robots-Tag: noindex
   Link: <https://radar.aibuildon.com/ja/reports/weekly-revenue>; rel="canonical"
-
-/en/reports/weekly-revenue/*.md
-  Content-Type: text/markdown; charset=utf-8
-  X-Robots-Tag: noindex
-
-/zh/reports/weekly-revenue/*.md
-  Content-Type: text/markdown; charset=utf-8
-  X-Robots-Tag: noindex
-
-/zh-TW/reports/weekly-revenue/*.md
-  Content-Type: text/markdown; charset=utf-8
-  X-Robots-Tag: noindex
-
-/ja/reports/weekly-revenue/*.md
-  Content-Type: text/markdown; charset=utf-8
-  X-Robots-Tag: noindex

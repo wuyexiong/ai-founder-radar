@@ -33,7 +33,7 @@ import {
 } from "@/lib/signals-repo";
 import {
   buildSyncDisplayMeta,
-  SYNC_TIME_HYDRATE_SCRIPT,
+  buildSyncTimeHydrateScript,
 } from "@/lib/sync-time";
 
 interface Props {
@@ -75,7 +75,13 @@ const switcherHrefs = Object.fromEntries(
 ) as Record<Locale, string>;
 
 const trimmed = trimRadarPayloadForClient(payload);
-const boardCopy = buildBoardIslandCopy(locale);
+const neededTopics =
+  isHubPage || isArchiveRoute
+    ? new Set(
+        trimmed.items.flatMap((it) => (it.topics ?? []).slice(0, 2))
+      )
+    : undefined;
+const boardCopy = buildBoardIslandCopy(locale, neededTopics);
 const feedbackCopy = buildFeedbackIslandCopy(locale);
 const xShareCopy = buildXShareIslandCopy(locale);
 
@@ -451,7 +457,9 @@ const showDevLocalBadge = storageMode !== "d1" && isDev;
     </main>
 
     {showBackToTop && <BackToTopButton locale={locale} />}
-    {syncDisplay.iso && <script is:inline set:html={SYNC_TIME_HYDRATE_SCRIPT} />}
+    {syncDisplay.iso && (
+      <script is:inline set:html={buildSyncTimeHydrateScript(locale)} />
+    )}
 
     <LazyFeedbackModal
       client:idle

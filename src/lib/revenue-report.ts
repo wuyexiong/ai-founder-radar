@@ -1,8 +1,16 @@
+import {
+  type D1Executor,
+  hasD1Configured,
+  resolveD1Executor,
+} from "@/db/d1";
 import type { Locale } from "@/i18n/config";
 import { getSourceCopy, getTopicCopy, type TopicSlug } from "@/lib/seo-taxonomy";
 import { extractSignalEntityName } from "@/lib/signal-intel";
-import type { RawSignalRecord } from "@/lib/signals-repo";
-import { resolveLocalizedSignal } from "@/lib/signals-repo";
+import type { RawSignalRecord, RepoQueryContext } from "@/lib/signals-repo";
+import {
+  fetchNarrowRawSignalsByIds,
+  resolveLocalizedSignal,
+} from "@/lib/signals-repo";
 import { buildSignalDetailUrl, buildSignalSeoSlug } from "@/lib/utils";
 import { toTraditionalTwLight } from "@/lib/zh-tw-light";
 import type { SignalItem, SourcePlatform } from "@/types/signal";
@@ -440,7 +448,11 @@ export function parseSignalRevenueMetrics(input: {
       if (!m) continue;
       const val = parseMagnitudeNumber(m[1] ?? "", m[2]);
       if (val === null) continue;
-      if (input.sourcePlatform === "acquire" && val >= 20_000) {
+      if (
+        (input.sourcePlatform === "acquire" ||
+          input.sourcePlatform === "microns") &&
+        val >= 20_000
+      ) {
         annualUsd = val;
       } else {
         monthlyUsd = val;
@@ -957,6 +969,16 @@ export function buildFallbackWeeklyEditorial(params: {
         )
       : 0;
 
+  const enCjkGuardRe =
+    /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+  const rawTopIndieBadge =
+    topIndieRaw?.translations?.en?.metricsBadge ||
+    topIndieRaw?.metricsBadge ||
+    topIndieStr;
+  const safeTopIndieEnBadge = enCjkGuardRe.test(rawTopIndieBadge)
+    ? `${topIndieStr}/mo`
+    : rawTopIndieBadge;
+
   const dayWordEn = data.activeDays === 1 ? "day" : "days";
   const moverWordEn = s.appstoreCount === 1 ? "mover" : "movers";
   const en: WeeklyRevenueEditorialBlock = {
@@ -972,7 +994,7 @@ export function buildFallbackWeeklyEditorial(params: {
       {
         question: `What was the highest-earning indie AI or Micro-SaaS product in ${data.weekKey}?`,
         answer: topIndieEntry
-          ? `Among indie products under $50K/mo tracked between ${data.startDate} and ${data.endDate}, ${topIndieEnName} led with an estimated ${topIndieStr}/mo (${topIndieRaw?.translations?.en?.metricsBadge || topIndieRaw?.metricsBadge || topIndieStr}).`
+          ? `Among indie products under $50K/mo tracked between ${data.startDate} and ${data.endDate}, ${topIndieEnName} led with an estimated ${topIndieStr}/mo (${safeTopIndieEnBadge}).`
           : `AI Founder Radar tracked ${s.disclosedUsdCount} products with disclosed USD revenue during ${data.weekKey}.`,
       },
       {
@@ -1069,9 +1091,22 @@ export function resolveWeeklyEditorialForLocale(params: {
   stored: WeeklyRevenueEditorialTranslations;
   fallback: Record<Locale, WeeklyRevenueEditorialBlock>;
 }): WeeklyRevenueEditorialBlock {
+  const enCjkGuardRe =
+    /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
   const candidate = params.stored[params.locale];
+  const candidateCjkFreeIfEn =
+    params.locale !== "en" ||
+    !candidate ||
+    (!enCjkGuardRe.test(candidate.headlineSummary ?? "") &&
+      (candidate.takeaways ?? []).every((t) => !enCjkGuardRe.test(t)) &&
+      (candidate.faqs ?? []).every(
+        (f) =>
+          !enCjkGuardRe.test(f.question ?? "") &&
+          !enCjkGuardRe.test(f.answer ?? "")
+      ));
   if (
     candidate &&
+    candidateCjkFreeIfEn &&
     candidate.headlineSummary?.trim() &&
     Array.isArray(candidate.takeaways) &&
     candidate.takeaways.length >= 2 &&
@@ -1706,6 +1741,130 @@ export function buildWeeklyRevenueMarkdownTwin(params: {
 
   lines.push("---", "", h.citationNote, "");
   return lines.join("\n");
+}
+
+export type WeeklyRevenueReportResolution =
+  | {
+      status: "ok";
+      report: HydratedWeeklyRevenueReport;
+      availableWeeks: string[];
+      degraded: boolean;
+    }
+  | { status: "not_found"; degraded: false }
+  | { status: "error"; degraded: true };
+
+/**
+ * Resolves a completed historical ISO week's Verified Revenue Report on-demand from D1
+ * (1 PK read on `weekly_revenue_reports` + PK list of `availableWeeks` + single-locale narrow `signal_items` batch),
+ * enabling permanent 30-day edge-cached `/[locale]/reports/weekly-revenue/[week]` archives with 0 SSG file growth
+ * and zero 56-week 404 decay.
+ */
+export async function resolveWeeklyRevenueReportPayload(
+  locale: Locale,
+  weekKey: string,
+  ctx?: RepoQueryContext & { d1?: D1Executor | null }
+): Promise<WeeklyRevenueReportResolution> {
+  if (!isValidIsoWeekKey(weekKey)) {
+    return { status: "not_found", degraded: false };
+  }
+
+  const d1 =
+    ctx?.d1 !== undefined
+      ? ctx.d1
+      : resolveD1Executor(ctx?.env, { preferReadReplica: true });
+  const d1Ready = ctx?.d1 ? true : ctx?.d1 === null ? false : hasD1Configured(ctx?.env);
+
+  if (!d1 || !d1Ready) {
+    return { status: "not_found", degraded: false };
+  }
+
+  try {
+    const [targetRes, weeksRes] = await d1.batch<Record<string, unknown>>([
+      {
+        sql: `SELECT week_key, start_date, end_date, active_days, report_json,
+                     editorial_translations_json, editorial_source, generated_at, updated_at
+              FROM weekly_revenue_reports
+              WHERE week_key = ?1
+              LIMIT 1`,
+        params: [weekKey],
+      },
+      {
+        sql: `SELECT week_key
+              FROM weekly_revenue_reports
+              ORDER BY week_key DESC
+              LIMIT 260`,
+      },
+    ]);
+
+    const row = targetRes?.results?.[0];
+    if (!row) {
+      return { status: "not_found", degraded: false };
+    }
+
+    let parsedData: WeeklyRevenueReportData | null = null;
+    try {
+      parsedData = JSON.parse(
+        String(row.report_json ?? "{}")
+      ) as WeeklyRevenueReportData;
+    } catch {
+      parsedData = null;
+    }
+    if (!parsedData || !parsedData.weekKey) {
+      return { status: "not_found", degraded: false };
+    }
+
+    let editorialTranslations: WeeklyRevenueEditorialTranslations = {};
+    try {
+      editorialTranslations = JSON.parse(
+        String(row.editorial_translations_json ?? "{}")
+      ) as WeeklyRevenueEditorialTranslations;
+    } catch {
+      editorialTranslations = {};
+    }
+
+    const stored: StoredWeeklyRevenueReport = {
+      weekKey: String(row.week_key),
+      startDate: String(row.start_date ?? ""),
+      endDate: String(row.end_date ?? ""),
+      activeDays: Number(row.active_days ?? parsedData.activeDays ?? 0),
+      data: parsedData,
+      editorialTranslations,
+      editorialSource: row.editorial_source === "llm" ? "llm" : "fallback",
+      generatedAt: String(row.generated_at ?? ""),
+      updatedAt: String(row.updated_at ?? ""),
+    };
+
+    const signalIds: string[] = [];
+    for (const entry of parsedData.entries ?? []) {
+      signalIds.push(entry.signalId);
+    }
+    for (const appId of parsedData.appStoreTopIds ?? []) {
+      signalIds.push(appId);
+    }
+    for (const topic of parsedData.topicBreakdown ?? []) {
+      if (topic.topSignalId) signalIds.push(topic.topSignalId);
+    }
+
+    const signalsById = await fetchNarrowRawSignalsByIds(signalIds, locale, ctx);
+    const hydrated = hydrateWeeklyRevenueReport({
+      report: stored,
+      locale,
+      signalsById,
+    });
+    const availableWeeks = (weeksRes?.results ?? [])
+      .map((r) => String(r.week_key ?? "").trim())
+      .filter(Boolean);
+
+    return {
+      status: "ok",
+      report: hydrated,
+      availableWeeks:
+        availableWeeks.length > 0 ? availableWeeks : [stored.weekKey],
+      degraded: false,
+    };
+  } catch {
+    return { status: "error", degraded: true };
+  }
 }
 
 /**

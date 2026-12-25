@@ -17,7 +17,7 @@ const EMAIL_RE =
 
 const DEFAULT_FROM = "AI Founder Radar <digest@radar.aibuildon.com>";
 
-export const RESEND_BATCH_SIZE = 100;
+export const RESEND_BATCH_SIZE = 80;
 export const RESEND_FREE_DAILY_CAP = 100;
 export const DEFAULT_DAILY_DIGEST_CAP = 80;
 export const MAX_DAILY_CONFIRM_EMAILS = 20;
@@ -122,6 +122,98 @@ export function extractTrustedClientIp(headers: Headers): string {
   return "unknown";
 }
 
+/**
+ * Normalizes client IPs for rate limiting so standard IPv6 `/64` allocations
+ * cannot evade memory/D1 buckets or trigger FIFO eviction by rotating interface IDs.
+ */
+export function normalizeClientIpForRateLimit(
+  rawIp: string | undefined | null
+): string {
+  if (!rawIp) return "unknown";
+  let cleaned = rawIp.trim().toLowerCase();
+  if (!cleaned || cleaned === "unknown") return "unknown";
+
+  const zoneIdx = cleaned.indexOf("%");
+  if (zoneIdx >= 0) {
+    cleaned = cleaned.slice(0, zoneIdx);
+  }
+  if (cleaned.startsWith("[") && cleaned.endsWith("]")) {
+    cleaned = cleaned.slice(1, -1);
+  }
+  if (!cleaned.includes(":")) {
+    return cleaned;
+  }
+
+  // Unwrap IPv4-mapped IPv6 (`::ffff:203.0.113.5`)
+  if (cleaned.startsWith("::ffff:") && cleaned.slice(7).includes(".")) {
+    return cleaned.slice(7);
+  }
+
+  const doubleColonParts = cleaned.split("::");
+  if (doubleColonParts.length > 2) {
+    return cleaned;
+  }
+
+  const parseGroups = (part: string): string[] | null => {
+    if (!part) return [];
+    const groups: string[] = [];
+    for (const seg of part.split(":")) {
+      if (!seg) return null;
+      if (seg.includes(".")) {
+        const octets = seg.split(".").map((n) => Number.parseInt(n, 10));
+        if (
+          octets.length !== 4 ||
+          octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)
+        ) {
+          return null;
+        }
+        groups.push(
+          ((octets[0]! << 8) | octets[1]!).toString(16),
+          ((octets[2]! << 8) | octets[3]!).toString(16)
+        );
+      } else if (/^[0-9a-f]{1,4}$/.test(seg)) {
+        groups.push(Number.parseInt(seg, 16).toString(16));
+      } else {
+        return null;
+      }
+    }
+    return groups;
+  };
+
+  const left = parseGroups(doubleColonParts[0]!);
+  if (!left) return cleaned;
+
+  let fullGroups: string[];
+  if (doubleColonParts.length === 2) {
+    const right = parseGroups(doubleColonParts[1]!);
+    if (!right || left.length + right.length > 8) return cleaned;
+    const zeros = Array.from(
+      { length: 8 - left.length - right.length },
+      () => "0"
+    );
+    fullGroups = [...left, ...zeros, ...right];
+  } else {
+    if (left.length !== 8) return cleaned;
+    fullGroups = left;
+  }
+
+  // Collapse IPv4-mapped expanded form `0:0:0:0:0:ffff:xxxx:yyyy`
+  if (
+    fullGroups[0] === "0" &&
+    fullGroups[1] === "0" &&
+    fullGroups[2] === "0" &&
+    fullGroups[3] === "0" &&
+    fullGroups[4] === "0" &&
+    fullGroups[5] === "ffff"
+  ) {
+    const hi = Number.parseInt(fullGroups[6]!, 16);
+    const lo = Number.parseInt(fullGroups[7]!, 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+
+  return `${fullGroups.slice(0, 4).join(":")}::/64`;
+}
+
 function bytesToHex(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i += 1) {
@@ -144,7 +236,7 @@ export async function hashClientIp(
   env?: Record<string, unknown> | null
 ): Promise<string | null> {
   if (!ip) return null;
-  const normalized = ip.trim().toLowerCase();
+  const normalized = normalizeClientIpForRateLimit(ip);
   if (!normalized || normalized === "unknown") return null;
   const salt =
     resolveEnvString(env, "REVALIDATE_SECRET") ||
@@ -197,7 +289,7 @@ interface ResendEmailPayload {
   subject: string;
   html: string;
   text: string;
-  headers: Record<string, string>;
+  headers?: Record<string, string>;
 }
 
 async function sendResendEmail(params: {
@@ -205,7 +297,7 @@ async function sendResendEmail(params: {
   subject: string;
   html: string;
   text: string;
-  unsubscribeUrl: string;
+  unsubscribeUrl?: string;
   env?: Record<string, unknown> | null;
   fetchImpl?: typeof globalThis.fetch;
 }): Promise<boolean> {
@@ -214,23 +306,28 @@ async function sendResendEmail(params: {
 
   try {
     const fetchFn = params.fetchImpl ?? globalThis.fetch;
+    const payload: ResendEmailPayload = {
+      from: getFromAddress(params.env),
+      to: [params.to],
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+      ...(params.unsubscribeUrl
+        ? {
+            headers: {
+              "List-Unsubscribe": `<${params.unsubscribeUrl}>`,
+              "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            },
+          }
+        : {}),
+    };
     const res = await fetchFn("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        from: getFromAddress(params.env),
-        to: [params.to],
-        subject: params.subject,
-        html: params.html,
-        text: params.text,
-        headers: {
-          "List-Unsubscribe": `<${params.unsubscribeUrl}>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-        },
-      } satisfies ResendEmailPayload),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -409,8 +506,10 @@ export async function sendConfirmationEmail(params: {
     cadence === "weekly" ? CONFIRM_EMAIL_WEEKLY_COPY : CONFIRM_EMAIL_COPY;
   const copy = copyTable[params.locale] ?? copyTable.en;
   const confirmUrl = buildConfirmUrl(params.confirmToken, params.env);
-  const unsubUrl = buildUnsubscribeUrl(params.unsubscribeToken, params.env);
 
+  // Never include an unsubscribe link or `List-Unsubscribe` header inside the initial
+  // Double Opt-In confirmation email: enterprise mail security gateways pre-fetching links
+  // would otherwise hit `/api/newsletter/unsubscribe` before the user reads the email.
   const html = `<!DOCTYPE html>
 <html>
 <body style="margin:0;padding:24px 16px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0F172A;">
@@ -420,22 +519,17 @@ export async function sendConfirmationEmail(params: {
     <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#334155;">${escapeHtml(copy.intro)}</p>
     <a href="${escapeHtml(confirmUrl)}" style="display:inline-block;background:#2563EB;color:#FFFFFF;text-decoration:none;font-size:13.5px;font-weight:600;padding:11px 20px;border-radius:8px;">${escapeHtml(copy.cta)}</a>
     <p style="margin:20px 0 0;font-size:12.5px;line-height:1.6;color:#64748B;">${escapeHtml(copy.ignoreNote)}</p>
-    <hr style="border:none;border-top:1px solid #E2E8F0;margin:24px 0 14px;" />
-    <div style="font-size:12px;color:#94A3B8;">
-      AI Founder Radar · <a href="${escapeHtml(unsubUrl)}" style="color:#64748B;text-decoration:underline;">${escapeHtml(copy.unsubText)}</a>
-    </div>
   </div>
 </body>
 </html>`;
 
-  const text = `${copy.heading}\n\n${copy.intro}\n\n${copy.cta}: ${confirmUrl}\n\n${copy.ignoreNote}\n\n---\n${copy.unsubText}: ${unsubUrl}`;
+  const text = `${copy.heading}\n\n${copy.intro}\n\n${copy.cta}: ${confirmUrl}\n\n${copy.ignoreNote}`;
 
   return sendResendEmail({
     to: params.email,
     subject: copy.subject,
     html,
     text,
-    unsubscribeUrl: unsubUrl,
     env: params.env,
     fetchImpl: params.fetchImpl,
   });
@@ -528,6 +622,9 @@ export async function sendWelcomeEmail(params: {
   });
 }
 
+const DIGEST_EN_CJK_RE =
+  /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+
 function localizeCardForDigest(
   item: SignalItem,
   locale: Locale
@@ -546,12 +643,39 @@ function localizeCardForDigest(
     return item.translations?.["zh-TW"] ?? deriveTraditionalFieldsLight(base);
   }
   if (locale === "en") {
-    return (
-      item.translations?.en ?? {
-        ...base,
-        title: item.titleOrig || item.titleZh || item.title,
-      }
+    const en = item.translations?.en;
+    const rawTitle = en?.title || item.titleOrig || "Verified Indie Signal";
+    const safeTitle = DIGEST_EN_CJK_RE.test(rawTitle)
+      ? `${item.sourcePlatform.toUpperCase()} Commercial Signal (${item.dateKey})`
+      : rawTitle;
+    const rawBadge = en?.metricsBadge || item.metricsBadge || "";
+    const safeBadge =
+      rawBadge && !DIGEST_EN_CJK_RE.test(rawBadge)
+        ? rawBadge
+        : `Score ${item.score.toFixed(1)}`;
+    const safeWhat =
+      en?.whatItIs && !DIGEST_EN_CJK_RE.test(en.whatItIs)
+        ? en.whatItIs
+        : `${safeTitle} curated from ${item.sourcePlatform}.`;
+    const safeBiz =
+      en?.businessSignal && !DIGEST_EN_CJK_RE.test(en.businessSignal)
+        ? en.businessSignal
+        : `Verified commercial signal (${safeBadge}).`;
+    const safePlaybook =
+      en?.indieTakeaway && !DIGEST_EN_CJK_RE.test(en.indieTakeaway)
+        ? en.indieTakeaway
+        : "Review product positioning, pricing model, and distribution wedge on the detail page.";
+    const safeTags = (en?.tags ?? item.tags).filter(
+      (t) => !DIGEST_EN_CJK_RE.test(t)
     );
+    return {
+      title: safeTitle,
+      whatItIs: safeWhat,
+      businessSignal: safeBiz,
+      indieTakeaway: safePlaybook,
+      metricsBadge: safeBadge,
+      tags: safeTags,
+    };
   }
   return (
     item.translations?.ja ?? {
@@ -858,7 +982,21 @@ export async function sendDailyNewsletterDigests(params: {
     );
   }
 
-  const topItems = [...allItems].sort((a, b) => b.score - a.score).slice(0, 5);
+  const topDailyItems = [...allItems]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+  const revenueItems = allItems
+    .filter((it) => it.category === "revenue" || it.metricType === "revenue")
+    .sort((a, b) => b.score - a.score);
+  const topWeeklyItems =
+    revenueItems.length >= 3
+      ? [
+          ...revenueItems.slice(0, 5),
+          ...topDailyItems.filter(
+            (d) => !revenueItems.slice(0, 5).some((r) => r.id === d.id)
+          ),
+        ].slice(0, 5)
+      : topDailyItems;
   const fromAddress = getFromAddress(params.env);
   let sentCount = 0;
 
@@ -870,11 +1008,12 @@ export async function sendDailyNewsletterDigests(params: {
     const chunk = pending.slice(offset, offset + batchSize);
     const batchPayload: ResendEmailPayload[] = chunk.map((sub) => {
       const subLocale: Locale = isValidLocale(sub.locale) ? sub.locale : "en";
+      const subCadence = normalizeNewsletterCadence(sub.cadence, "daily");
       const mail = buildDigestContent({
         locale: subLocale,
         dateKey,
         totalCount: allItems.length,
-        topItems,
+        topItems: subCadence === "weekly" ? topWeeklyItems : topDailyItems,
         summaryZh: summaryNote,
         summaryTranslations,
         unsubscribeToken: sub.unsubscribe_token,
@@ -901,14 +1040,19 @@ export async function sendDailyNewsletterDigests(params: {
     });
     if (ok) {
       sentCount += chunk.length;
-      const nowIso = new Date().toISOString();
-      const idPlaceholders = chunk.map((_, idx) => `?${idx + 3}`).join(", ");
-      await d1.run(
-        `UPDATE newsletter_subscribers
-         SET last_sent_date = ?1, updated_at = ?2
-         WHERE id IN (${idPlaceholders})`,
-        [dateKey, nowIso, ...chunk.map((s) => s.id)]
-      );
+      // Sub-chunk strictly <= 80 IDs (1 + 80 = 81 <= 100 D1 bound param cap) and
+      // preserve `updated_at` so shared-NAT teammates never hit false-positive subscribe 429s.
+      const UPDATE_ID_CHUNK = 80;
+      for (let i = 0; i < chunk.length; i += UPDATE_ID_CHUNK) {
+        const idSlice = chunk.slice(i, i + UPDATE_ID_CHUNK).map((s) => s.id);
+        const idPlaceholders = idSlice.map((_, idx) => `?${idx + 2}`).join(", ");
+        await d1.run(
+          `UPDATE newsletter_subscribers
+           SET last_sent_date = ?1
+           WHERE id IN (${idPlaceholders})`,
+          [dateKey, ...idSlice]
+        );
+      }
     }
 
     if (offset + batchSize < pending.length && rateLimitDelayMs > 0) {

@@ -112,7 +112,7 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
               subject: string;
               html: string;
               text: string;
-              headers: Record<string, string>;
+              headers?: Record<string, string>;
             };
             assert.deepEqual(sentBody.to, [`founder-${locale}@example.com`]);
             assert.ok(sentBody.subject.includes("AI Founder Radar"));
@@ -121,13 +121,12 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
                 `https://radar.aibuildon.com/api/newsletter/confirm?token=${VALID_CONFIRM_TOKEN}`
               )
             );
+            // Confirmation email intentionally omits unsubscribe links/headers so corporate
+            // mail security scanners cannot pre-trigger unsubscribe and invalidate confirm_token.
+            assert.equal(sentBody.headers, undefined);
             assert.equal(
-              sentBody.headers["List-Unsubscribe"],
-              `<https://radar.aibuildon.com/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}>`
-            );
-            assert.equal(
-              sentBody.headers["List-Unsubscribe-Post"],
-              "List-Unsubscribe=One-Click"
+              sentBody.html.includes("/api/newsletter/unsubscribe"),
+              false
             );
             if (locale === "en") {
               assert.equal(CJK_RE.test(sentBody.subject), false);
@@ -652,7 +651,7 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
           assert.equal(resActiveDup.status, 200);
           assert.deepEqual(await resActiveDup.json(), {
             ok: true,
-            status: "already_subscribed",
+            status: "confirmation_required",
           });
           const preservedLocaleRow = testD1.findSubscriberByEmail(
             "newfounder@indie.io"
@@ -791,11 +790,29 @@ describe("Newsletter Double Opt-in, D1 Rate Limiting, Batch Broadcast & Hono API
       ]);
       setD1ForTests(testD1.executor);
 
+      // GET renders a scanner-safe confirmation form without mutating D1
       const okGet = await worker.fetch(
         `/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`
       );
       assert.equal(okGet.status, 200);
-      assert.ok((await okGet.text()).includes("已成功退订日报"));
+      const getHtml = await okGet.text();
+      assert.ok(getHtml.includes("确认退订日报"));
+      assert.equal(testD1.findSubscriberById("u_zh")?.status, "active");
+
+      // Browser HTML form POST executes the unsubscribe mutation and renders localized HTML
+      const formPost = await worker.fetch(
+        `/api/newsletter/unsubscribe?token=${VALID_TOKEN_A}`,
+        {
+          method: "POST",
+          headers: {
+            Accept: "text/html",
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: "ui=1",
+        }
+      );
+      assert.equal(formPost.status, 200);
+      assert.ok((await formPost.text()).includes("已成功退订日报"));
       const unsubRow = testD1.findSubscriberById("u_zh")!;
       assert.equal(unsubRow.status, "unsubscribed");
       assert.equal(unsubRow.confirmToken, null);

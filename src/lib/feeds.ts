@@ -472,7 +472,7 @@ export function buildLlmsTxt(params: {
 
     if (targetLocale === "zh") {
       lines.push(
-        `> 每日 5 分钟全球 AI、出海 Micro-SaaS 与独立 App 真实营收拆解雷达。自动扫描 8 大海外一手信源（TrustMRR、美日区 App Store 六大高内购畅销榜、Product Hunt、Show/Ask HN、GitHub Trending、Indie Hackers、Acquire.com 与 7 大甲方痛点 Subreddit），为每条精选信号提供深度商业与技术档案（盈利状态 / 营收与定价 / 用户体量 / 已观测与单人推荐技术栈 / 一人公司可行性评分 / 同赛道对标 / 72 小时验证清单）。`,
+        `> 每日 5 分钟全球 AI、出海 Micro-SaaS 与独立 App 真实营收拆解雷达。自动扫描 10 大海外一手信源（TrustMRR、美日区 App Store 六大高内购畅销榜、Product Hunt、Show/Ask HN、GitHub Trending、Indie Hackers、Acquire.com、Microns.io、Skool 与 7 大甲方痛点 Subreddit），为每条精选信号提供深度商业与技术档案（盈利状态 / 营收与定价 / 用户体量 / 已观测与单人推荐技术栈 / 一人公司可行性评分 / 同赛道对标 / 72 小时验证清单）。`,
         "",
         "## 核心入口与完整语料库",
         `- [简体中文实时看板](${base}/zh): ${dict.meta.siteDescription}`,
@@ -483,7 +483,7 @@ export function buildLlmsTxt(params: {
       );
     } else if (targetLocale === "zh-TW") {
       lines.push(
-        `> 每日 5 分鐘全球 AI、海外 Micro-SaaS 與獨立 App 真實營收拆解雷達。自動掃描 8 大海外一手信源，為每則精選信號提供深度商業與技術檔案（獲利狀態 / 營收與定價 / 用戶體量 / 已觀測與推薦技術棧 / 一人公司可行性評分 / 同賽道對標 / 72 小時驗證清單）。`,
+        `> 每日 5 分鐘全球 AI、海外 Micro-SaaS 與獨立 App 真實營收拆解雷達。自動掃描 10 大海外一手信源，為每則精選信號提供深度商業與技術檔案（獲利狀態 / 營收與定價 / 用戶體量 / 已觀測與推薦技術棧 / 一人公司可行性評分 / 同賽道對標 / 72 小時驗證清單）。`,
         "",
         "## 核心入口與完整語料庫",
         `- [繁體中文即時看板](${base}/zh-TW): ${dict.meta.siteDescription}`,
@@ -494,7 +494,7 @@ export function buildLlmsTxt(params: {
       );
     } else if (targetLocale === "ja") {
       lines.push(
-        `> 毎日5分で世界のMicro-SaaS・個人開発アプリのリアルなMRR収益事例と顧客課題を把握できる商業インテリジェンスボード。8つの海外一次ソースを自動解析し、各詳細ページで収益性・売上・ユーザー規模・技術スタック・ソロ実現性スコア・同領域比較・72時間検証リストを構造化しています。`,
+        `> 毎日5分で世界のMicro-SaaS・個人開発アプリのリアルなMRR収益事例と顧客課題を把握できる商業インテリジェンスボード。10の海外一次ソースを自動解析し、各詳細ページで収益性・売上・ユーザー規模・技術スタック・ソロ実現性スコア・同領域比較・72時間検証リストを構造化しています。`,
         "",
         "## 主要エントリー＆完全コンテキスト",
         `- [日本語リアルタイムボード](${base}/ja): ${dict.meta.siteDescription}`,
@@ -505,7 +505,7 @@ export function buildLlmsTxt(params: {
       );
     } else {
       lines.push(
-        `> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders across 8 primary global sources (TrustMRR, US/JP App Store Top Grossing, Product Hunt, Show/Ask HN, GitHub Trending, Indie Hackers, Acquire.com, and 7 buyer & founder Subreddits). Each signal detail dossier structures 4-Question Vitals (profitability, verified revenue/pricing, user scale, observed & lean solo tech stack), peer benchmarks, solo feasibility scores, and a 72-hour pre-code validation checklist.`,
+        `> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders across 10 primary global sources (TrustMRR, US/JP App Store Top Grossing, Product Hunt, Show/Ask HN, GitHub Trending, Indie Hackers, Acquire.com, Microns.io, Skool, and 7 buyer & founder Subreddits). Each signal detail dossier structures 4-Question Vitals (profitability, verified revenue/pricing, user scale, observed & lean solo tech stack), peer benchmarks, solo feasibility scores, and a 72-hour pre-code validation checklist.`,
         "",
         "## Core Entrypoints & Full Context",
         `- [English Live Radar](${base}/en): ${dict.meta.siteDescription}`,
@@ -659,7 +659,7 @@ export function buildLlmsTxt(params: {
   const lines: string[] = [
     "# AI Founder Radar",
     "",
-    "> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders. Automatically scans 8 primary global sources (TrustMRR, App Store US/JP Top Grossing across 6 high-IAP categories, Product Hunt, Hacker News Show HN & Ask HN, GitHub Trending & 7d Breakouts, Indie Hackers, Acquire.com, and 7 founder & buyer pain-point Subreddits) and distills high-signal cases into full Commercial & Technical Dossiers (4-Question Vitals: profitability, verified revenue/pricing, user scale, observed & solo tech stack; solo feasibility scorecard; peer benchmarks; 72-hour pre-code validation checklists) across 4 languages (EN, ZH-CN, ZH-TW, JA).",
+    "> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders. Automatically scans 10 primary global sources (TrustMRR, App Store US/JP Top Grossing across 6 high-IAP categories, Product Hunt, Hacker News Show HN & Ask HN, GitHub Trending & 7d Breakouts, Indie Hackers, Acquire.com, Microns.io, Skool, and 7 founder & buyer pain-point Subreddits) and distills high-signal cases into full Commercial & Technical Dossiers (4-Question Vitals: profitability, verified revenue/pricing, user scale, observed & solo tech stack; solo feasibility scorecard; peer benchmarks; 72-hour pre-code validation checklists) across 4 languages (EN, ZH-CN, ZH-TW, JA).",
     "",
     "## Live Multilingual Dashboards, Full LLM Dumps & RSS Feeds",
     `- [English Live Radar](${base}/en): Daily curated Micro-SaaS launches, verified MRR & buyer pain points`,

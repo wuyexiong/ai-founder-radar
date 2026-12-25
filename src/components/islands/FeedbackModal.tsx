@@ -3,6 +3,7 @@ import type {
   TargetedKeyboardEvent,
   TargetedSubmitEvent,
 } from "preact";
+import { createPortal } from "preact/compat";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import {
   Bug,
@@ -62,6 +63,9 @@ export function FeedbackModal({
   const messageId = useId();
   const contactId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const tokenWaiterRef = useRef<((tok: string) => void) | null>(null);
 
   const [open, setOpen] = useState(initialOpen);
   const [type, setType] = useState<FeedbackType>("suggestion");
@@ -70,12 +74,20 @@ export function FeedbackModal({
   const [honeypot, setHoneypot] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+  const [turnstileFailed, setTurnstileFailed] = useState(false);
   const [status, setStatus] = useState<FeedbackSubmitStatus>("idle");
 
   // Listen for custom DOM events + delegated `[data-open-feedback]` buttons (e.g. Footer.astro)
   useEffect(() => {
+    const captureOpener = () => {
+      if (document.activeElement instanceof HTMLElement) {
+        openerRef.current = document.activeElement;
+      }
+    };
+
     const onOpenEvent = (ev: Event) => {
       const detail = (ev as CustomEvent<OpenFeedbackDetail>).detail;
+      captureOpener();
       setOpen(true);
       trackRadarEvent("feedback_open", {
         locale,
@@ -89,6 +101,7 @@ export function FeedbackModal({
       );
       if (!target) return;
       ev.preventDefault();
+      captureOpener();
       const placement =
         target.getAttribute("data-open-feedback") || "delegated";
       setOpen(true);
@@ -106,6 +119,9 @@ export function FeedbackModal({
   useEffect(() => {
     if (!open) return;
 
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
     const focusTimer = setTimeout(() => {
       textareaRef.current?.focus();
     }, 30);
@@ -118,13 +134,38 @@ export function FeedbackModal({
           setStatus("idle");
         }
         setOpen(false);
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      document.body.style.overflow = prevOverflow;
       clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
+      if (tokenWaiterRef.current) {
+        const resolve = tokenWaiterRef.current;
+        tokenWaiterRef.current = null;
+        resolve("");
+      }
+      openerRef.current?.focus?.();
     };
   }, [open, status]);
 
@@ -149,6 +190,25 @@ export function FeedbackModal({
     setOpen(false);
   };
 
+  const handleTurnstileTokenChange = (tok: string) => {
+    setTurnstileToken(tok);
+    if (tok) setTurnstileFailed(false);
+    if (tok && tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve(tok);
+    }
+  };
+
+  const handleTurnstileLoadError = () => {
+    setTurnstileFailed(true);
+    if (tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve("");
+    }
+  };
+
   const submitFeedback = async () => {
     if (status === "submitting") return;
 
@@ -160,6 +220,22 @@ export function FeedbackModal({
     }
 
     setStatus("submitting");
+    let effectiveToken = turnstileToken;
+    if (turnstileSiteKey?.trim() && !effectiveToken && !turnstileFailed) {
+      effectiveToken = await new Promise<string>((resolve) => {
+        const timer = setTimeout(() => {
+          if (tokenWaiterRef.current) {
+            tokenWaiterRef.current = null;
+            resolve("");
+          }
+        }, 3500);
+        tokenWaiterRef.current = (tok: string) => {
+          clearTimeout(timer);
+          resolve(tok);
+        };
+      });
+    }
+
     const pagePath =
       typeof window !== "undefined"
         ? `${window.location.pathname}${window.location.search}`
@@ -176,7 +252,7 @@ export function FeedbackModal({
           pagePath,
           locale,
           website: honeypot,
-          ...(turnstileToken ? { turnstileToken } : {}),
+          ...(effectiveToken ? { turnstileToken: effectiveToken } : {}),
         }),
       });
 
@@ -240,7 +316,7 @@ export function FeedbackModal({
     }
   };
 
-  return (
+  const modalNode = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
       onMouseDown={(e) => {
@@ -250,6 +326,7 @@ export function FeedbackModal({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -401,7 +478,8 @@ export function FeedbackModal({
               siteKey={turnstileSiteKey}
               action="feedback_submit"
               resetNonce={turnstileResetNonce}
-              onTokenChange={setTurnstileToken}
+              onTokenChange={handleTurnstileTokenChange}
+              onLoadError={handleTurnstileLoadError}
             />
 
             {status === "too_short" && (
@@ -459,4 +537,9 @@ export function FeedbackModal({
       </div>
     </div>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(modalNode, document.body);
+  }
+  return modalNode;
 }

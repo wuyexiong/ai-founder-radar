@@ -288,6 +288,10 @@ function localizeSublabelSegment(
     return fallbackTwConvert(trimmed);
   }
 
+  if (locale === "en" && HAS_CJK_RE.test(trimmed)) {
+    return "";
+  }
+
   return trimmed;
 }
 

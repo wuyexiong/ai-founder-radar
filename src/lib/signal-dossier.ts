@@ -583,6 +583,24 @@ function getProofTierLabel(
           ? "Acquire.com 売却案件P&L検証"
           : "Acquire.com Listing Verified";
   }
+  if (item.sourcePlatform === "microns") {
+    return locale === "zh"
+      ? "Microns.io 微并购挂牌财务核验"
+      : locale === "zh-TW"
+        ? "Microns.io 微併購掛牌財務核驗"
+        : locale === "ja"
+          ? "Microns.io Micro-SaaS売却P&L検証"
+          : "Microns.io Listing Verified";
+  }
+  if (item.sourcePlatform === "skool") {
+    return locale === "zh"
+      ? "Skool 公开会员数 × 月费实算验证"
+      : locale === "zh-TW"
+        ? "Skool 公開會員數 × 月費實算驗證"
+        : locale === "ja"
+          ? "Skool 有料コミュニティ会員×月額検証"
+          : "Skool Paid Community Verified";
+  }
   if (item.sourcePlatform === "appstore") {
     return locale === "zh"
       ? "App Store 官方畅销榜验证"
@@ -1570,30 +1588,46 @@ export function resolveSignalDossier(params: {
         ? storedMetrics.profitabilityStatus
         : defaultMetrics.profitabilityStatus;
 
+  const rawPricingSummary = pickCompactMetric(
+    storedMetrics?.pricingSummary,
+    defaultMetrics.pricingSummary
+  );
+  const safePricingSummary =
+    locale === "en" && rawPricingSummary && CJK_CHAR_RE.test(rawPricingSummary)
+      ? defaultMetrics.pricingSummary &&
+        !CJK_CHAR_RE.test(defaultMetrics.pricingSummary)
+        ? defaultMetrics.pricingSummary
+        : undefined
+      : rawPricingSummary;
+
+  const filterTechForLocale = (list: string[]): string[] =>
+    locale === "en" ? list.filter((t) => !CJK_CHAR_RE.test(t)) : list;
+
   const mergedMetrics: SignalDossierMetrics = {
     profitabilityStatus: resolvedProfitStatus,
-    pricingSummary: pickCompactMetric(
-      storedMetrics?.pricingSummary,
-      defaultMetrics.pricingSummary
-    ),
+    pricingSummary: safePricingSummary,
     userScaleCompact: pickCompactMetric(
       storedMetrics?.userScaleCompact,
       defaultMetrics.userScaleCompact
     ),
-    techStackConfirmed: dedupeStrings(
-      [
-        ...(Array.isArray(storedMetrics?.techStackConfirmed)
-          ? storedMetrics.techStackConfirmed
-          : []),
-        ...defaultMetrics.techStackConfirmed,
-      ],
-      5
+    techStackConfirmed: filterTechForLocale(
+      dedupeStrings(
+        [
+          ...(Array.isArray(storedMetrics?.techStackConfirmed)
+            ? storedMetrics.techStackConfirmed
+            : []),
+          ...defaultMetrics.techStackConfirmed,
+        ],
+        5
+      )
     ),
     techStackRecommended:
       Array.isArray(storedMetrics?.techStackRecommended) &&
       storedMetrics.techStackRecommended.length > 0
-        ? dedupeStrings(storedMetrics.techStackRecommended, 5)
-        : defaultMetrics.techStackRecommended,
+        ? filterTechForLocale(
+            dedupeStrings(storedMetrics.techStackRecommended, 5)
+          )
+        : filterTechForLocale(defaultMetrics.techStackRecommended),
     mvpWeeks:
       storedMetrics?.mvpWeeks && VALID_MVP_WINDOWS.has(storedMetrics.mvpWeeks)
         ? storedMetrics.mvpWeeks

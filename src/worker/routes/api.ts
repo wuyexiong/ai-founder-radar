@@ -35,6 +35,7 @@ import {
   hasResendConfigured,
   MAX_DAILY_CONFIRM_EMAILS,
   normalizeAndValidateEmail,
+  normalizeClientIpForRateLimit,
   normalizeNewsletterCadence,
   sendConfirmationEmail,
   SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
@@ -84,6 +85,7 @@ const NO_STORE_HEADERS = {
 
 const SEARCH_CACHE_HEADERS = {
   "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
+  "X-Robots-Tag": "noindex",
 } as const;
 
 const SAFE_TOKEN_RE = /^[a-f0-9]{32,64}$/i;
@@ -197,27 +199,50 @@ const CONFIRM_PAGE_COPY: Record<
 
 const UNSUB_COPY: Record<
   Locale,
-  { title: string; desc: string; back: string }
+  {
+    title: string;
+    desc: string;
+    back: string;
+    confirmTitle: string;
+    confirmDesc: string;
+    confirmBtn: string;
+  }
 > = {
   en: {
     title: "Unsubscribed Successfully",
     desc: "Your email has been removed from the AI Founder Radar daily digest list.",
     back: "Back to AI Founder Radar →",
+    confirmTitle: "Confirm Unsubscribe",
+    confirmDesc:
+      "Click the button below to remove your email from the AI Founder Radar digest.",
+    confirmBtn: "Confirm Unsubscribe",
   },
   zh: {
     title: "已成功退订日报",
     desc: "你的邮箱已从 AI Founder Radar 每日推送名单中移除，不会再收到日报邮件。",
     back: "返回 AI Founder Radar 首页 →",
+    confirmTitle: "确认退订日报",
+    confirmDesc:
+      "请点击下方按钮确认将你的邮箱从 AI Founder Radar 推送名单中移除。",
+    confirmBtn: "确认一键退订",
   },
   "zh-TW": {
     title: "已成功取消訂閱",
     desc: "你的信箱已從 AI Founder Radar 每日推送名單中移除。",
     back: "返回 AI Founder Radar 首頁 →",
+    confirmTitle: "確認取消訂閱",
+    confirmDesc:
+      "請點擊下方按鈕確認將你的信箱從 AI Founder Radar 推送名單中移除。",
+    confirmBtn: "確認取消訂閱",
   },
   ja: {
     title: "配信停止が完了しました",
     desc: "AI Founder Radar の日刊メール配信リストから解除されました。",
     back: "AI Founder Radar トップへ戻る →",
+    confirmTitle: "配信停止の確認",
+    confirmDesc:
+      "下のボタンをクリックして、AI Founder Radar のメール配信停止を確定してください。",
+    confirmBtn: "配信停止を確定する",
   },
 };
 
@@ -292,6 +317,42 @@ async function processConfirmation(
   }
 }
 
+async function inspectUnsubscribeTarget(
+  token: string | null,
+  fallbackLocale: Locale,
+  env?: WorkerEnv
+): Promise<{ locale: Locale; ok: boolean; validToken: boolean }> {
+  if (!token || !SAFE_TOKEN_RE.test(token)) {
+    return { locale: fallbackLocale, ok: true, validToken: false };
+  }
+
+  const d1 = resolveD1Executor(env);
+  if (!d1 || !hasD1Configured(env)) {
+    return { locale: fallbackLocale, ok: false, validToken: false };
+  }
+
+  try {
+    const sub = await d1.first<{ locale: string; status: string }>(
+      `SELECT locale, status FROM newsletter_subscribers WHERE unsubscribe_token = ?1 LIMIT 1`,
+      [token]
+    );
+    if (!sub) {
+      return { locale: fallbackLocale, ok: true, validToken: false };
+    }
+    return {
+      locale: isValidLocale(sub.locale) ? sub.locale : fallbackLocale,
+      ok: true,
+      validToken: true,
+    };
+  } catch (err) {
+    console.error(
+      "[Newsletter] Unsubscribe lookup error:",
+      err instanceof Error ? err.message : "D1 error"
+    );
+    return { locale: fallbackLocale, ok: false, validToken: false };
+  }
+}
+
 async function processUnsubscribe(
   token: string | null,
   env?: WorkerEnv
@@ -340,7 +401,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
   app.get("/api/signals/search", async (c) => {
     const ip = extractTrustedClientIp(c.req.raw.headers);
     const ipHash = await hashClientIp(ip, c.env);
-    if (!checkSearchMemoryRateLimit(ipHash ?? ip)) {
+    if (!checkSearchMemoryRateLimit(ipHash ?? normalizeClientIpForRateLimit(ip))) {
       return c.json(
         { ok: false, code: "RATE_LIMITED" },
         429,
@@ -409,7 +470,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     const ip = extractTrustedClientIp(c.req.raw.headers);
     const ipHash = await hashClientIp(ip, c.env);
 
-    if (!checkMemoryIpRateLimit(ipHash ?? ip)) {
+    if (!checkMemoryIpRateLimit(ipHash ?? normalizeClientIpForRateLimit(ip))) {
       return c.json(
         { ok: false, code: "RATE_LIMITED" },
         429,
@@ -555,9 +616,10 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
 
       if (existing) {
         if (existing.status === "active") {
-          // Never allow unauthenticated POSTs to silently alter an active subscriber's digest locale.
+          // Never allow unauthenticated POSTs to alter an active subscriber's digest locale,
+          // and return uniform `confirmation_required` to prevent cross-PoP active email enumeration.
           return c.json(
-            { ok: true, status: "already_subscribed" },
+            { ok: true, status: "confirmation_required" },
             200,
             NO_STORE_HEADERS
           );
@@ -916,8 +978,17 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     }
   });
 
-  // 3. Newsletter Confirmation GET (48h TTL + mail-scanner idempotent)
+  // 3. Newsletter Confirmation GET (48h TTL + mail-scanner HEAD-safe & idempotent)
   app.get("/api/newsletter/confirm", async (c) => {
+    if (c.req.method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          ...NO_STORE_HEADERS,
+        },
+      });
+    }
     const cookieLocale = readCookieFromHeader(
       c.req.header("cookie"),
       LOCALE_COOKIE
@@ -979,10 +1050,8 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     });
   });
 
-  // 4. Newsletter One-Click Unsubscribe (GET HTML + RFC 8058 POST JSON)
-  app.get("/api/newsletter/unsubscribe", async (c) => {
-    const token = new URL(c.req.url).searchParams.get("token");
-    const { locale, ok } = await processUnsubscribe(token, c.env);
+  // 4. Newsletter Unsubscribe (Side-Effect-Free GET Confirmation Card + Mutating POST HTML/RFC-8058 JSON)
+  const renderUnsubResultHtml = (locale: Locale, ok: boolean, env?: WorkerEnv) => {
     const copy = ok
       ? (UNSUB_COPY[locale] ?? UNSUB_COPY.en)
       : {
@@ -990,10 +1059,10 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
           desc: "We could not process your unsubscribe request right now. Please try clicking the link again in a moment.",
           back: "Back to AI Founder Radar →",
         };
-    const homeUrl = `${getSiteUrl(c.env)}/${locale}`;
+    const homeUrl = `${getSiteUrl(env)}/${locale}`;
     const htmlLang = HTML_LANG_MAP[locale] ?? "en";
 
-    const html = `<!DOCTYPE html>
+    return `<!DOCTYPE html>
 <html lang="${escapeHtml(htmlLang)}">
 <head>
   <meta charset="utf-8" />
@@ -1010,9 +1079,73 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
   </div>
 </body>
 </html>`;
+  };
+
+  app.get("/api/newsletter/unsubscribe", async (c) => {
+    const cookieLocale = readCookieFromHeader(
+      c.req.header("cookie"),
+      LOCALE_COOKIE
+    );
+    const fallbackLocale = detectPreferredLocale(
+      c.req.header("accept-language"),
+      cookieLocale
+    );
+    const token = new URL(c.req.url).searchParams.get("token");
+    const { locale, ok, validToken } = await inspectUnsubscribeTarget(
+      token,
+      fallbackLocale,
+      c.env
+    );
+
+    if (c.req.method === "HEAD") {
+      return new Response(null, {
+        status: ok ? 200 : 503,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          ...NO_STORE_HEADERS,
+        },
+      });
+    }
+
+    if (!ok || !validToken || !token) {
+      return new Response(renderUnsubResultHtml(locale, ok, c.env), {
+        status: ok ? 200 : 503,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          ...NO_STORE_HEADERS,
+        },
+      });
+    }
+
+    const copy = UNSUB_COPY[locale] ?? UNSUB_COPY.en;
+    const homeUrl = `${getSiteUrl(c.env)}/${locale}`;
+    const htmlLang = HTML_LANG_MAP[locale] ?? "en";
+    const formAction = `/api/newsletter/unsubscribe?token=${encodeURIComponent(token)}`;
+
+    const html = `<!DOCTYPE html>
+<html lang="${escapeHtml(htmlLang)}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>${escapeHtml(copy.confirmTitle)} — AI Founder Radar</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:16px;">
+  <div style="max-width:440px;width:100%;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:14px;padding:28px;text-align:center;">
+    <div style="font-size:12px;font-weight:700;color:#2563EB;margin-bottom:8px;">AI FOUNDER RADAR</div>
+    <h1 style="margin:0 0 10px;font-size:20px;color:#0F172A;">${escapeHtml(copy.confirmTitle)}</h1>
+    <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#475569;">${escapeHtml(copy.confirmDesc)}</p>
+    <form method="POST" action="${escapeHtml(formAction)}" style="margin:0 0 14px;">
+      <input type="hidden" name="ui" value="1" />
+      <button type="submit" style="cursor:pointer;border:none;background:#DC2626;color:#FFFFFF;font-size:13.5px;font-weight:600;padding:10px 20px;border-radius:8px;">${escapeHtml(copy.confirmBtn)}</button>
+    </form>
+    <a href="${escapeHtml(homeUrl)}" style="font-size:12.5px;color:#64748B;text-decoration:none;">${escapeHtml(copy.back)}</a>
+  </div>
+</body>
+</html>`;
 
     return new Response(html, {
-      status: ok ? 200 : 503,
+      status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         ...NO_STORE_HEADERS,
@@ -1021,8 +1154,33 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
   });
 
   app.post("/api/newsletter/unsubscribe", async (c) => {
-    const token = new URL(c.req.url).searchParams.get("token");
-    const { ok } = await processUnsubscribe(token, c.env);
+    const url = new URL(c.req.url);
+    const token = url.searchParams.get("token");
+    const accept = (c.req.header("accept") ?? "").toLowerCase();
+    const contentType = (c.req.header("content-type") ?? "").toLowerCase();
+    let wantsHtml = accept.includes("text/html");
+    if (contentType.includes("application/x-www-form-urlencoded")) {
+      const formText = (await c.req.raw.clone().text().catch(() => "")).slice(
+        0,
+        256
+      );
+      if (/List-Unsubscribe=One-Click/i.test(formText)) {
+        wantsHtml = false;
+      } else if (/(?:^|&)ui=1(?:&|$)/.test(formText)) {
+        wantsHtml = true;
+      }
+    }
+
+    const { locale, ok } = await processUnsubscribe(token, c.env);
+    if (wantsHtml) {
+      return new Response(renderUnsubResultHtml(locale, ok, c.env), {
+        status: ok ? 200 : 503,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          ...NO_STORE_HEADERS,
+        },
+      });
+    }
     return c.json({ ok }, ok ? 200 : 503, NO_STORE_HEADERS);
   });
 
@@ -1031,7 +1189,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     const ip = extractTrustedClientIp(c.req.raw.headers);
     const ipHash = await hashClientIp(ip, c.env);
 
-    if (!checkFeedbackMemoryRateLimit(ipHash ?? ip)) {
+    if (!checkFeedbackMemoryRateLimit(ipHash ?? normalizeClientIpForRateLimit(ip))) {
       return c.json(
         { ok: false, code: "RATE_LIMITED" },
         429,
@@ -1192,7 +1350,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
     const ip = extractTrustedClientIp(c.req.raw.headers);
     const ipHash = await hashClientIp(ip, c.env);
 
-    if (!checkSubmissionMemoryRateLimit(ipHash ?? ip)) {
+    if (!checkSubmissionMemoryRateLimit(ipHash ?? normalizeClientIpForRateLimit(ip))) {
       return c.json(
         { ok: false, code: "RATE_LIMITED" },
         429,
@@ -1523,18 +1681,34 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
       new Set([reqOrigin || siteUrl, siteUrl].filter(Boolean))
     );
 
+    const maxSubrequests = 45;
+    let estimatedDeletes = 0;
+    const processedPaths: string[] = [];
+    for (const p of dynamicPaths) {
+      const variantsNeeded =
+        /^\/[^/]+\/(?:signal|topic|source)\/[^/]+$/i.test(p) ||
+        /^\/[^/]+\/reports\/weekly-revenue\/[^/]+$/i.test(p)
+          ? 2
+          : 1;
+      if (estimatedDeletes >= maxSubrequests) break;
+      processedPaths.push(p);
+      estimatedDeletes += variantsNeeded;
+    }
+    const truncated = processedPaths.length < dynamicPaths.length;
+
     const localPurgedCount = await purgeEdgeCachePaths({
       origins: origins.slice(0, 1),
-      paths: dynamicPaths,
+      paths: processedPaths,
       versionedOnly: true,
-      maxSubrequests: 45,
+      maxSubrequests,
     });
 
     return c.json(
       {
         ok: true,
         revalidatedTag: SIGNALS_CORPUS_CACHE_TAG,
-        revalidated: dynamicPaths,
+        revalidated: processedPaths,
+        truncated,
         edgeCachePurged: localPurgedCount,
       },
       200,
@@ -1569,6 +1743,7 @@ export function registerApiRoutes(app: Hono<HonoAppEnv>): void {
 
     const url = new URL(c.req.url);
     const isDryRun =
+      c.req.method === "HEAD" ||
       url.searchParams.get("dryRun") === "1" ||
       url.searchParams.get("dryRun") === "true";
 

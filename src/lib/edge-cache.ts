@@ -5,6 +5,7 @@ import {
   isRecentOrNearFutureArchiveDate,
   isValidLocale,
 } from "@/i18n/config";
+import { isValidIsoWeekKey } from "@/lib/revenue-report";
 import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
 import { extractCanonicalSignalId } from "@/lib/utils";
 
@@ -32,6 +33,15 @@ const SEARCH_CACHE_VALID_CATEGORIES = new Set([
 ]);
 const SEARCH_CACHE_DEFAULT_LIMIT = 24;
 const SEARCH_CACHE_MAX_LIMIT = 30;
+
+function safeDecodePathSegment(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+}
 
 function parseAcceptQuality(params: readonly string[]): number {
   for (const rawParam of params) {
@@ -262,20 +272,43 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   // Explicit .md suffix URL has its own unique path, safe for public CDN caching
   const mdTwinMatch = pathname.match(/^\/([^/]+)\/signal\/([^/]+)\.md$/i);
   if (mdTwinMatch && isValidLocale(mdTwinMatch[1])) {
-    return makePublicPolicy(EDGE_TTL_30_DAYS, "md", false);
+    const decodedSlug = safeDecodePathSegment(mdTwinMatch[2]);
+    if (decodedSlug && extractCanonicalSignalId(decodedSlug)) {
+      return makePublicPolicy(EDGE_TTL_30_DAYS, "md", false, {
+        cacheKeyPath: `/${mdTwinMatch[1]}/signal/${encodeURIComponent(decodedSlug)}.md`,
+      });
+    }
   }
 
   const hubMdTwinMatch = pathname.match(
     /^\/([^/]+)\/(topic|source)\/([^/]+)\.md$/i
   );
-  if (
-    hubMdTwinMatch &&
-    isValidLocale(hubMdTwinMatch[1]) &&
-    (hubMdTwinMatch[2]?.toLowerCase() === "topic"
-      ? isValidTopicSlug(hubMdTwinMatch[3])
-      : isValidSourcePlatform(hubMdTwinMatch[3]))
-  ) {
-    return makePublicPolicy(EDGE_TTL_12_HOURS, "md", false);
+  if (hubMdTwinMatch && isValidLocale(hubMdTwinMatch[1])) {
+    const kindLower = hubMdTwinMatch[2]?.toLowerCase();
+    const decodedHub = safeDecodePathSegment(hubMdTwinMatch[3]);
+    if (
+      decodedHub &&
+      (kindLower === "topic"
+        ? isValidTopicSlug(decodedHub)
+        : isValidSourcePlatform(decodedHub))
+    ) {
+      return makePublicPolicy(EDGE_TTL_12_HOURS, "md", false, {
+        cacheKeyPath: `/${hubMdTwinMatch[1]}/${kindLower}/${decodedHub}.md`,
+      });
+    }
+  }
+
+  const weeklyMdTwinMatch = pathname.match(
+    /^\/([^/]+)\/reports\/weekly-revenue\/([^/]+)\.md$/i
+  );
+  if (weeklyMdTwinMatch && isValidLocale(weeklyMdTwinMatch[1])) {
+    const decodedWeek = safeDecodePathSegment(weeklyMdTwinMatch[2]);
+    if (decodedWeek && isValidIsoWeekKey(decodedWeek)) {
+      return makePublicPolicy(EDGE_TTL_30_DAYS, "md", false, {
+        cacheKeyPath: `/${weeklyMdTwinMatch[1]}/reports/weekly-revenue/${decodedWeek}.md`,
+        notFoundCacheControl: EDGE_TTL_FAST_404,
+      });
+    }
   }
 
   const segments = pathname.split("/").filter(Boolean);
@@ -293,7 +326,8 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   }
 
   const second = segments[1];
-  const third = segments[2];
+  const third = safeDecodePathSegment(segments[2]);
+  const fourth = safeDecodePathSegment(segments[3]);
 
   // /[locale]/feed.xml, /[locale]/llms.txt, /[locale]/llms-full.txt -> 12h
   if (
@@ -301,6 +335,28 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     (second === "feed.xml" || second === "llms.txt" || second === "llms-full.txt")
   ) {
     return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
+  }
+
+  // /[locale]/reports/weekly-revenue/[week] -> 30d dynamic SSR archive
+  if (
+    segments.length === 4 &&
+    second === "reports" &&
+    third === "weekly-revenue" &&
+    isValidIsoWeekKey(fourth)
+  ) {
+    const isMdNegotiated = prefersMarkdownOverHtml(
+      request.headers.get("accept")
+    );
+    return makePublicPolicy(
+      EDGE_TTL_30_DAYS,
+      isMdNegotiated ? "md" : "html",
+      isMdNegotiated,
+      {
+        vary: EDGE_VARIANT_VARY,
+        cacheKeyPath: `/${first}/reports/weekly-revenue/${fourth}`,
+        notFoundCacheControl: EDGE_TTL_FAST_404,
+      }
+    );
   }
 
   // /[locale]/topic/[tag] & /[locale]/source/[platform]: non-empty HTML are Static Assets;
@@ -312,6 +368,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return isMdNegotiated
       ? makePublicPolicy(EDGE_TTL_12_HOURS, "md", true, {
           vary: EDGE_VARIANT_VARY,
+          cacheKeyPath: `/${first}/topic/${third}`,
         })
       : makePublicPolicy(EDGE_TTL_FAST_404);
   }
@@ -326,6 +383,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     return isMdNegotiated
       ? makePublicPolicy(EDGE_TTL_12_HOURS, "md", true, {
           vary: EDGE_VARIANT_VARY,
+          cacheKeyPath: `/${first}/source/${third}`,
         })
       : makePublicPolicy(EDGE_TTL_FAST_404);
   }
@@ -338,6 +396,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     isPlausibleArchiveDate(third)
   ) {
     return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false, {
+      cacheKeyPath: `/${first}/daily/${third}`,
       notFoundCacheControl: isRecentOrNearFutureArchiveDate(third)
         ? EDGE_TTL_RECENT_ARCHIVE_404
         : EDGE_TTL_FAST_404,
@@ -350,6 +409,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   if (
     segments.length === 3 &&
     second === "signal" &&
+    third &&
     extractCanonicalSignalId(third)
   ) {
     const isMdNegotiated = prefersMarkdownOverHtml(
@@ -358,6 +418,7 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
     const rep = isMdNegotiated ? "md" : "html";
     return makePublicPolicy(EDGE_TTL_30_DAYS, rep, isMdNegotiated, {
       vary: EDGE_VARIANT_VARY,
+      cacheKeyPath: `/${first}/signal/${encodeURIComponent(third)}`,
     });
   }
 
@@ -365,11 +426,10 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
 }
 
 /**
- * Schema version bumped to `v14` for 8.0 SEO pruning cutover, `nofollow` crawl-budget guards,
- * and `ItemList` JSON-LD alignment so stale 30-day `caches.default` entries for dynamic SSR pages
- * (`daily/[date]`, `signal/[id]`, `.md` twins) immediately cut over across all 300+ PoPs.
+ * Schema version bumped to `v16` for zero-CJK EN guards, `zh-TW` polysemy disambiguation,
+ * dynamic 30d weekly revenue archives, and canonical signal `.md` redirects across all 300+ PoPs.
  */
-export const EDGE_CACHE_SCHEMA_VERSION = "15";
+export const EDGE_CACHE_SCHEMA_VERSION = "16";
 export const EDGE_CACHE_HOME_SCHEMA_VERSION = "12";
 
 const LOCALIZED_HOME_PATH_RE = /^\/([^/]+)$/;
@@ -396,13 +456,35 @@ export function toVersionedEdgeCacheRequest(cacheKeyRequest: Request): Request {
 }
 
 function getPurgeVariantsForPath(rawPath: string): ReadonlyArray<"html" | "md"> {
-  if (/^\/[^/]+\/signal\/[^/]+\.md$/i.test(rawPath)) {
+  if (
+    /^\/[^/]+\/(?:signal|topic|source)\/[^/]+\.md$/i.test(rawPath) ||
+    /^\/[^/]+\/reports\/weekly-revenue\/[^/]+\.md$/i.test(rawPath)
+  ) {
     return ["md"];
   }
-  if (/^\/[^/]+\/signal\/[^/]+$/i.test(rawPath)) {
+  if (
+    /^\/[^/]+\/(?:signal|topic|source)\/[^/]+$/i.test(rawPath) ||
+    /^\/[^/]+\/reports\/weekly-revenue\/[^/]+$/i.test(rawPath)
+  ) {
     return ["html", "md"];
   }
   return ["html"];
+}
+
+function isWorkerCacheBackedPath(rawPath: string): boolean {
+  if (
+    rawPath.startsWith("/md/") ||
+    rawPath.startsWith("/og/") ||
+    rawPath === "/opengraph-image"
+  ) {
+    return true;
+  }
+  return (
+    /^\/[^/]+\/daily\/[^/]+$/.test(rawPath) ||
+    /^\/[^/]+\/signal\/[^/]+(?:\.md)?$/i.test(rawPath) ||
+    /^\/[^/]+\/(?:topic|source)\/[^/]+\.md$/i.test(rawPath) ||
+    /^\/[^/]+\/reports\/weekly-revenue\/[^/]+(?:\.md)?$/i.test(rawPath)
+  );
 }
 
 export function expandEdgePurgeUrls(
@@ -427,6 +509,9 @@ export function expandEdgePurgeUrls(
     if (!rawPath.startsWith("/")) continue;
     const baseUrl = `${base}${rawPath}`;
     addUrl(baseUrl);
+    if (!isWorkerCacheBackedPath(rawPath)) {
+      continue;
+    }
     for (const variant of getPurgeVariantsForPath(rawPath)) {
       const variantUrl =
         variant === "html" ? baseUrl : `${baseUrl}?__afr_rep=${variant}`;
@@ -592,15 +677,27 @@ export async function purgeCloudflareZoneUrls(params: {
       nextChunkIndex += 1;
       const batch = chunks[idx]!;
       try {
-        const res = await fetchFn(endpoint, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ files: batch }),
-          signal: AbortSignal.timeout(10_000),
-        });
+        const sendPurge = () =>
+          fetchFn(endpoint, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ files: batch }),
+            signal: AbortSignal.timeout(10_000),
+          });
+        let res = await sendPurge();
+        if (res.status === 429) {
+          const retryHeader = res.headers.get("retry-after");
+          const retrySec = retryHeader ? Number.parseFloat(retryHeader) : Number.NaN;
+          const waitMs = Number.isFinite(retrySec)
+            ? Math.min(5_000, Math.max(250, Math.round(retrySec * 1_000)))
+            : 1_500;
+          await res.body?.cancel().catch(() => {});
+          await new Promise((r) => setTimeout(r, waitMs));
+          res = await sendPurge();
+        }
 
         if (!res.ok) {
           await res.body?.cancel().catch(() => {});

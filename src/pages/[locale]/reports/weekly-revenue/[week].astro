@@ -1,14 +1,12 @@
 ---
-import prerenderSnapshot from "virtual:afr-build-snapshot";
 import WeeklyRevenueReportPage from "@/components/astro/WeeklyRevenueReportPage.astro";
-import { isValidLocale, LOCALES } from "@/i18n/config";
+import { isValidLocale } from "@/i18n/config";
 import BaseLayout from "@/layouts/BaseLayout.astro";
+import { EDGE_TTL_FAST_404 } from "@/lib/edge-cache";
 import {
-  getSnapshotAvailableWeeks,
-  getSnapshotWeeklyReport,
-  setInjectedBuildSnapshot,
-} from "@/lib/build-snapshot";
-import { isValidIsoWeekKey } from "@/lib/revenue-report";
+  isValidIsoWeekKey,
+  resolveWeeklyRevenueReportPayload,
+} from "@/lib/revenue-report";
 import {
   resolveAstroServerEnv,
   resolveTurnstileSiteKey,
@@ -17,40 +15,52 @@ import {
   buildWeeklyRevenueJsonLd,
   buildWeeklyRevenueMetadata,
 } from "@/lib/seo";
+import { RADAR_DEGRADED_HEADER } from "@/worker/types";
 
-export const prerender = true;
-
-export function getStaticPaths() {
-  setInjectedBuildSnapshot(prerenderSnapshot);
-  const weeks = getSnapshotAvailableWeeks();
-  const paths: Array<{ params: { locale: string; week: string } }> = [];
-  for (const locale of LOCALES) {
-    for (const week of weeks) {
-      paths.push({ params: { locale, week } });
-    }
-  }
-  return paths;
-}
+export const prerender = false;
 
 const { locale, week } = Astro.params;
 if (!isValidLocale(locale) || !isValidIsoWeekKey(week)) {
   return new Response("Not Found", {
     status: 404,
-    headers: { "X-Robots-Tag": "noindex" },
+    headers: {
+      "Cache-Control": EDGE_TTL_FAST_404,
+      "CDN-Cache-Control": EDGE_TTL_FAST_404,
+      "X-Robots-Tag": "noindex",
+    },
   });
 }
 
-setInjectedBuildSnapshot(prerenderSnapshot);
-const report = getSnapshotWeeklyReport(locale, week);
-if (!report) {
+const env = await resolveAstroServerEnv();
+const resolved = await resolveWeeklyRevenueReportPayload(locale, week, { env });
+
+if (resolved.status === "not_found") {
   return new Response("Not Found", {
     status: 404,
-    headers: { "X-Robots-Tag": "noindex" },
+    headers: {
+      "Cache-Control": EDGE_TTL_FAST_404,
+      "CDN-Cache-Control": EDGE_TTL_FAST_404,
+      "X-Robots-Tag": "noindex",
+    },
   });
 }
 
-const availableWeeks = getSnapshotAvailableWeeks();
-const env = await resolveAstroServerEnv();
+if (resolved.status === "error") {
+  return new Response("Service Temporarily Unavailable", {
+    status: 503,
+    headers: {
+      "Cache-Control": "no-store",
+      "CDN-Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+if (resolved.degraded) {
+  Astro.response.headers.set(RADAR_DEGRADED_HEADER, "1");
+}
+
+const { report, availableWeeks } = resolved;
 const turnstileSiteKey = resolveTurnstileSiteKey(env);
 
 const seo = buildWeeklyRevenueMetadata({

@@ -489,14 +489,9 @@ export async function runPostDeployPublish(
     { signalShardCount }
   );
   const updatedDossierSlugs = outcomeHint?.updatedDossierSignalSlugs ?? [];
+  // Only purge pre-existing signals whose dossiers were updated in-place; brand-new today signals have no stale 30d cache entries.
   const todayUpdatedSignalPaths = collectSignalDetailPurgePaths(
-    [
-      ...updatedDossierSlugs,
-      ...todayAllItems
-        .filter((it) => Boolean(it.slug))
-        .slice(0, 20)
-        .map((it) => it.slug!),
-    ],
+    updatedDossierSlugs,
     30
   );
   const fullPurgeUrls = expandEdgePurgeUrls(siteUrl, [
@@ -580,9 +575,22 @@ export async function runPostDeployPublish(
       fetchFn
     );
     if ((!check.staticHomeOk || !check.dynamicArchiveOk) && zonePurge.attempted) {
+      // Targeted 1-batch retry ONLY for the failed verification routes (prevents 2x 878-URL burst 429s)
+      const retryPaths: string[] = [];
+      if (!check.staticHomeOk) {
+        retryPaths.push("/en", "/zh", "/zh-TW", "/ja");
+      }
+      if (!check.dynamicArchiveOk) {
+        retryPaths.push(
+          `/en/daily/${activeDate}`,
+          `/zh/daily/${activeDate}`,
+          `/zh-TW/daily/${activeDate}`,
+          `/ja/daily/${activeDate}`
+        );
+      }
       await purgeCloudflareZoneUrls({
         zoneId,
-        urls: fullPurgeUrls,
+        urls: expandEdgePurgeUrls(siteUrl, retryPaths),
         env,
         fetchImpl: fetchFn,
       });
@@ -645,10 +653,28 @@ export async function runPostDeployPublish(
   }
 
   // 6. Idempotent Resend daily digest (strictly gated by last_sent_date != activeDate in D1)
-  const latestWeeklyReportKey =
+  let latestWeeklyReportKey =
     outcomeHint?.newlyGeneratedWeeklyReports?.[
       outcomeHint.newlyGeneratedWeeklyReports.length - 1
     ] ?? null;
+  if (!latestWeeklyReportKey) {
+    const activeMs = Date.parse(`${activeDate}T00:00:00Z`);
+    if (!Number.isNaN(activeMs) && new Date(activeMs).getUTCDay() === 1) {
+      try {
+        const latestWeekRow = await d1.first<{ week_key?: string }>(
+          `SELECT week_key
+           FROM weekly_revenue_reports
+           ORDER BY week_key DESC
+           LIMIT 1`
+        );
+        if (latestWeekRow?.week_key) {
+          latestWeeklyReportKey = String(latestWeekRow.week_key).trim() || null;
+        }
+      } catch {
+        // tolerate unmigrated weekly_revenue_reports table
+      }
+    }
+  }
   await sendDailyNewsletterDigests({
     d1,
     dateKey: activeDate,

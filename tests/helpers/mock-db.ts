@@ -427,6 +427,23 @@ export function createMemoryEdgeCache(): MemoryEdgeCache {
       });
     },
     async put(req: Request | string, response: Response): Promise<void> {
+      if (typeof req !== "string" && req.method !== "GET") {
+        throw new TypeError(
+          `Cache API only supports GET requests (got ${req.method})`
+        );
+      }
+      const vary = response.headers.get("vary") ?? "";
+      if (vary.trim() === "*") {
+        throw new TypeError("Cache API rejects responses with Vary: *");
+      }
+      const cc = (response.headers.get("cache-control") ?? "").toLowerCase();
+      if (
+        cc.includes("no-store") ||
+        cc.includes("private") ||
+        response.headers.has("set-cookie")
+      ) {
+        return;
+      }
       stats.puts += 1;
       const buf = new Uint8Array(await response.clone().arrayBuffer());
       const headers: [string, string][] = [];

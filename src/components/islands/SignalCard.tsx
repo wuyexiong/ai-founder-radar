@@ -16,6 +16,7 @@ import {
   shouldFollowSignalDetailLink,
   toSafeHttpUrl,
 } from "@/lib/utils";
+import { toTraditionalTwLight } from "@/lib/zh-tw-light";
 import type {
   ClientSignalItem,
   SignalCategory,
@@ -127,7 +128,11 @@ export function SignalCard({
     signalSlug,
     detailHref,
   } = useMemo(() => {
-    const sublabel = localizeSourceSublabel(item.sourceSublabel, locale);
+    const sublabel = localizeSourceSublabel(
+      item.sourceSublabel,
+      locale,
+      locale === "zh-TW" ? toTraditionalTwLight : undefined
+    );
     const safeUrl = toSafeHttpUrl(item.sourceUrl);
     const links = resolveSignalLinks({
       sourcePlatform: item.sourcePlatform,

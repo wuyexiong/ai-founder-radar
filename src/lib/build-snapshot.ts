@@ -52,6 +52,7 @@ import {
   type SitemapShardDescriptor,
 } from "@/lib/sitemaps";
 import { buildSignalSeoSlug, extractCanonicalSignalId } from "@/lib/utils";
+import { toTraditionalTwLight } from "@/lib/zh-tw-light";
 import type {
   DailyOverview,
   SignalItem,
@@ -523,6 +524,9 @@ export function getSnapshotIndexableSignals(): IndexableSignalEntry[] {
     }));
 }
 
+const SUBMISSION_CJK_GUARD_RE =
+  /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+
 export function getSnapshotApprovedSubmissions(
   locale?: Locale
 ): ApprovedSubmissionSnapshotItem[] {
@@ -531,8 +535,32 @@ export function getSnapshotApprovedSubmissions(
     ? snap.approvedSubmissions
     : [];
   if (!locale) return items;
+
+  const filtered =
+    locale === "en"
+      ? items.filter(
+          (it) =>
+            !SUBMISSION_CJK_GUARD_RE.test(
+              `${it.productName} ${it.tagline} ${it.metricsProof}`
+            )
+        )
+      : locale === "zh-TW"
+        ? items.map((it) =>
+            it.locale === "zh"
+              ? {
+                  ...it,
+                  productName: toTraditionalTwLight(it.productName),
+                  tagline: toTraditionalTwLight(it.tagline),
+                  metricsProof: it.metricsProof
+                    ? toTraditionalTwLight(it.metricsProof)
+                    : it.metricsProof,
+                }
+              : it
+          )
+        : items;
+
   // Prioritize featured & matching-locale products first while keeping global launches visible
-  return [...items].sort((a, b) => {
+  return [...filtered].sort((a, b) => {
     const aFeat = a.status === "featured" ? 1 : 0;
     const bFeat = b.status === "featured" ? 1 : 0;
     if (bFeat !== aFeat) return bFeat - aFeat;

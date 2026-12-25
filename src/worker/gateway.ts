@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { hasD1Configured } from "@/db/d1";
 import {
   detectPreferredLocale,
   isPlausibleArchiveDate,
@@ -35,6 +36,7 @@ import {
   registerMarkdownRoutes,
   renderHubMarkdownTwinResponse,
   renderSignalMarkdownTwinResponse,
+  renderWeeklyReportMarkdownTwinResponse,
 } from "@/worker/routes/markdown";
 import { registerOgRoutes } from "@/worker/routes/og";
 import {
@@ -181,7 +183,8 @@ function buildNegotiated307Redirect(targetUrl: string): Response {
 function resolveOuterFastRejectOrRedirect(
   request: Request,
   isDev: boolean,
-  hasStaticAssets: boolean
+  hasStaticAssets: boolean,
+  hasD1: boolean
 ): Response | null {
   const method = request.method;
   const isGetOrHead = method === "GET" || method === "HEAD";
@@ -377,9 +380,20 @@ function resolveOuterFastRejectOrRedirect(
     }
     const stripped = decoded.replace(/\.md$/i, "");
     if (mdKind === "signal") {
-      return extractCanonicalSignalId(stripped)
-        ? null
-        : fastNotFoundResponse(isHead);
+      if (!extractCanonicalSignalId(stripped)) {
+        return fastNotFoundResponse(isHead);
+      }
+      const normalizedSeg = /\.md$/i.test(decoded) ? `${stripped}.md` : stripped;
+      if (segments[3] !== normalizedSeg) {
+        return new Response(null, {
+          status: 308,
+          headers: {
+            Location: `/md/${segments[1]}/signal/${encodeURIComponent(stripped)}`,
+            "Cache-Control": "public, max-age=3600, s-maxage=2592000",
+          },
+        });
+      }
+      return null;
     }
     if (mdKind === "topic") {
       return isValidTopicSlug(stripped) ? null : fastNotFoundResponse(isHead);
@@ -500,13 +514,30 @@ function resolveOuterFastRejectOrRedirect(
       return null;
     }
     if (segments.length === 4 && segments[2] === "weekly-revenue") {
-      const cleanWeek = segments[3]!.replace(/\.md$/i, "");
+      let decodedWeekSeg = segments[3]!;
+      try {
+        decodedWeekSeg = decodeURIComponent(decodedWeekSeg);
+      } catch {
+        return fastNotFoundResponse(isHead);
+      }
+      const isMdWeek = /\.md$/i.test(decodedWeekSeg);
+      const cleanWeek = decodedWeekSeg.replace(/\.md$/i, "");
       if (!isValidIsoWeekKey(cleanWeek)) {
         return fastNotFoundResponse(isHead);
       }
-      // Published weekly reports (HTML & .md) are served directly from Workers Static Assets.
-      // Any fallthrough into Worker in production means that ISO week is unpublished -> fast 404.
-      if (!isDev && hasStaticAssets) {
+      const canonicalWeekSeg = isMdWeek ? `${cleanWeek}.md` : cleanWeek;
+      if (segments[3] !== canonicalWeekSeg) {
+        return new Response(null, {
+          status: 308,
+          headers: {
+            Location: `/${firstSegment}/reports/weekly-revenue/${canonicalWeekSeg}`,
+            "Cache-Control": "public, max-age=3600, s-maxage=2592000",
+          },
+        });
+      }
+      // Historical weekly reports (`[week]` & `[week].md`) resolve dynamically from D1 with 30d edge cache;
+      // only fast-404 when static assets exist without a D1 binding (e.g. static-only unit harness).
+      if (!isDev && hasStaticAssets && !hasD1) {
         return fastNotFoundResponse(isHead);
       }
       return null;
@@ -572,9 +603,25 @@ function resolveOuterFastRejectOrRedirect(
     } catch {
       return fastNotFoundResponse(isHead);
     }
+    const isMdSuffix = /\.md$/i.test(decoded);
     const cleanTarget = decoded.replace(/\.md$/i, "");
     if (!extractCanonicalSignalId(cleanTarget)) {
       return fastNotFoundResponse(isHead);
+    }
+    // Canonical slugs & `.md` suffixes are pure unreserved ASCII `[a-zA-Z0-9._-]`.
+    // Redirect any percent-encoded (`%2D`, `%73`) or uppercase `.MD` path at < 0.05ms (0 D1 reads)
+    // so attackers cannot bypass edge caching or splinter cache keys.
+    const expectedRaw = isMdSuffix
+      ? `${encodeURIComponent(cleanTarget)}.md`
+      : encodeURIComponent(cleanTarget);
+    if (rawThird !== expectedRaw) {
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: `/${firstSegment}/signal/${expectedRaw}`,
+          "Cache-Control": "public, max-age=3600, s-maxage=2592000",
+        },
+      });
     }
     return null;
   }
@@ -652,6 +699,30 @@ async function resolveSignalFastPathBeforeAstro(
   const isHead = request.method === "HEAD";
   const url = new URL(request.url);
   const segments = url.pathname.split("/").filter(Boolean);
+  if (segments.length === 4) {
+    const [locale, secondSeg, thirdSeg, fourthSeg] = segments;
+    if (
+      isValidLocale(locale) &&
+      secondSeg === "reports" &&
+      thirdSeg === "weekly-revenue" &&
+      fourthSeg
+    ) {
+      const isExplicitMd = fourthSeg.toLowerCase().endsWith(".md");
+      if (
+        isExplicitMd ||
+        prefersMarkdownOverHtml(request.headers.get("accept"))
+      ) {
+        return renderWeeklyReportMarkdownTwinResponse({
+          locale,
+          rawWeek: fourthSeg,
+          isHead,
+          isNegotiatedVariant: !isExplicitMd,
+          env,
+        });
+      }
+    }
+    return null;
+  }
   if (segments.length !== 3) return null;
   const [locale, secondSeg, rawSegment] = segments;
   if (!isValidLocale(locale)) return null;
@@ -696,7 +767,9 @@ async function resolveSignalFastPathBeforeAstro(
     });
   }
 
-  // 3. Legacy Google-indexed pure short link `/:locale/signal/sig-<hash>` -> 1 scalar PK lookup -> 308
+  // 3. Fast PK/LRU canonical slug guard on ALL `/:locale/signal/:slug` HTML requests:
+  //    Short-circuits legacy `sig-<hash>`, arbitrary `<non-canonical>-sig-<hash>`, and `404` slugs
+  //    in <= 1 scalar PK read without ever booting Astro SSR or running 5-statement detail batches.
   let decoded = rawSegment!;
   try {
     decoded = decodeURIComponent(rawSegment!);
@@ -708,7 +781,7 @@ async function resolveSignalFastPathBeforeAstro(
     return fastNotFoundResponse(isHead);
   }
 
-  if (decoded === targetId) {
+  if (decoded === targetId || hasD1Configured(env)) {
     const lookup = await resolveSignalSlugWithStatus(decoded, { env });
     if (lookup.status === "not_found") {
       return fastNotFoundResponse(isHead);
@@ -803,7 +876,8 @@ export function createRadarWorkerGateway(options: {
       const fastResponse = resolveOuterFastRejectOrRedirect(
         request,
         isDev,
-        Boolean(env?.ASSETS)
+        Boolean(env?.ASSETS),
+        hasD1Configured(env)
       );
       if (fastResponse) {
         return wrapSec(fastResponse);

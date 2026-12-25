@@ -151,6 +151,11 @@ export function collectStaticCutoverPurgePaths(): string[] {
 export function collectWebDeployStaticPurgePaths(): string[] {
   const paths = new Set<string>(collectStaticCutoverPurgePaths());
   paths.add("/sitemap.xml");
+  paths.add("/sitemaps/core.xml");
+  paths.add("/sitemaps/hubs.xml");
+  paths.add("/sitemaps/daily.xml");
+  paths.add("/sitemaps/reports.xml");
+  paths.add("/sitemaps/signals-0.xml");
   paths.add("/llms.txt");
   paths.add("/llms-full.txt");
   for (const loc of LOCALES) {
@@ -169,7 +174,7 @@ export function collectWebDeployStaticPurgePaths(): string[] {
 
 /**
  * Expands canonical signal slugs into 4-locale HTML + explicit `.md` Twin paths
- * for targeted Cloudflare Zone Purge after web deploys or dossier updates.
+ * (including `/md/:locale/signal/:slug`) for targeted Cloudflare Zone Purge.
  */
 export function collectSignalDetailPurgePaths(
   signalSlugs: readonly string[],
@@ -189,6 +194,7 @@ export function collectSignalDetailPurgePaths(
     for (const loc of LOCALES) {
       paths.push(`/${loc}/signal/${encoded}`);
       paths.push(`/${loc}/signal/${encoded}.md`);
+      paths.push(`/md/${loc}/signal/${encoded}`);
     }
   }
 

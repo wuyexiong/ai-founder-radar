@@ -10,6 +10,7 @@ import { getStaticOgImagePath } from "@/lib/og-renderer";
 import type { HydratedWeeklyRevenueReport } from "@/lib/revenue-report";
 import { getWeeklyReportCopy } from "@/i18n/weekly-report-copy";
 import {
+  getSourceCopy,
   getTopicCopy,
   isValidTopicSlug,
   SOURCE_DEFINITIONS,
@@ -481,13 +482,19 @@ function measureSerpDisplayWidth(text: string): number {
   return width;
 }
 
-function buildSignalDetailTitle(
+export function buildSignalDetailTitle(
   locale: Locale,
   item: SignalItem
 ): string {
-  const badge = item.metricsBadge.trim();
+  const rawBadge = item.metricsBadge.trim();
+  const badge =
+    locale === "en" && EN_CJK_GUARD_RE.test(rawBadge) ? "" : rawBadge;
   const badgePrefix = badge ? `[${badge}] ` : "";
-  const baseHeadline = `${badgePrefix}${item.title.trim()}`;
+  const safeItemTitle =
+    locale === "en" && EN_CJK_GUARD_RE.test(item.title)
+      ? `${getSourceCopy(item.sourcePlatform, "en").label} Commercial Signal (${item.dateKey})`
+      : item.title.trim();
+  const baseHeadline = `${badgePrefix}${safeItemTitle}`;
   const displayWidth = measureSerpDisplayWidth(baseHeadline);
 
   // Append high-intent long-tail SEO modifier only when SERP visual width stays concise
@@ -868,7 +875,10 @@ export function buildSignalDetailJsonLd({
         "@id": `${pageUrl}#article`,
         url: pageUrl,
         mainEntityOfPage: pageUrl,
-        headline: item.title,
+        headline:
+          locale === "en" && EN_CJK_GUARD_RE.test(item.title)
+            ? `${getSourceCopy(item.sourcePlatform, "en").label} Commercial Signal (${item.dateKey})`
+            : item.title,
         description: articleDescription,
         image: ogImageUrl,
         datePublished: publishedIso,
@@ -907,7 +917,10 @@ export function buildSignalDetailJsonLd({
               "@type": "SoftwareApplication",
               "@id": `${pageUrl}#software`,
               name: entityName,
-              description: item.whatItIs,
+              description:
+                locale === "en" && EN_CJK_GUARD_RE.test(item.whatItIs)
+                  ? articleDescription
+                  : item.whatItIs,
               applicationCategory: appCategory,
               operatingSystem,
               ...(safeProductUrl !== "#" ? { url: safeProductUrl } : {}),

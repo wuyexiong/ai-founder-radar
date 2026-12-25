@@ -1,4 +1,4 @@
-import { resolveEnvString } from "@/db/d1";
+import { isWorkersRuntime, resolveEnvString } from "@/db/d1";
 
 const TURNSTILE_SITEVERIFY_URL =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -83,16 +83,33 @@ export async function verifyOptionalTurnstileToken(params: {
   isDev?: boolean;
   fetchImpl?: typeof globalThis.fetch;
 }): Promise<TurnstileVerifyResult> {
-  const secret = resolveEnvString(params.env, "TURNSTILE_SECRET_KEY");
-  if (!secret) {
-    return { ok: true, skipped: true };
-  }
-
   const localDevBypass = isDevTurnstileBypassActive({
     isDev: params.isDev,
     requestUrl: params.requestUrl,
     env: params.env,
   });
+
+  const secret = resolveEnvString(params.env, "TURNSTILE_SECRET_KEY");
+  if (!secret) {
+    const hasPublicSiteKey = Boolean(
+      resolveEnvString(params.env, "NEXT_PUBLIC_TURNSTILE_SITE_KEY")
+    );
+    const allowUnconfigured =
+      resolveEnvString(params.env, "TURNSTILE_ALLOW_UNCONFIGURED") === "true";
+    if (
+      isWorkersRuntime() &&
+      !localDevBypass &&
+      !isLocalhostRequestUrl(params.requestUrl) &&
+      hasPublicSiteKey &&
+      !allowUnconfigured
+    ) {
+      console.error(
+        "[Turnstile] TURNSTILE_SECRET_KEY missing in production Workers runtime while NEXT_PUBLIC_TURNSTILE_SITE_KEY is configured; failing closed."
+      );
+      return { ok: false, code: "TURNSTILE_FAILED", status: 403 };
+    }
+    return { ok: true, skipped: true };
+  }
 
   const token = extractCandidateToken(params.payload, params.headers);
   if (!token) {

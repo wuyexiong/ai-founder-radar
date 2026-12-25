@@ -2,6 +2,7 @@ import { useMemo, useState } from "preact/hooks";
 import type { Locale } from "@/i18n/config";
 import type { WeeklyReportTableCopy } from "@/i18n/weekly-report-copy";
 import { trackRadarEvent } from "@/lib/analytics";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import {
   formatCompactUsd,
   type RevenueVerificationTier,
@@ -110,16 +111,14 @@ export function WeeklyRevenueTableIsland({
   }, [rows, tier, proof, mrrBand, topic, sortBy]);
 
   const handleCopyThread = async () => {
-    try {
-      await navigator.clipboard.writeText(threadText);
+    const ok = await copyTextToClipboard(threadText);
+    if (ok) {
       setCopiedThread(true);
       trackRadarEvent("weekly_report_copy_thread", {
         locale,
         week_key: weekKey,
       });
       setTimeout(() => setCopiedThread(false), 2500);
-    } catch {
-      // ignore clipboard denial
     }
   };
 

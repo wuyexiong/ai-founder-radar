@@ -201,10 +201,16 @@ export interface DetailActionsIslandCopy
   card: CardIslandCopy;
 }
 
-export function buildCardIslandCopy(locale: Locale): CardIslandCopy {
+export function buildCardIslandCopy(
+  locale: Locale,
+  neededTopics?: ReadonlySet<string>
+): CardIslandCopy {
   const dict = getDictionary(locale);
   const topics = {} as Record<TopicSlug, TopicPillCopy>;
   for (const slug of TOPIC_SLUGS) {
+    if (neededTopics && !neededTopics.has(slug)) {
+      continue;
+    }
     const tc = getTopicCopy(slug, locale);
     topics[slug] = {
       shortLabel: tc.shortLabel,
@@ -317,7 +323,10 @@ export function buildXShareIslandCopy(locale: Locale): XShareIslandCopy {
   };
 }
 
-export function buildBoardIslandCopy(locale: Locale): BoardIslandCopy {
+export function buildBoardIslandCopy(
+  locale: Locale,
+  neededTopics?: ReadonlySet<string>
+): BoardIslandCopy {
   const dict = getDictionary(locale);
   return {
     searchMobile: dict.header.searchMobile,
@@ -369,7 +378,7 @@ export function buildBoardIslandCopy(locale: Locale): BoardIslandCopy {
       .replaceAll(String(SENTINEL_A), "{0}")
       .replaceAll(String(SENTINEL_B), "{1}"),
     importError: dict.savedToolbar.importError,
-    card: buildCardIslandCopy(locale),
+    card: buildCardIslandCopy(locale, neededTopics),
     newsletter: buildNewsletterIslandCopy(locale),
   };
 }

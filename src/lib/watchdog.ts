@@ -17,6 +17,8 @@ import {
 const DEFAULT_GITHUB_REPOSITORY = "wuyexiong/ai-founder-radar";
 const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 const WORKFLOW_FILE = "radar-cron.yml";
+const WATCHDOG_DISPATCH_LEASE_KEY = "watchdog_dispatch_lease";
+const WATCHDOG_DISPATCH_COOLDOWN_MS = 20 * 60 * 1000;
 
 export const WATCHDOG_CRON_SCHEDULE = CLOUDFLARE_PUBLISHER_CRON;
 
@@ -58,6 +60,7 @@ interface WatchdogDailyStatRow {
   selected_count: number;
   updated_at: string | null;
   static_deployed_at: string | null;
+  us_night_checked_at?: string | null;
 }
 
 /**
@@ -125,10 +128,11 @@ export async function executeWatchdogCheck(options?: {
   let selectedCount = 0;
   let updatedAt: string | null = null;
   let staticDeployedAt: string | null = null;
+  let usNightCheckedAt: string | null = null;
 
   try {
     const row = await d1.first<WatchdogDailyStatRow>(
-      `SELECT selected_count, updated_at, static_deployed_at
+      `SELECT selected_count, updated_at, static_deployed_at, us_night_checked_at
        FROM daily_stats
        WHERE date_key = ?1
        LIMIT 1`,
@@ -137,6 +141,7 @@ export async function executeWatchdogCheck(options?: {
     selectedCount = Number(row?.selected_count ?? 0);
     updatedAt = row?.updated_at ?? null;
     staticDeployedAt = row?.static_deployed_at ?? null;
+    usNightCheckedAt = row?.us_night_checked_at ?? null;
   } catch {
     await sendOpsAlert(
       {
@@ -160,9 +165,15 @@ export async function executeWatchdogCheck(options?: {
   const staticDeployCaughtUp = Boolean(
     staticDeployedAt && updatedAt && staticDeployedAt >= updatedAt
   );
+  // On the 23:30 PT primary slot, require `us_night_checked_at` so an earlier daytime BJT manual run
+  // never suppresses the US day-close primary collection.
+  const primaryChecked =
+    effectiveMode !== "daily_primary" || Boolean(usNightCheckedAt);
 
   const isHealthy =
-    selectedCount >= MIN_HEALTHY_DAILY_SIGNALS && staticDeployCaughtUp;
+    selectedCount >= MIN_HEALTHY_DAILY_SIGNALS &&
+    staticDeployCaughtUp &&
+    primaryChecked;
 
   if (isHealthy && !isDryRunDispatch) {
     return {
@@ -174,9 +185,53 @@ export async function executeWatchdogCheck(options?: {
         dateKey: today,
         selectedCount,
         staticDeployedAt,
+        usNightCheckedAt,
         dispatched: false,
       },
     };
+  }
+
+  // Cooldown guard: avoid queueing back-to-back workflow dispatches while a prior run (<20m) is in flight
+  if (!isDryRunDispatch) {
+    try {
+      const leaseRow = await d1.first<{ payload_json?: string }>(
+        `SELECT payload_json FROM corpus_meta WHERE meta_key = ?1 LIMIT 1`,
+        [WATCHDOG_DISPATCH_LEASE_KEY]
+      );
+      if (leaseRow?.payload_json) {
+        const lease = JSON.parse(leaseRow.payload_json) as {
+          dateKey?: string;
+          mode?: string;
+          dispatchedAt?: string;
+        };
+        const leaseMs = lease.dispatchedAt
+          ? Date.parse(lease.dispatchedAt)
+          : Number.NaN;
+        if (
+          lease.dateKey === today &&
+          lease.mode === effectiveMode &&
+          Number.isFinite(leaseMs) &&
+          now.getTime() >= leaseMs &&
+          now.getTime() - leaseMs < WATCHDOG_DISPATCH_COOLDOWN_MS
+        ) {
+          return {
+            httpStatus: 200,
+            body: {
+              ok: true,
+              status: "cooldown_active",
+              mode: effectiveMode,
+              dateKey: today,
+              selectedCount,
+              staticDeployCaughtUp,
+              dispatched: false,
+              lastDispatchedAt: lease.dispatchedAt,
+            },
+          };
+        }
+      }
+    } catch {
+      // tolerate missing corpus_meta table
+    }
   }
 
   const dispatchToken = resolveEnvString(env, "GITHUB_DISPATCH_TOKEN");
@@ -217,11 +272,9 @@ export async function executeWatchdogCheck(options?: {
   const dispatchUrl = `https://api.github.com/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`;
   const dispatchPayload = isDryRunDispatch
     ? { ref: dispatchRef, inputs: { reconcile_only: "true" } }
-    : explicitMode === "daily_primary"
+    : effectiveMode === "daily_primary"
       ? { ref: dispatchRef, inputs: { sync_mode: "daily_primary" } }
-      : explicitMode === "daily_watchdog"
-        ? { ref: dispatchRef, inputs: { sync_mode: "daily_recovery" } }
-        : { ref: dispatchRef };
+      : { ref: dispatchRef, inputs: { sync_mode: "daily_recovery" } };
 
   const dispatchedStatus =
     effectiveMode === "daily_primary"
@@ -298,6 +351,28 @@ export async function executeWatchdogCheck(options?: {
     }
 
     await res.body?.cancel().catch(() => {});
+
+    if (!isDryRunDispatch) {
+      const leaseIso = now.toISOString();
+      await d1
+        .run(
+          `INSERT INTO corpus_meta (meta_key, payload_json, updated_at)
+           VALUES (?1, ?2, ?3)
+           ON CONFLICT(meta_key) DO UPDATE SET
+             payload_json = excluded.payload_json,
+             updated_at = excluded.updated_at`,
+          [
+            WATCHDOG_DISPATCH_LEASE_KEY,
+            JSON.stringify({
+              dateKey: today,
+              mode: effectiveMode,
+              dispatchedAt: leaseIso,
+            }),
+            leaseIso,
+          ]
+        )
+        .catch(() => {});
+    }
 
     return {
       httpStatus: 200,

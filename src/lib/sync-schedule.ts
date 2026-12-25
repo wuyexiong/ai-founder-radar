@@ -70,6 +70,7 @@ export function getUsPacificUtcOffsetHours(date: Date = new Date()): -7 | -8 {
 export function evaluateScheduleGate(params: {
   eventName?: string;
   scheduleCron?: string;
+  syncMode?: string;
   gateApproved?: boolean;
   alreadyLiveOnSite?: boolean;
   now?: Date;
@@ -77,6 +78,7 @@ export function evaluateScheduleGate(params: {
   const now = params.now ?? new Date();
   const eventName = (params.eventName ?? "").trim();
   const scheduleCron = (params.scheduleCron ?? "").trim();
+  const syncMode = (params.syncMode ?? "").trim().toLowerCase();
   const usPacificOffsetHours = getUsPacificUtcOffsetHours(now);
 
   if (eventName === "schedule") {
@@ -193,15 +195,24 @@ export function evaluateScheduleGate(params: {
     }
   }
 
+  const isExplicitPrimaryMode =
+    syncMode === "daily_primary" || syncMode === "morning_primary";
+  const isExplicitRecoveryMode =
+    syncMode === "daily_recovery" || syncMode === "morning_recovery";
+
   return {
     shouldRun: true,
     reason:
       eventName === "schedule"
         ? `常规主调度 (${scheduleCron || WINDOWED_RECONCILE_CRON})`
-        : "手动或本地直接触发同步",
+        : isExplicitPrimaryMode
+          ? `Cloudflare Cron 准点主发刊触发 (${syncMode})`
+          : isExplicitRecoveryMode
+            ? `Cloudflare Watchdog 自愈兜底触发 (${syncMode})`
+            : "手动或本地直接触发同步",
     usPacificOffsetHours,
-    isDailyPrimary: false,
-    isDailyRecovery: false,
+    isDailyPrimary: isExplicitPrimaryMode,
+    isDailyRecovery: isExplicitRecoveryMode,
   };
 }
 

@@ -209,15 +209,27 @@ function buildSyncTooltip(
 
   switch (locale) {
     case "zh":
-      return `信源最后更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（北京时间 ${bjtTime}）自动扫描 8 大海外一手信源`;
+      return `信源最后更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（北京时间 ${bjtTime}）自动扫描 10 大海外一手信源`;
     case "zh-TW":
-      return `信源最後更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（台北時間 ${bjtTime}）自動掃描 8 大海外一手信源`;
+      return `信源最後更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（台北時間 ${bjtTime}）自動掃描 10 大海外一手信源`;
     case "ja":
-      return `ソース最終更新：${formattedFullTime} · 毎日 23:30 ${ptZone}（日本時間 ${jstTime}）に8つの一次情報源を自動スキャン`;
+      return `ソース最終更新：${formattedFullTime} · 毎日 23:30 ${ptZone}（日本時間 ${jstTime}）に10の一次情報源を自動スキャン`;
     case "en":
     default:
-      return `Sources last updated: ${formattedFullTime} · Auto-scans 8 primary sources daily at 23:30 ${ptZone} (${utcTime})`;
+      return `Sources last updated: ${formattedFullTime} · Auto-scans 10 primary sources daily at 23:30 ${ptZone} (${utcTime})`;
   }
+}
+
+export function buildSyncTimeHydrateScript(locale: Locale): string {
+  const relTokens =
+    locale === "zh"
+      ? { now: "刚刚", min: "分钟前", hr: "小时前", day: "天前" }
+      : locale === "zh-TW"
+        ? { now: "剛剛", min: "分鐘前", hr: "小時前", day: "天前" }
+        : locale === "ja"
+          ? { now: "たった今", min: "分前", hr: "時間前", day: "日前" }
+          : { now: "just now", min: "m ago", hr: "h ago", day: "d ago" };
+  return `(function(){try{var nodes=document.querySelectorAll("[data-afr-sync-time]");if(!nodes.length)return;var M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],R=${JSON.stringify(relTokens)};function p2(n){return n<10?"0"+n:""+n}function tzOf(d){try{var parts=new Intl.DateTimeFormat("en-US",{timeZoneName:"short"}).formatToParts(d);for(var i=0;i<parts.length;i++){if(parts[i].type==="timeZoneName"){return parts[i].value.replace(/^GMT([+-])/,"UTC$1")}}}catch(_){}var off=-d.getTimezoneOffset();var s=off>=0?"+":"-";var a=Math.abs(off);var h=Math.floor(a/60),m=a%60;return"UTC"+s+h+(m?":"+p2(m):"")}function relOf(ms){if(ms<-60000||ms>=604800000)return"";var m=Math.max(0,Math.floor(ms/60000));if(m<2)return R.now;if(m<60)return m+R.min;var h=Math.floor(m/60);if(h<24)return h+R.hr;return Math.floor(h/24)+R.day}var now=Date.now();for(var i=0;i<nodes.length;i++){var el=nodes[i];var iso=el.getAttribute("data-afr-sync-time");if(!iso)continue;var d=new Date(iso);if(isNaN(d.getTime()))continue;var loc=el.getAttribute("data-afr-sync-locale")||"en";var tz=tzOf(d);var hhmm=p2(d.getHours())+":"+p2(d.getMinutes());var txt=loc==="en"?(M[d.getMonth()]+" "+d.getDate()+", "+hhmm+" "+tz):loc==="ja"?(p2(d.getMonth()+1)+"/"+p2(d.getDate())+" "+hhmm+" "+tz):(p2(d.getMonth()+1)+"-"+p2(d.getDate())+" "+hhmm+" "+tz);el.textContent=txt;if(el.getAttribute("data-afr-show-relative")==="1"){var rel=relOf(now-d.getTime());var box=el.parentElement&&el.parentElement.querySelector("[data-afr-sync-rel]");if(box&&rel){box.textContent="· "+rel;box.classList.remove("hidden")}}}}catch(_){}})();`;
 }
 
 /**

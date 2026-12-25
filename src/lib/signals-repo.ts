@@ -185,6 +185,7 @@ const CORPUS_MEMORY_TTL_MS = 60_000;
 const CORPUS_META_MEMORY_TTL_MS = 10 * 60_000;
 const CORPUS_META_MEMORY_KEY = "afr-corpus-runtime-snapshot:d1";
 const MAX_REPO_MEMORY_CACHE_ENTRIES = 32;
+const MAX_SLUG_MEMORY_CACHE_ENTRIES = 1024;
 
 interface MemoryCacheEntry {
   expiresAt: number;
@@ -192,13 +193,40 @@ interface MemoryCacheEntry {
 }
 
 const repoMemoryCache = new Map<string, MemoryCacheEntry>();
+const slugMemoryCache = new Map<string, string>();
 const nodeInFlightCache = new Map<string, Promise<unknown>>();
 let dossierTableMissingUntil = 0;
 
 export function clearSignalsRepoMemoryCache(): void {
   repoMemoryCache.clear();
+  slugMemoryCache.clear();
   nodeInFlightCache.clear();
   dossierTableMissingUntil = 0;
+}
+
+export function peekCachedCanonicalSignalSlug(
+  targetId: string,
+  ctx?: RepoQueryContext
+): string | null {
+  if (!canUseRepoMemoryCache(ctx) || !isD1Ready(ctx)) return null;
+  return slugMemoryCache.get(targetId) ?? null;
+}
+
+function rememberCanonicalSignalSlug(
+  targetId: string,
+  canonicalSlug: string,
+  ctx?: RepoQueryContext
+): void {
+  if (!targetId || !canonicalSlug || !canUseRepoMemoryCache(ctx) || !isD1Ready(ctx)) {
+    return;
+  }
+  if (slugMemoryCache.has(targetId)) {
+    slugMemoryCache.delete(targetId);
+  } else if (slugMemoryCache.size >= MAX_SLUG_MEMORY_CACHE_ENTRIES) {
+    const oldest = slugMemoryCache.keys().next().value;
+    if (oldest !== undefined) slugMemoryCache.delete(oldest);
+  }
+  slugMemoryCache.set(targetId, canonicalSlug);
 }
 
 function canUseRepoMemoryCache(ctx?: RepoQueryContext): boolean {
@@ -371,6 +399,9 @@ function resolvePersistedSlug(
   return buildSignalSeoSlug(fallbackInput);
 }
 
+const EN_SIGNAL_CJK_GUARD_RE =
+  /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+
 export function resolveLocalizedSignal(
   base: RawSignalRecord,
   locale: Locale
@@ -399,13 +430,62 @@ export function resolveLocalizedSignal(
         tags: base.tags,
       });
   } else if (locale === "en") {
-    localized = translations.en ?? {
-      title: base.titleOrig || base.titleZh,
-      whatItIs: base.whatItIs,
-      businessSignal: base.businessSignal,
-      indieTakeaway: base.indieTakeaway,
-      metricsBadge: base.metricsBadge,
-      tags: base.tags,
+    const enBlock = translations.en;
+    const platformLabel = getSourceCopy(base.sourcePlatform, "en").label;
+    const rawCandidateTitle = (
+      enBlock?.title ||
+      base.titleOrig ||
+      ""
+    ).trim();
+    const safeEnTitle =
+      rawCandidateTitle && !EN_SIGNAL_CJK_GUARD_RE.test(rawCandidateTitle)
+        ? rawCandidateTitle
+        : `${platformLabel} Commercial Signal (${base.dateKey})`;
+
+    const rawCandidateBadge = (
+      enBlock?.metricsBadge ||
+      base.metricsBadge ||
+      ""
+    ).trim();
+    const safeEnBadge =
+      rawCandidateBadge && !EN_SIGNAL_CJK_GUARD_RE.test(rawCandidateBadge)
+        ? rawCandidateBadge
+        : `Score ${base.score.toFixed(1)}`;
+
+    const safeEnWhat =
+      enBlock?.whatItIs && !EN_SIGNAL_CJK_GUARD_RE.test(enBlock.whatItIs)
+        ? enBlock.whatItIs
+        : `${safeEnTitle} — verified commercial signal curated from ${platformLabel}.`;
+    const safeEnBiz =
+      enBlock?.businessSignal &&
+      !EN_SIGNAL_CJK_GUARD_RE.test(enBlock.businessSignal)
+        ? enBlock.businessSignal
+        : `Commercial traction & monetization signal (${safeEnBadge}) tracked on ${platformLabel}.`;
+    const safeEnTakeaway =
+      enBlock?.indieTakeaway &&
+      !EN_SIGNAL_CJK_GUARD_RE.test(enBlock.indieTakeaway)
+        ? enBlock.indieTakeaway
+        : "Audit positioning, pricing conversion wedge, and organic acquisition channel from the original source.";
+
+    const candidateTags = (
+      enBlock?.tags && enBlock.tags.length > 0 ? enBlock.tags : base.tags
+    ).filter((t) => Boolean(t) && !EN_SIGNAL_CJK_GUARD_RE.test(t));
+    const fallbackEnTags =
+      candidateTags.length > 0
+        ? candidateTags
+        : base.topics.length > 0
+          ? base.topics
+              .slice(0, 3)
+              .map((slug) => `#${getTopicCopy(slug, "en").shortLabel.replace(/\s+/g, "")}`)
+          : ["#IndieSaaS"];
+
+    localized = {
+      title: safeEnTitle,
+      whatItIs: safeEnWhat,
+      businessSignal: safeEnBiz,
+      indieTakeaway: safeEnTakeaway,
+      metricsBadge: safeEnBadge,
+      tags: fallbackEnTags,
     };
   } else {
     localized = translations.ja ?? {
@@ -418,7 +498,10 @@ export function resolveLocalizedSignal(
     };
   }
 
-  const effectiveMetricsBadge = localized.metricsBadge || base.metricsBadge;
+  const effectiveMetricsBadge =
+    locale === "en"
+      ? localized.metricsBadge || `Score ${base.score.toFixed(1)}`
+      : localized.metricsBadge || base.metricsBadge;
   const strictMetricType = enforceStrictMetricType({
     category: base.category,
     proposedMetricType: base.metricType,
@@ -453,17 +536,31 @@ export function resolveLocalizedSignal(
     id: base.id,
     slug: seoSlug,
     dateKey: base.dateKey,
-    title: localized.title || base.titleOrig || base.titleZh,
+    title:
+      locale === "en"
+        ? localized.title
+        : localized.title || base.titleOrig || base.titleZh,
     titleZh: base.titleZh,
     titleOrig: base.titleOrig,
     category: base.category,
-    whatItIs: localized.whatItIs || base.whatItIs,
-    businessSignal: localized.businessSignal || base.businessSignal,
-    indieTakeaway: localized.indieTakeaway || base.indieTakeaway,
+    whatItIs:
+      locale === "en" ? localized.whatItIs : localized.whatItIs || base.whatItIs,
+    businessSignal:
+      locale === "en"
+        ? localized.businessSignal
+        : localized.businessSignal || base.businessSignal,
+    indieTakeaway:
+      locale === "en"
+        ? localized.indieTakeaway
+        : localized.indieTakeaway || base.indieTakeaway,
     metricsBadge: effectiveMetricsBadge,
     metricType: strictMetricType,
     tags:
-      localized.tags && localized.tags.length > 0 ? localized.tags : base.tags,
+      locale === "en"
+        ? localized.tags ?? []
+        : localized.tags && localized.tags.length > 0
+          ? localized.tags
+          : base.tags,
     topics: base.topics,
     score: base.score,
     isTopPick: base.isTopPick,
@@ -1941,6 +2038,50 @@ export function buildHubPayloadFromMatchedRecords(params: {
   };
 }
 
+export async function fetchNarrowRawSignalsByIds(
+  ids: readonly string[],
+  locale: Locale,
+  ctx?: RepoQueryContext
+): Promise<Record<string, RawSignalRecord>> {
+  const uniqueIds = Array.from(
+    new Set(ids.map((id) => id.trim()).filter(Boolean))
+  );
+  const out: Record<string, RawSignalRecord> = {};
+  if (uniqueIds.length === 0) return out;
+
+  const d1 = getEffectiveD1(ctx);
+  if (d1 && isD1Ready(ctx)) {
+    const selectCols = buildNarrowSignalSelectSql(locale);
+    const chunkSize = 85;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const slice = uniqueIds.slice(i, i + chunkSize);
+      const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+      const res = await d1.query<NarrowD1SignalRow>(
+        `SELECT ${selectCols}
+         FROM signal_items
+         WHERE id IN (${placeholders})`,
+        slice
+      );
+      for (const row of res.results) {
+        const rec = mapNarrowD1RowToRawRecord(row, locale, {
+          computeFallbackTopics: true,
+        });
+        out[rec.id] = rec;
+      }
+    }
+    return out;
+  }
+
+  const { getLocalRawRecords: loadRecords } = await loadLocalFallbackModule();
+  const wanted = new Set(uniqueIds);
+  for (const rec of loadRecords()) {
+    if (wanted.has(rec.id)) {
+      out[rec.id] = rec;
+    }
+  }
+  return out;
+}
+
 export async function getTopicHubPayload(
   locale: Locale,
   slug: TopicSlug,
@@ -1952,42 +2093,89 @@ export async function getTopicHubPayload(
   if (d1 && isD1Ready(ctx)) {
     try {
       const selectCols = buildNarrowSignalSelectSql(locale, "s");
-      const [datesRes, hubsRes, rowsRes] = await d1.batch<
-        Record<string, unknown>
-      >([
-        {
-          sql: `SELECT date_key, updated_at FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
-          params: [ARCHIVE_DATES_LIMIT],
-        },
-        {
-          sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
-                FROM hub_stats
-                LIMIT 64`,
-        },
-        {
-          sql: `SELECT ${selectCols}
-                FROM signal_topics st
-                JOIN signal_items s ON s.id = st.signal_id
-                WHERE st.topic_slug = ?1
-                ORDER BY st.date_key DESC, st.score DESC
-                LIMIT ?2`,
-          params: [slug, HUB_DISPLAY_ITEMS_LIMIT],
-        },
-      ]);
+      const cachedMeta =
+        ctx?.corpusSnapshot !== undefined
+          ? ctx.corpusSnapshot
+          : readCachedCorpusSnapshotSync(ctx);
 
-      const availableDates = (datesRes?.results ?? []).map((r) =>
-        String((r as { date_key: string }).date_key)
+      let loadedMeta = cachedMeta;
+      let matchedRows: NarrowD1SignalRow[];
+
+      if (loadedMeta) {
+        const rowsRes = await d1.query<NarrowD1SignalRow>(
+          `SELECT ${selectCols}
+           FROM signal_topics st
+           JOIN signal_items s ON s.id = st.signal_id
+           WHERE st.topic_slug = ?1
+           ORDER BY st.date_key DESC, st.score DESC
+           LIMIT ?2`,
+          [slug, HUB_DISPLAY_ITEMS_LIMIT]
+        );
+        matchedRows = rowsRes.results;
+      } else {
+        const [metaRes, rowsRes] = await d1.batch<Record<string, unknown>>([
+          {
+            sql: `SELECT payload_json
+                  FROM corpus_meta
+                  WHERE meta_key = ?1
+                  LIMIT 1`,
+            params: [CORPUS_RUNTIME_SNAPSHOT_KEY],
+          },
+          {
+            sql: `SELECT ${selectCols}
+                  FROM signal_topics st
+                  JOIN signal_items s ON s.id = st.signal_id
+                  WHERE st.topic_slug = ?1
+                  ORDER BY st.date_key DESC, st.score DESC
+                  LIMIT ?2`,
+            params: [slug, HUB_DISPLAY_ITEMS_LIMIT],
+          },
+        ]);
+        loadedMeta = parseCorpusRuntimeSnapshot(
+          (metaRes?.results?.[0] as { payload_json?: string } | undefined)
+            ?.payload_json
+        );
+        if (loadedMeta) {
+          writeCachedCorpusSnapshotSync(loadedMeta, ctx);
+        }
+        matchedRows = (rowsRes?.results ?? []) as unknown as NarrowD1SignalRow[];
+      }
+
+      let availableDates = loadedMeta?.availableDates ?? [];
+      let latestUpdatedAt: string | null | undefined = loadedMeta?.updatedAt;
+      let hubDirectory: HubDirectory = loadedMeta?.hubDirectory ?? {
+        topics: [],
+        sources: [],
+      };
+
+      if (!loadedMeta) {
+        const [datesRes, hubsRes] = await d1.batch<Record<string, unknown>>([
+          {
+            sql: `SELECT date_key, updated_at FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
+            params: [ARCHIVE_DATES_LIMIT],
+          },
+          {
+            sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
+                  FROM hub_stats
+                  LIMIT 64`,
+          },
+        ]);
+        availableDates = (datesRes?.results ?? []).map((r) =>
+          String((r as { date_key: string }).date_key)
+        );
+        latestUpdatedAt = (
+          datesRes?.results?.[0] as { updated_at?: string | null } | undefined
+        )?.updated_at;
+        hubDirectory =
+          parseD1HubStatsRows(
+            (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
+          ) ?? { topics: [], sources: [] };
+      }
+
+      const matchedRecords = matchedRows.map((r) =>
+        mapNarrowD1RowToRawRecord(r, locale)
       );
-      const latestUpdatedAt = (
-        datesRes?.results?.[0] as { updated_at?: string | null } | undefined
-      )?.updated_at;
-      const hubDirectory =
-        parseD1HubStatsRows(
-          (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
-        ) ?? { topics: [], sources: [] };
-      const matchedRecords = (
-        (rowsRes?.results ?? []) as unknown as NarrowD1SignalRow[]
-      ).map((r) => mapNarrowD1RowToRawRecord(r, locale));
+      const topicStat = hubDirectory.topics.find((t) => t.slug === slug);
 
       return buildHubPayloadFromMatchedRecords({
         locale,
@@ -2001,6 +2189,7 @@ export async function getTopicHubPayload(
         h1: copy.h1,
         description: copy.description,
         matchedRecords,
+        totalCorpusCount: topicStat?.count,
         overviewUpdatedAt:
           typeof latestUpdatedAt === "string" && latestUpdatedAt.trim()
             ? latestUpdatedAt.trim()
@@ -2044,41 +2233,89 @@ export async function getSourceHubPayload(
   if (d1 && isD1Ready(ctx)) {
     try {
       const selectCols = buildNarrowSignalSelectSql(locale);
-      const [datesRes, hubsRes, rowsRes] = await d1.batch<
-        Record<string, unknown>
-      >([
-        {
-          sql: `SELECT date_key, updated_at FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
-          params: [ARCHIVE_DATES_LIMIT],
-        },
-        {
-          sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
-                FROM hub_stats
-                LIMIT 64`,
-        },
-        {
-          sql: `SELECT ${selectCols}
-                FROM signal_items
-                WHERE source_platform = ?1
-                ORDER BY date_key DESC, score DESC
-                LIMIT ?2`,
-          params: [platform, HUB_DISPLAY_ITEMS_LIMIT],
-        },
-      ]);
+      const cachedMeta =
+        ctx?.corpusSnapshot !== undefined
+          ? ctx.corpusSnapshot
+          : readCachedCorpusSnapshotSync(ctx);
 
-      const availableDates = (datesRes?.results ?? []).map((r) =>
-        String((r as { date_key: string }).date_key)
+      let loadedMeta = cachedMeta;
+      let matchedRows: NarrowD1SignalRow[];
+
+      if (loadedMeta) {
+        const rowsRes = await d1.query<NarrowD1SignalRow>(
+          `SELECT ${selectCols}
+           FROM signal_items
+           WHERE source_platform = ?1
+           ORDER BY date_key DESC, score DESC
+           LIMIT ?2`,
+          [platform, HUB_DISPLAY_ITEMS_LIMIT]
+        );
+        matchedRows = rowsRes.results;
+      } else {
+        const [metaRes, rowsRes] = await d1.batch<Record<string, unknown>>([
+          {
+            sql: `SELECT payload_json
+                  FROM corpus_meta
+                  WHERE meta_key = ?1
+                  LIMIT 1`,
+            params: [CORPUS_RUNTIME_SNAPSHOT_KEY],
+          },
+          {
+            sql: `SELECT ${selectCols}
+                  FROM signal_items
+                  WHERE source_platform = ?1
+                  ORDER BY date_key DESC, score DESC
+                  LIMIT ?2`,
+            params: [platform, HUB_DISPLAY_ITEMS_LIMIT],
+          },
+        ]);
+        loadedMeta = parseCorpusRuntimeSnapshot(
+          (metaRes?.results?.[0] as { payload_json?: string } | undefined)
+            ?.payload_json
+        );
+        if (loadedMeta) {
+          writeCachedCorpusSnapshotSync(loadedMeta, ctx);
+        }
+        matchedRows = (rowsRes?.results ?? []) as unknown as NarrowD1SignalRow[];
+      }
+
+      let availableDates = loadedMeta?.availableDates ?? [];
+      let latestUpdatedAt: string | null | undefined = loadedMeta?.updatedAt;
+      let hubDirectory: HubDirectory = loadedMeta?.hubDirectory ?? {
+        topics: [],
+        sources: [],
+      };
+
+      if (!loadedMeta) {
+        const [datesRes, hubsRes] = await d1.batch<Record<string, unknown>>([
+          {
+            sql: `SELECT date_key, updated_at FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
+            params: [ARCHIVE_DATES_LIMIT],
+          },
+          {
+            sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
+                  FROM hub_stats
+                  LIMIT 64`,
+          },
+        ]);
+        availableDates = (datesRes?.results ?? []).map((r) =>
+          String((r as { date_key: string }).date_key)
+        );
+        latestUpdatedAt = (
+          datesRes?.results?.[0] as { updated_at?: string | null } | undefined
+        )?.updated_at;
+        hubDirectory =
+          parseD1HubStatsRows(
+            (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
+          ) ?? { topics: [], sources: [] };
+      }
+
+      const matchedRecords = matchedRows.map((r) =>
+        mapNarrowD1RowToRawRecord(r, locale)
       );
-      const latestUpdatedAt = (
-        datesRes?.results?.[0] as { updated_at?: string | null } | undefined
-      )?.updated_at;
-      const hubDirectory =
-        parseD1HubStatsRows(
-          (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
-        ) ?? { topics: [], sources: [] };
-      const matchedRecords = (
-        (rowsRes?.results ?? []) as unknown as NarrowD1SignalRow[]
-      ).map((r) => mapNarrowD1RowToRawRecord(r, locale));
+      const sourceStat = hubDirectory.sources.find(
+        (s) => s.platform === platform
+      );
 
       return buildHubPayloadFromMatchedRecords({
         locale,
@@ -2092,6 +2329,7 @@ export async function getSourceHubPayload(
         h1: copy.h1,
         description: copy.description,
         matchedRecords,
+        totalCorpusCount: sourceStat?.count,
         overviewUpdatedAt:
           typeof latestUpdatedAt === "string" && latestUpdatedAt.trim()
             ? latestUpdatedAt.trim()
@@ -2263,52 +2501,71 @@ export async function searchSignalsCorpus(
   const d1 = getEffectiveD1(ctx);
   if (d1 && d1Ready) {
     try {
-      const selectCols = buildNarrowSignalSelectSql(params.locale, "s");
-      const candidateCap = category || platform ? 500 : 300;
+      const selectCols = buildNarrowSignalSelectSql(params.locale, "so");
+      const strictCandidateCap = category || platform ? 160 : 96;
+      const relaxedCandidateCap = 80;
       const executeFtsSearch = async (
         matchExpr: string,
-        sortByRelevanceFirst: boolean
+        sortByRelevanceFirst: boolean,
+        candidateCap: number
       ) => {
         const paramsList: D1ScalarParam[] = [matchExpr, candidateCap];
-        const whereParts: string[] = [];
+        const innerWhereParts: string[] = [];
         if (category) {
           paramsList.push(category);
-          whereParts.push(`s.category = ?${paramsList.length}`);
+          innerWhereParts.push(`s.category = ?${paramsList.length}`);
         }
         if (platform) {
           paramsList.push(platform);
-          whereParts.push(`s.source_platform = ?${paramsList.length}`);
+          innerWhereParts.push(`s.source_platform = ?${paramsList.length}`);
         }
         paramsList.push(limit);
         const limitPlaceholder = `?${paramsList.length}`;
-        const whereClause =
-          whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
-        const orderByClause = sortByRelevanceFirst
+        const innerWhereClause =
+          innerWhereParts.length > 0
+            ? `WHERE ${innerWhereParts.join(" AND ")}`
+            : "";
+        const innerOrderByClause = sortByRelevanceFirst
           ? "ORDER BY f.rank_bm25 ASC, s.score DESC, s.date_key DESC"
           : "ORDER BY s.score DESC, s.date_key DESC";
 
+        // Two-stage projection: filter & sort on narrow `rowid` first (`w` has `LIMIT`, so SQLite
+        // never flattens `w`, and `CROSS JOIN` preserves `w`'s exact order with zero outer temp B-tree),
+        // then run wide text + `json_extract(so.translations_json, ...)` ONLY on the final <= 30 rows.
         return d1.query<NarrowD1SignalRow>(
           `SELECT ${selectCols}
            FROM (
-             SELECT rowid, bm25(signal_fts) AS rank_bm25
-             FROM signal_fts
-             WHERE signal_fts MATCH ?1
-             ORDER BY bm25(signal_fts)
-             LIMIT ?2
-           ) f
-           CROSS JOIN signal_items s ON s.rowid = f.rowid
-           ${whereClause}
-           ${orderByClause}
-           LIMIT ${limitPlaceholder}`,
+             SELECT s.rowid AS rid, f.rank_bm25 AS rank_bm25
+             FROM (
+               SELECT rowid, bm25(signal_fts) AS rank_bm25
+               FROM signal_fts
+               WHERE signal_fts MATCH ?1
+               ORDER BY bm25(signal_fts)
+               LIMIT ?2
+             ) f
+             CROSS JOIN signal_items s ON s.rowid = f.rowid
+             ${innerWhereClause}
+             ${innerOrderByClause}
+             LIMIT ${limitPlaceholder}
+           ) w
+           CROSS JOIN signal_items so ON so.rowid = w.rid`,
           paramsList
         );
       };
 
-      let sqlRes = await executeFtsSearch(ftsMatch, false);
+      let sqlRes = await executeFtsSearch(
+        ftsMatch,
+        false,
+        strictCandidateCap
+      );
       if (sqlRes.results.length === 0) {
         const relaxedMatch = buildRelaxedFts5MatchQuery(normalizedQuery);
         if (relaxedMatch && relaxedMatch !== ftsMatch) {
-          sqlRes = await executeFtsSearch(relaxedMatch, true);
+          sqlRes = await executeFtsSearch(
+            relaxedMatch,
+            true,
+            relaxedCandidateCap
+          );
         }
       }
 
@@ -2580,7 +2837,44 @@ export async function getIndexableSignalEntriesSliceWithStatus(
       const entries = await runWithMemoryCache(
         `afr-sitemap-slice-d1:${safeOffset}:${safeLimit}`,
         async () => {
-          const sub8Dossiers = await querySubThresholdDossierEntriesFromD1(d1);
+          const runtimeSnap = await getCorpusRuntimeSnapshot(ctx);
+          let sub8Dossiers: IndexableSignalEntry[];
+          if (runtimeSnap && Array.isArray(runtimeSnap.subThresholdDossierIds)) {
+            if (runtimeSnap.subThresholdDossierIds.length === 0) {
+              sub8Dossiers = [];
+            } else {
+              sub8Dossiers = [];
+              const ids = runtimeSnap.subThresholdDossierIds;
+              const chunkSize = 80;
+              for (let i = 0; i < ids.length; i += chunkSize) {
+                const slice = ids.slice(i, i + chunkSize);
+                const ph = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+                const subRes = await d1.query<{
+                  id: string;
+                  seo_slug: string;
+                  date_key: string;
+                  score: number;
+                }>(
+                  `SELECT id, seo_slug, date_key, score
+                   FROM signal_items
+                   WHERE id IN (${ph}) AND score < 8.0 AND seo_slug != ''`,
+                  slice
+                );
+                for (const r of subRes.results) {
+                  if (isValidSignalId(r.id)) {
+                    sub8Dossiers.push({
+                      id: String(r.id),
+                      slug: String(r.seo_slug),
+                      dateKey: String(r.date_key),
+                      score: Number(r.score),
+                    });
+                  }
+                }
+              }
+            }
+          } else {
+            sub8Dossiers = await querySubThresholdDossierEntriesFromD1(d1);
+          }
           if (sub8Dossiers.length === 0) {
             const res = await d1.query<{
               id: string;
@@ -2733,6 +3027,18 @@ export async function resolveSignalSlugWithStatus(
     return { status: "not_found", degraded: false };
   }
 
+  const cachedSlug = peekCachedCanonicalSignalSlug(targetId, ctx);
+  if (cachedSlug) {
+    return {
+      status: "found",
+      degraded: false,
+      hit: {
+        id: targetId,
+        canonicalSlug: cachedSlug,
+      },
+    };
+  }
+
   const d1 = getEffectiveD1(ctx);
   if (d1 && isD1Ready(ctx)) {
     try {
@@ -2761,17 +3067,20 @@ export async function resolveSignalSlugWithStatus(
         return { status: "not_found", degraded: false };
       }
 
+      const resolvedCanonicalSlug = resolvePersistedSlug(row.seo_slug, {
+        id: String(row.id),
+        enTitle: row.en_title,
+        titleOrig: row.title_orig,
+        metricsBadge: row.en_badge || row.metrics_badge,
+      });
+      rememberCanonicalSignalSlug(String(row.id), resolvedCanonicalSlug, ctx);
+
       return {
         status: "found",
         degraded: false,
         hit: {
           id: String(row.id),
-          canonicalSlug: resolvePersistedSlug(row.seo_slug, {
-            id: String(row.id),
-            enTitle: row.en_title,
-            titleOrig: row.title_orig,
-            metricsBadge: row.en_badge || row.metrics_badge,
-          }),
+          canonicalSlug: resolvedCanonicalSlug,
         },
       };
     } catch {
@@ -3124,6 +3433,7 @@ export async function resolveSignalDetailPayload(
       });
       const item = resolveLocalizedSignal(targetRecord, locale);
       const canonicalSlug = item.slug || targetRecord.id;
+      rememberCanonicalSignalSlug(targetRecord.id, canonicalSlug, ctx);
 
       const relatedRecords = (
         (topicRelatedRes?.results ?? []) as unknown as NarrowD1SignalRow[]

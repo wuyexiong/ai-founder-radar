@@ -133,17 +133,39 @@ async function readResponseTextLimited(
   return text;
 }
 
+const REBINDING_HOST_RE =
+  /(?:^|\.)(?:nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)\.?$/i;
+
+function isSafeDossierFetchUrl(rawUrl: string): boolean {
+  if (!isSafePublicHttpUrl(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.replace(/\.+$/, "").toLowerCase();
+    return !REBINDING_HOST_RE.test(host);
+  } catch {
+    return false;
+  }
+}
+
 async function fetchSafeWithRedirects(
   startUrl: string,
   headers: Record<string, string>,
   timeoutMs = 4500
 ): Promise<Response | null> {
   let currentUrl = startUrl;
+  let activeHeaders = { ...headers };
+  const initialOrigin = (() => {
+    try {
+      return new URL(startUrl).origin;
+    } catch {
+      return "";
+    }
+  })();
+
   for (let hop = 0; hop <= 3; hop++) {
-    if (!isSafePublicHttpUrl(currentUrl)) return null;
+    if (!isSafeDossierFetchUrl(currentUrl)) return null;
     try {
       const res = await fetch(currentUrl, {
-        headers: { "User-Agent": USER_AGENT, ...headers },
+        headers: { "User-Agent": USER_AGENT, ...activeHeaders },
         redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -151,7 +173,14 @@ async function fetchSafeWithRedirects(
         const loc = res.headers.get("location");
         await res.body?.cancel().catch(() => undefined);
         if (!loc || hop === 3) return null;
-        currentUrl = new URL(loc, currentUrl).toString();
+        const nextUrl = new URL(loc, currentUrl);
+        if (nextUrl.origin !== initialOrigin) {
+          delete activeHeaders.Authorization;
+          delete activeHeaders.authorization;
+          delete activeHeaders.Cookie;
+          delete activeHeaders.cookie;
+        }
+        currentUrl = nextUrl.toString();
         continue;
       }
       return res;
