@@ -1,0 +1,469 @@
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { Locale } from "@/i18n/config";
+import {
+  sanitizeSearchQueryPreview,
+  trackRadarEvent,
+} from "@/lib/analytics";
+import {
+  AFR_SAVED_STATE_EVENT,
+  loadSavedSnapshotsFromStorage,
+  type SavedStateDetail,
+  writeSavedSnapshotsToStorage,
+} from "@/lib/island-events";
+import type { TabFilter } from "@/lib/radar-view-state";
+import type {
+  ClientSignalItem,
+  SignalCategory,
+  SourcePlatform,
+} from "@/types/signal";
+import {
+  computeDisplayedTags,
+  computePlatformOptions,
+  computeRemainingDailyItems,
+  computeTagCounts,
+  filterBoardItems,
+  filterTabScopedItems,
+  mergeInitialAndExtraItems,
+  resolveSavedSignalItems,
+} from "./filter-counts";
+import type { BoardPlatformCounts } from "./types";
+
+export function useSavedBoardSnapshots({
+  items,
+  activeTab,
+  locale,
+}: {
+  items: ClientSignalItem[];
+  activeTab: TabFilter;
+  locale: Locale;
+}) {
+  const [savedSnapshots, setSavedSnapshots] = useState<
+    Record<string, ClientSignalItem>
+  >({});
+
+  useEffect(() => {
+    const { nextMap, migrated } = loadSavedSnapshotsFromStorage(items);
+    if (migrated) writeSavedSnapshotsToStorage(nextMap);
+    setSavedSnapshots(nextMap);
+  }, [items]);
+
+  const savedItems = useMemo(
+    () => resolveSavedSignalItems(items, savedSnapshots),
+    [items, savedSnapshots]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent<SavedStateDetail>(AFR_SAVED_STATE_EVENT, {
+        detail: {
+          count: savedItems.length,
+          savedTabActive: activeTab === "saved",
+        },
+      })
+    );
+  }, [savedItems.length, activeTab]);
+
+  const toggleBookmark = (targetItem: ClientSignalItem) => {
+    const willSave = !Boolean(savedSnapshots[targetItem.id]);
+    trackRadarEvent("signal_bookmark", {
+      signal_id: targetItem.id,
+      platform: targetItem.sourcePlatform,
+      category: targetItem.category,
+      action: willSave ? "save" : "remove",
+      locale,
+    });
+    setSavedSnapshots((prev) => {
+      const next = { ...prev };
+      if (next[targetItem.id]) delete next[targetItem.id];
+      else next[targetItem.id] = targetItem;
+      writeSavedSnapshotsToStorage(next);
+      return next;
+    });
+  };
+
+  return { savedSnapshots, setSavedSnapshots, savedItems, toggleBookmark };
+}
+
+export function useDerivedBoardFilters({
+  items,
+  extraLinkItems,
+  savedItems,
+  activeTab,
+  defaultTab,
+  activePlatform,
+  activeTag,
+  tagsExpanded,
+  searchQuery,
+  isHubPage,
+  isArchiveRoute,
+  deferredLoaded,
+  initialPlatformCounts,
+  initialDefaultTagCounts,
+}: {
+  items: ClientSignalItem[];
+  extraLinkItems: ClientSignalItem[];
+  savedItems: ClientSignalItem[];
+  activeTab: TabFilter;
+  defaultTab: TabFilter;
+  activePlatform: SourcePlatform | null;
+  activeTag: string | null;
+  tagsExpanded: boolean;
+  searchQuery: string;
+  isHubPage: boolean;
+  isArchiveRoute: boolean;
+  deferredLoaded: boolean;
+  initialPlatformCounts?: BoardPlatformCounts;
+  initialDefaultTagCounts?: Array<[string, number]>;
+}) {
+  const tabScopedItems = useMemo(
+    () => filterTabScopedItems(items, savedItems, activeTab),
+    [items, savedItems, activeTab]
+  );
+
+  const platformOptions = useMemo(
+    () =>
+      computePlatformOptions({
+        deferredLoaded,
+        initialPlatformCounts,
+        activeTab,
+        items,
+        tabScopedItems,
+      }),
+    [deferredLoaded, initialPlatformCounts, activeTab, items, tabScopedItems]
+  );
+
+  const platformScopedItems = useMemo(
+    () =>
+      activePlatform
+        ? tabScopedItems.filter((item) => item.sourcePlatform === activePlatform)
+        : tabScopedItems,
+    [tabScopedItems, activePlatform]
+  );
+
+  const tagCounts = useMemo(
+    () =>
+      computeTagCounts({
+        deferredLoaded,
+        initialDefaultTagCounts,
+        activeTab,
+        defaultTab,
+        activePlatform,
+        platformScopedItems,
+      }),
+    [
+      deferredLoaded,
+      initialDefaultTagCounts,
+      activeTab,
+      defaultTab,
+      activePlatform,
+      platformScopedItems,
+    ]
+  );
+
+  const displayedTags = useMemo(
+    () => computeDisplayedTags(tagCounts, tagsExpanded, activeTag),
+    [tagCounts, tagsExpanded, activeTag]
+  );
+
+  const filteredItems = useMemo(
+    () => filterBoardItems(platformScopedItems, activeTag, searchQuery),
+    [platformScopedItems, activeTag, searchQuery]
+  );
+
+  const remainingDailyItems = useMemo(
+    () =>
+      computeRemainingDailyItems({
+        isHubPage,
+        isArchiveRoute,
+        activeTab,
+        activePlatform,
+        activeTag,
+        searchQuery,
+        items,
+      }),
+    [
+      isHubPage,
+      isArchiveRoute,
+      activeTab,
+      activePlatform,
+      activeTag,
+      searchQuery,
+      items,
+    ]
+  );
+
+  const allKnownById = useMemo(() => {
+    const map = new Map<string, ClientSignalItem>();
+    for (const it of items) map.set(it.id, it);
+    for (const it of extraLinkItems) map.set(it.id, it);
+    return map;
+  }, [items, extraLinkItems]);
+
+  return {
+    tabScopedItems,
+    platformOptions,
+    platformScopedItems,
+    tagCounts,
+    displayedTags,
+    filteredItems,
+    remainingDailyItems,
+    allKnownById,
+  };
+}
+
+export function useDeferredBoardItems({
+  initialItems,
+  deferredItemsUrl,
+  activeTab,
+  defaultTab,
+  activePlatform,
+  activeTag,
+  searchQuery,
+}: {
+  initialItems: ClientSignalItem[];
+  deferredItemsUrl?: string;
+  activeTab: TabFilter;
+  defaultTab: TabFilter;
+  activePlatform: SourcePlatform | null;
+  activeTag: string | null;
+  searchQuery: string;
+}) {
+  const [extraItems, setExtraItems] = useState<ClientSignalItem[]>([]);
+  const [deferredLoaded, setDeferredLoaded] = useState(!deferredItemsUrl);
+  const [deferredLoading, setDeferredLoading] = useState(false);
+
+  const deferredSentinelRef = useRef<HTMLDivElement>(null);
+  const deferredFetchStartedRef = useRef(false);
+
+  const items = useMemo(
+    () => mergeInitialAndExtraItems(initialItems, extraItems),
+    [initialItems, extraItems]
+  );
+
+  const ensureDeferredItemsLoaded = () => {
+    if (
+      !deferredItemsUrl ||
+      deferredLoaded ||
+      deferredFetchStartedRef.current ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    deferredFetchStartedRef.current = true;
+    setDeferredLoading(true);
+    void fetch(deferredItemsUrl, { method: "GET" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw: unknown) => {
+        const data = raw as { items?: ClientSignalItem[] } | null;
+        if (Array.isArray(data?.items)) {
+          setExtraItems(data.items);
+          setDeferredLoaded(true);
+        } else {
+          deferredFetchStartedRef.current = false;
+        }
+      })
+      .catch(() => {
+        deferredFetchStartedRef.current = false;
+      })
+      .finally(() => {
+        setDeferredLoading(false);
+      });
+  };
+
+  const ensureDeferredRef = useRef(ensureDeferredItemsLoaded);
+  ensureDeferredRef.current = ensureDeferredItemsLoaded;
+
+  useEffect(() => {
+    if (!deferredItemsUrl || deferredLoaded) return;
+    if (
+      activeTab !== defaultTab ||
+      activePlatform !== null ||
+      activeTag !== null ||
+      searchQuery.trim().length > 0
+    ) {
+      ensureDeferredRef.current();
+    }
+  }, [
+    deferredItemsUrl,
+    deferredLoaded,
+    activeTab,
+    defaultTab,
+    activePlatform,
+    activeTag,
+    searchQuery,
+  ]);
+
+  useEffect(() => {
+    if (
+      !deferredItemsUrl ||
+      deferredLoaded ||
+      typeof window === "undefined" ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+    const sentinel = deferredSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          ensureDeferredRef.current();
+        }
+      },
+      { rootMargin: "600px 0px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [deferredItemsUrl, deferredLoaded]);
+
+  return {
+    items,
+    deferredLoaded,
+    deferredLoading,
+    deferredSentinelRef,
+    ensureDeferredItemsLoaded,
+    ensureDeferredRef,
+  };
+}
+
+export function useCrossArchiveSearch({
+  locale,
+  activeTab,
+  activePlatform,
+  activeTag,
+  hubKind,
+  hubSlug,
+  searchQuery,
+  filteredItems,
+}: {
+  locale: Locale;
+  activeTab: TabFilter;
+  activePlatform: SourcePlatform | null;
+  activeTag: string | null;
+  hubKind?: "topic" | "source";
+  hubSlug?: string;
+  searchQuery: string;
+  filteredItems: ClientSignalItem[];
+}) {
+  const [archiveSearchResults, setArchiveSearchResults] = useState<
+    ClientSignalItem[]
+  >([]);
+  const [completedSearchKey, setCompletedSearchKey] = useState("");
+
+  const filteredItemsRef = useRef(filteredItems);
+  filteredItemsRef.current = filteredItems;
+
+  const trimmedSearch = searchQuery.trim().slice(0, 64);
+  const activeSearchCategory: SignalCategory | undefined =
+    activeTab === "revenue" ||
+    activeTab === "launch" ||
+    activeTab === "pain_point" ||
+    activeTab === "ai_trend"
+      ? activeTab
+      : undefined;
+  const activeSearchPlatform: SourcePlatform | undefined =
+    activePlatform ??
+    (hubKind === "source" ? (hubSlug as SourcePlatform) : undefined);
+
+  const searchRequestKey =
+    trimmedSearch.length >= 2
+      ? `${locale}|${activeSearchCategory ?? ""}|${activeSearchPlatform ?? ""}|${trimmedSearch.toLowerCase()}`
+      : "";
+  const isCrossSearchPending =
+    Boolean(searchRequestKey) && completedSearchKey !== searchRequestKey;
+
+  useEffect(() => {
+    if (!searchRequestKey) {
+      setArchiveSearchResults([]);
+      setCompletedSearchKey("");
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const searchParams = new URLSearchParams({
+          q: trimmedSearch,
+          locale,
+          limit: "24",
+        });
+        if (activeSearchCategory) {
+          searchParams.set("category", activeSearchCategory);
+        }
+        if (activeSearchPlatform) {
+          searchParams.set("platform", activeSearchPlatform);
+        }
+
+        const res = await fetch(
+          `/api/signals/search?${searchParams.toString()}`,
+          { method: "GET", signal: controller.signal }
+        );
+        if (controller.signal.aborted) return;
+
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          items?: ClientSignalItem[];
+        } | null;
+        if (controller.signal.aborted) return;
+
+        const nextItems = Array.isArray(data?.items) ? data.items : [];
+        setArchiveSearchResults(nextItems);
+        setCompletedSearchKey(searchRequestKey);
+        trackRadarEvent("search_query", {
+          query_length: trimmedSearch.length,
+          query_preview: sanitizeSearchQueryPreview(trimmedSearch),
+          archive_hits: nextItems.length,
+          local_hits: filteredItemsRef.current.length,
+          zero_results:
+            nextItems.length === 0 && filteredItemsRef.current.length === 0,
+          category: activeSearchCategory ?? "all",
+          platform: activeSearchPlatform ?? "all",
+          locale,
+        });
+      } catch {
+        if (controller.signal.aborted) return;
+        setArchiveSearchResults([]);
+        setCompletedSearchKey(searchRequestKey);
+      }
+    }, 260);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    searchRequestKey,
+    trimmedSearch,
+    locale,
+    activeSearchCategory,
+    activeSearchPlatform,
+  ]);
+
+  const crossArchiveMatches = useMemo(() => {
+    if (!searchRequestKey || completedSearchKey !== searchRequestKey) {
+      return [];
+    }
+    const visibleIds = new Set(filteredItems.map((it) => it.id));
+    return archiveSearchResults.filter((it) => {
+      if (visibleIds.has(it.id)) return false;
+      if (activeTag && !it.tags.includes(activeTag)) return false;
+      return true;
+    });
+  }, [
+    searchRequestKey,
+    completedSearchKey,
+    archiveSearchResults,
+    filteredItems,
+    activeTag,
+  ]);
+
+  return {
+    trimmedSearch,
+    activeSearchCategory,
+    isCrossSearchPending,
+    crossArchiveMatches,
+    filteredItemsRef,
+  };
+}
