@@ -58,6 +58,9 @@ function extractDomainBrand(productUrl?: string | null): string | null {
       "app.acquire.com",
       "microns.io",
       "skool.com",
+      "empireflippers.com",
+      "apify.com",
+      "apps.shopify.com",
       "apps.apple.com",
     ]);
     if (skipHosts.has(host.toLowerCase())) return null;

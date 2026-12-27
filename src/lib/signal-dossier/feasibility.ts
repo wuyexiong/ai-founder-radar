@@ -23,6 +23,7 @@ export function inferProfitabilityStatus(
   }
   const hasVerifiedSource =
     item.sourcePlatform === "trustmrr" ||
+    item.sourcePlatform === "empireflippers" ||
     item.sourcePlatform === "acquire" ||
     item.sourcePlatform === "microns" ||
     item.sourcePlatform === "skool" ||
@@ -191,7 +192,7 @@ export function getFormFactorLabel(locale: Locale, item: SignalItem): string {
           ? "モバイルアプリ"
           : "Mobile App";
   }
-  if (topics.has("shopify")) {
+  if (item.sourcePlatform === "shopifyapps" || topics.has("shopify")) {
     return locale === "zh"
       ? "Shopify 商家插件"
       : locale === "zh-TW"
@@ -199,6 +200,15 @@ export function getFormFactorLabel(locale: Locale, item: SignalItem): string {
         : locale === "ja"
           ? "Shopifyアプリ"
           : "Shopify Merchant App";
+  }
+  if (item.sourcePlatform === "apify") {
+    return locale === "zh"
+      ? "Apify 付费爬虫 / Agent"
+      : locale === "zh-TW"
+        ? "Apify 付費爬蟲 / Agent"
+        : locale === "ja"
+          ? "Apify 有料スクレイパー / Agent"
+          : "Apify Paid Scraper / Actor";
   }
   if (topics.has("local-ai")) {
     return locale === "zh"
@@ -267,6 +277,33 @@ export function getProofTierLabel(
         : locale === "ja"
           ? "Skool 有料コミュニティ会員×月額検証"
           : "Skool Paid Community Verified";
+  }
+  if (item.sourcePlatform === "empireflippers") {
+    return locale === "zh"
+      ? "Empire Flippers 银行流水与 GA 流量审计"
+      : locale === "zh-TW"
+        ? "Empire Flippers 銀行流水與 GA 流量審計"
+        : locale === "ja"
+          ? "Empire Flippers 収益・GA流入監査済み"
+          : "Empire Flippers P&L + GA Traffic Verified";
+  }
+  if (item.sourcePlatform === "shopifyapps") {
+    return locale === "zh"
+      ? "Shopify 官方商店真实订阅与商家评价"
+      : locale === "zh-TW"
+        ? "Shopify 官方商店真實訂閱與商家評價"
+        : locale === "ja"
+          ? "Shopify App Store 公式課金・レビュー検証"
+          : "Shopify App Store Pricing & Merchant Reviews";
+  }
+  if (item.sourcePlatform === "apify") {
+    return locale === "zh"
+      ? "Apify Store 官方 30 日真实调用客户数"
+      : locale === "zh-TW"
+        ? "Apify Store 官方 30 日真實呼叫客戶數"
+        : locale === "ja"
+          ? "Apify Store 公式30日間アクティブ利用数"
+          : "Apify Store 30-Day Active Usage Telemetry";
   }
   if (item.sourcePlatform === "appstore") {
     return locale === "zh"

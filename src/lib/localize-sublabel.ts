@@ -9,6 +9,12 @@ const EXACT_SUBLABEL_MAP: Record<string, LocalizedText> = {
     "zh-TW": "實名驗證榜",
     ja: "認証済み収益ランキング",
   },
+  "TrustMRR 待售榜": {
+    en: "Verified For Sale",
+    zh: "实名待售榜",
+    "zh-TW": "實名待售榜",
+    ja: "認証済み売却案件",
+  },
   "TrustMRR 飙升榜": {
     en: "Trending MRR",
     zh: "飙升榜",
@@ -80,6 +86,30 @@ const EXACT_SUBLABEL_MAP: Record<string, LocalizedText> = {
     zh: "付费订阅榜",
     "zh-TW": "付費訂閱榜",
     ja: "有料サブスク",
+  },
+  "Empire Flippers 审计挂牌": {
+    en: "Audited Listing",
+    zh: "审计挂牌",
+    "zh-TW": "審計掛牌",
+    ja: "監査済み売却案件",
+  },
+  "Empire Flippers 成交案例": {
+    en: "Audited Exit",
+    zh: "审计成交案例",
+    "zh-TW": "審計成交案例",
+    ja: "監査済み成約案件",
+  },
+  "Apify 付费 Actor 榜": {
+    en: "Paid Actor",
+    zh: "付费 Actor 榜",
+    "zh-TW": "付費 Actor 榜",
+    ja: "有料 Actor",
+  },
+  "Shopify 付费插件榜": {
+    en: "Paid Merchant App",
+    zh: "付费商家插件",
+    "zh-TW": "付費商家外掛",
+    ja: "有料マーチャントアプリ",
   },
   "Ask HN 痛点": {
     en: "Ask HN",

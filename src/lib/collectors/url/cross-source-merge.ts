@@ -12,10 +12,13 @@ export const PLATFORM_COMMERCIAL_PRIORITY: Readonly<
   Record<SourcePlatform, number>
 > = {
   trustmrr: 100,
+  empireflippers: 96,
   acquire: 95,
   microns: 93,
   appstore: 90,
   skool: 88,
+  shopifyapps: 84,
+  apify: 82,
   producthunt: 80,
   indiehackers: 75,
   github: 70,
@@ -25,10 +28,13 @@ export const PLATFORM_COMMERCIAL_PRIORITY: Readonly<
 
 const PLATFORM_SHORT_BADGE: Readonly<Record<SourcePlatform, string>> = {
   trustmrr: "TrustMRR",
+  empireflippers: "Empire Flippers",
   acquire: "Acquire",
   microns: "Microns",
   appstore: "App Store",
   skool: "Skool",
+  shopifyapps: "Shopify App",
+  apify: "Apify",
   producthunt: "PH",
   indiehackers: "IH",
   github: "GitHub",
@@ -38,6 +44,7 @@ const PLATFORM_SHORT_BADGE: Readonly<Record<SourcePlatform, string>> = {
 
 export const MILESTONE_ELIGIBLE_PLATFORMS = new Set<SourcePlatform>([
   "trustmrr",
+  "empireflippers",
   "acquire",
   "microns",
   "skool",
@@ -283,10 +290,10 @@ export function parseRevenueUsdMonthly(
     return base;
   };
 
-  // Prefer explicit MRR / monthly revenue patterns first
+  // Prefer explicit MRR / monthly revenue / monthly net profit patterns first
   const mrrPatterns = [
-    /\$\s*([\d.]+)\s*([kKmMbB])?\s*(?:\/\s*mo\b|mrr\b|月收|月入)/i,
-    /(?:mrr|monthly\s+revenue|月营收|月收入)\s*[:：]?\s*\$\s*([\d.]+)\s*([kKmMbB])?/i,
+    /\$\s*([\d.]+)\s*([kKmMbB])?\s*(?:\/\s*mo\b|mrr\b|月收|月入|月净利|月淨利)/i,
+    /(?:mrr|monthly\s+(?:net\s+)?(?:revenue|profit)|月营收|月收入|月收|月净利|月淨利)\s*[:：]?\s*\$\s*([\d.]+)\s*([kKmMbB])?/i,
   ];
   for (const re of mrrPatterns) {
     const m = cleaned.match(re);

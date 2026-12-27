@@ -219,6 +219,11 @@ export function inferSubmissionPlatform(productUrl: string): SourcePlatform {
     if (host === "github.com" || host.endsWith(".github.com")) return "github";
     if (host === "microns.io" || host.endsWith(".microns.io")) return "microns";
     if (host === "skool.com" || host.endsWith(".skool.com")) return "skool";
+    if (host === "empireflippers.com" || host.endsWith(".empireflippers.com")) {
+      return "empireflippers";
+    }
+    if (host === "apify.com" || host.endsWith(".apify.com")) return "apify";
+    if (host === "apps.shopify.com") return "shopifyapps";
   } catch {
     // ignore
   }

@@ -59,6 +59,9 @@ const GENERIC_CATEGORY_WORDS = new Set([
   "acquire",
   "microns",
   "skool",
+  "empire flippers",
+  "apify",
+  "shopify app store",
 ]);
 
 const SAFE_PLATFORM_NAMES: Record<SourcePlatform, string> = {
@@ -72,6 +75,9 @@ const SAFE_PLATFORM_NAMES: Record<SourcePlatform, string> = {
   appstore: "App Store",
   microns: "Microns.io",
   skool: "Skool",
+  empireflippers: "Empire Flippers",
+  shopifyapps: "Shopify Apps",
+  apify: "Apify Store",
 };
 
 export interface SignalOriginInfo {

@@ -19,6 +19,7 @@ const PATH_SCOPED_MULTI_PRODUCT_HOSTS = new Set([
   "producthunt.com", "news.ycombinator.com", "reddit.com", "old.reddit.com",
   "np.reddit.com", "redd.it", "indiehackers.com", "trustmrr.com",
   "acquire.com", "app.acquire.com", "microns.io", "skool.com",
+  "empireflippers.com", "apify.com", "apps.shopify.com",
   "github.com", "gist.github.com", "gitlab.com", "bitbucket.org",
   "apps.apple.com", "itunes.apple.com", "play.google.com",
   "chromewebstore.google.com", "chrome.google.com", "x.com", "twitter.com",
@@ -323,6 +324,50 @@ export function extractProductKeyFromUrl(
       !first.startsWith("@")
     ) {
       return `skool:${first}`;
+    }
+    return `url:${canonical}`;
+  }
+
+  // 9d. Empire Flippers audited listing identity (`https://empireflippers.com/listing/<number>`)
+  if (host === "empireflippers.com") {
+    if (segments[0] === "listing" && segments[1]) {
+      return `empireflippers:${segments[1].toLowerCase()}`;
+    }
+    return `url:${canonical}`;
+  }
+
+  // 9e. Apify Store Actor identity (`https://apify.com/<username>/<actor>`)
+  if (host === "apify.com") {
+    const first = segments[0]?.toLowerCase();
+    const second = segments[1]?.toLowerCase();
+    if (
+      first &&
+      second &&
+      first !== "store" &&
+      first !== "pricing" &&
+      first !== "docs" &&
+      first !== "blog" &&
+      first !== "ideas"
+    ) {
+      return `apify:${first}/${second}`;
+    }
+    return `url:${canonical}`;
+  }
+
+  // 9f. Shopify App Store plugin identity (`https://apps.shopify.com/<slug>`)
+  if (host === "apps.shopify.com") {
+    const first = segments[0]?.toLowerCase();
+    if (
+      first &&
+      !segments[1] &&
+      first !== "categories" &&
+      first !== "collections" &&
+      first !== "partners" &&
+      first !== "stories" &&
+      first !== "search" &&
+      !first.startsWith("sitemap")
+    ) {
+      return `shopifyapp:${first}`;
     }
     return `url:${canonical}`;
   }

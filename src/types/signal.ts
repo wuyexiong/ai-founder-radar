@@ -12,7 +12,10 @@ export type SourcePlatform =
   | "trustmrr"
   | "appstore"
   | "microns"
-  | "skool";
+  | "skool"
+  | "empireflippers"
+  | "apify"
+  | "shopifyapps";
 
 export type MetricType = "revenue" | "heat" | "pain";
 

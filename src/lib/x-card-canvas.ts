@@ -220,6 +220,12 @@ function getPlatformDotHex(
       return "#0891B2";
     case "skool":
       return "#7C3AED";
+    case "empireflippers":
+      return "#4F46E5";
+    case "shopifyapps":
+      return "#65A30D";
+    case "apify":
+      return "#C026D3";
   }
 }
 

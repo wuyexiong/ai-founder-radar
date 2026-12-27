@@ -50,6 +50,18 @@ export const PLATFORM_META: Record<
     label: "Skool",
     dotClass: "bg-violet-600 dark:bg-violet-400",
   },
+  empireflippers: {
+    label: "Empire Flippers",
+    dotClass: "bg-indigo-600 dark:bg-indigo-400",
+  },
+  shopifyapps: {
+    label: "Shopify Apps",
+    dotClass: "bg-lime-600 dark:bg-lime-400",
+  },
+  apify: {
+    label: "Apify Store",
+    dotClass: "bg-fuchsia-600 dark:bg-fuchsia-400",
+  },
 };
 
 const CATEGORY_BORDER_CLASS: Record<SignalCategory, string> = {

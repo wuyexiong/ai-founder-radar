@@ -8,7 +8,7 @@ import type {
 } from "@/types/signal";
 
 const COMMUNITY_OR_LISTING_HOST_RE =
-  /(^|\.)(reddit\.com|redd\.it|news\.ycombinator\.com|producthunt\.com|indiehackers\.com|trustmrr\.com|acquire\.com|microns\.io|skool\.com)$/i;
+  /(^|\.)(reddit\.com|redd\.it|news\.ycombinator\.com|producthunt\.com|indiehackers\.com|trustmrr\.com|acquire\.com|microns\.io|skool\.com|empireflippers\.com|apify\.com|apps\.shopify\.com)$/i;
 
 const VERIFIED_REVENUE_CUE_RE =
   /\b(mrr|arr|ttm|gmv|revenue|profit|net\s*margin|asking\s*price|valuation|grossing|iap)\b|\$[\d,.]+\s*[kKmMbB]\b|(?:月入|年入|月收|年收|净利|淨利|流水|营收|營收|叫价|叫價|畅销|暢銷|月商|年商)/i;
@@ -64,6 +64,7 @@ export function enforceStrictMetricType(input: {
 
   const hasVerifiedRevenue =
     input.sourcePlatform === "acquire" ||
+    input.sourcePlatform === "empireflippers" ||
     input.sourcePlatform === "microns" ||
     input.sourcePlatform === "skool" ||
     input.sourcePlatform === "appstore" ||

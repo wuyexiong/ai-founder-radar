@@ -12,12 +12,17 @@ export const DEFAULT_SKOOL_SEARCH_QUERIES = [
   "saas",
   "ai agents",
   "shopify",
+  "ecommerce",
+  "seo",
+  "agency",
+  "youtube",
+  "newsletter",
   "nocode",
   "claude code",
 ] as const;
 
 const SKOOL_BUILDER_RE =
-  /\b(ai\b|agent|agents|agentic|automation|automate|n8n|make\.com|zapier|saas|micro[\s-]?saas|software|app|apps|shopify|ecom|ecommerce|nocode|no[\s-]?code|low[\s-]?code|claude|gpt|llm|rag|mcp|cursor|coding|developer|dev\b|workflow|workflows|b2b|outbound|cold\s+email|seo|lead\s+gen|crm|ghl|gohighlevel|scraper|scraping|api|voice\s+ai|ai\s+video)\b/i;
+  /\b(ai\b|agent|agents|agentic|automation|automate|n8n|make\.com|zapier|saas|micro[\s-]?saas|software|app|apps|shopify|ecom|ecommerce|amazon\s+fba|etsy|print\s+on\s+demand|nocode|no[\s-]?code|low[\s-]?code|claude|gpt|llm|rag|mcp|cursor|coding|developer|dev\b|workflow|workflows|b2b|outbound|cold\s+email|seo|lead\s+gen|crm|ghl|gohighlevel|scraper|scraping|api|voice\s+ai|ai\s+video|agency|agencies|freelanc\w*|client\s+acquisition|copywriting|newsletter|substack|youtube|tiktok\s+shop|affiliate|funnel|design|figma|framer|webflow|bookkeeping)\b/i;
 
 const SKOOL_NOISE_RE =
   /\b(manifest\w*|biblia|bible|church|christ\w*|jesus|god\b|prayer|faith|spiritual\w*|astrology|tarot|horoscope|dating|seduction|relationship\w*|marriag\w*|divorce|parenting|pregnancy|peptides?|testosterone|steroid\w*|weight\s*loss|keto|fasting|yoga|pilates|meditation|breathwork|calisthenics|soccer|basketball|golf|tennis|pickleball|baseball|mma|boxing|guitar|piano|singing|drumming|forex|trading\s+bots?|day\s*trading|crypto\s*trading|options?\s*trading|stock\s*signals?|prop\s*firm|memecoin|shitcoin|sports?\s*bet\w*|betting|parlay|gambling|casino|poker|credit\s*repair|sober|addiction|dog\s+training|horse)\b/i;
@@ -220,40 +225,54 @@ export async function fetchSkoolPaidCommunities(
     const bySlug = new Map<string, SkoolParsedGroup>();
     const concurrency = 3;
 
+    const harvestQueryPage = async (q: string, page: number) => {
+      try {
+        const params = new URLSearchParams();
+        if (q) params.set("q", q);
+        if (page > 1) params.set("p", String(page));
+        const qs = params.toString();
+        const url = qs
+          ? `https://www.skool.com/discovery?${qs}`
+          : "https://www.skool.com/discovery";
+        const res = await fetchWithTimeout(url, {}, 10_000);
+        if (!res.ok) return;
+        const html = await res.text();
+        const rawCountMatch = html.match(/"groups":\[/);
+        const parsedGroups = parseSkoolDiscoveryNextData(html);
+        addScannedCountFromExternal(
+          rawCountMatch ? Math.max(30, parsedGroups.length) : parsedGroups.length
+        );
+
+        for (const g of parsedGroups) {
+          if (!isSafeHttpsUrl(g.url)) continue;
+          if (
+            excludedLower.has(g.url.toLowerCase()) ||
+            excludedLower.has(`https://www.skool.com/${g.slug}`)
+          ) {
+            continue;
+          }
+          if (!bySlug.has(g.slug)) {
+            bySlug.set(g.slug, g);
+          }
+        }
+      } catch {
+        // Single query failure does not abort remaining vertical queries
+      }
+    };
+
     for (let offset = 0; offset < queries.length; offset += concurrency) {
       const batchQueries = queries.slice(offset, offset + concurrency);
-      await Promise.all(
-        batchQueries.map(async (q) => {
-          try {
-            const url = q
-              ? `https://www.skool.com/discovery?q=${encodeURIComponent(q)}`
-              : "https://www.skool.com/discovery";
-            const res = await fetchWithTimeout(url, {}, 10_000);
-            if (!res.ok) return;
-            const html = await res.text();
-            const rawCountMatch = html.match(/"groups":\[/);
-            const parsedGroups = parseSkoolDiscoveryNextData(html);
-            addScannedCountFromExternal(
-              rawCountMatch ? Math.max(30, parsedGroups.length) : parsedGroups.length
-            );
+      await Promise.all(batchQueries.map((q) => harvestQueryPage(q, 1)));
+    }
 
-            for (const g of parsedGroups) {
-              if (!isSafeHttpsUrl(g.url)) continue;
-              if (
-                excludedLower.has(g.url.toLowerCase()) ||
-                excludedLower.has(`https://www.skool.com/${g.slug}`)
-              ) {
-                continue;
-              }
-              if (!bySlug.has(g.slug)) {
-                bySlug.set(g.slug, g);
-              }
-            }
-          } catch {
-            // Single query failure does not abort remaining vertical queries
-          }
-        })
-      );
+    // Auto-paginate page 2 across top verticals when page 1 results are already in 30-day dedup
+    if (bySlug.size < limit) {
+      const page2Queries = queries.slice(0, Math.min(6, queries.length));
+      for (let offset = 0; offset < page2Queries.length; offset += concurrency) {
+        if (bySlug.size >= limit) break;
+        const batchQueries = page2Queries.slice(offset, offset + concurrency);
+        await Promise.all(batchQueries.map((q) => harvestQueryPage(q, 2)));
+      }
     }
 
     const nowMs = Date.now();

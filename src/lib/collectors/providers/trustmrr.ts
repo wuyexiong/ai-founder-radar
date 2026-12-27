@@ -6,6 +6,7 @@ import { addScannedCountFromExternal } from "../shared/scan-counter";
 import type { RawFetchedItem } from "../shared/types";
 import {
   parseTrustMrrJsonLdFromHtml,
+  parseTrustMrrSsrCardsFromHtml,
   parseTrustMrrStartupDetailHtml,
   TRUSTMRR_ANONYMOUS_SLUG,
   TRUSTMRR_EXCLUDED_EXT_HOST,
@@ -14,9 +15,32 @@ import {
 
 export {
   parseTrustMrrJsonLdFromHtml,
+  parseTrustMrrSsrCardsFromHtml,
   parseTrustMrrStartupDetailHtml,
   type TrustMrrJsonLdStartup,
 };
+
+export const TRUSTMRR_DEEP_DISCOVERY_PAGES: ReadonlyArray<{
+  url: string;
+  acquisitionChannel?: string;
+  defaultForSale?: boolean;
+}> = [
+  { url: "https://trustmrr.com/recent" },
+  { url: "https://trustmrr.com/acquire/micro-saas", defaultForSale: true },
+  { url: "https://trustmrr.com/acquire/mobile-apps", defaultForSale: true },
+  { url: "https://trustmrr.com/channels/seo", acquisitionChannel: "SEO" },
+  { url: "https://trustmrr.com/channels/tiktok", acquisitionChannel: "TikTok" },
+  { url: "https://trustmrr.com/channels/reddit", acquisitionChannel: "Reddit" },
+  { url: "https://trustmrr.com/channels/youtube", acquisitionChannel: "YouTube" },
+  {
+    url: "https://trustmrr.com/channels/app-store-optimization",
+    acquisitionChannel: "ASO (App Store Search)",
+  },
+  {
+    url: "https://trustmrr.com/channels/newsletter",
+    acquisitionChannel: "Newsletter",
+  },
+];
 
 // ============================================================================
 // 1. TrustMRR（Stripe / Polar / RevenueCat 实名验证的公开真实 MRR 榜与新上架项目）
@@ -170,23 +194,87 @@ export async function fetchTrustMrr(
         if (!html) continue;
         directEntries.push(...parseTrustMrrJsonLdFromHtml(html));
       }
-      addScannedCountFromExternal(directEntries.length);
 
-      for (const entry of directEntries) {
-        if (!isSafeHttpsUrl(entry.url)) continue;
-        if (seenUrls.has(entry.url) || excludeUrls?.has(entry.url)) continue;
+      const isEligibleDirectEntry = (entry: TrustMrrJsonLdStartup): boolean => {
+        if (!isSafeHttpsUrl(entry.url)) return false;
+        if (seenUrls.has(entry.url) || excludeUrls?.has(entry.url)) return false;
         if (
           TRUSTMRR_ANONYMOUS_SLUG.test(entry.url) ||
           TRUSTMRR_ANONYMOUS_SLUG.test(entry.name)
         ) {
-          continue;
+          return false;
         }
         const effectiveRev = Math.max(entry.revenue30d, entry.mrr);
-        if (effectiveRev > 0 && effectiveRev < 150) continue;
+        if (
+          effectiveRev < 150 &&
+          (entry.acquisitionChannel !== undefined ||
+            entry.revenue30d === 0 ||
+            entry.mrr === 0)
+        ) {
+          if (
+            effectiveRev > 0 ||
+            entry.acquisitionChannel !== undefined ||
+            !entry.isForSale
+          ) {
+            return false;
+          }
+        }
+        return true;
+      };
+
+      // Deep vertical & acquisition-channel discovery: count ONLY truly eligible (non-anonymous,
+      // >= $150 verified revenue, un-excluded) entries so anonymous homepage placeholders never
+      // suppress deep discovery across `/recent`, `/acquire/micro-saas`, and `/channels/*`.
+      const unexcludedEligibleBeforeDeep = new Set(
+        directEntries.filter(isEligibleDirectEntry).map((e) => e.url)
+      ).size;
+      if (candidates.length + unexcludedEligibleBeforeDeep < limit) {
+        const daySeed = Math.floor(Date.now() / 86_400_000);
+        const channelPages = TRUSTMRR_DEEP_DISCOVERY_PAGES.slice(3);
+        const rotatedChannels = [
+          channelPages[daySeed % channelPages.length]!,
+          channelPages[(daySeed + 1) % channelPages.length]!,
+          channelPages[(daySeed + 2) % channelPages.length]!,
+        ];
+        const deepTargets = [
+          ...TRUSTMRR_DEEP_DISCOVERY_PAGES.slice(0, 3),
+          ...rotatedChannels,
+        ];
+
+        const deepResponses = await Promise.all(
+          deepTargets.map(async (target) => {
+            const res = await fetchWithTimeout(target.url, {}, 10_000).catch(
+              () => null
+            );
+            if (!res || !res.ok) return [];
+            const html = await res.text().catch(() => "");
+            if (!html) return [];
+            const jsonLd = parseTrustMrrJsonLdFromHtml(html).map((item) => ({
+              ...item,
+              acquisitionChannel:
+                item.acquisitionChannel ?? target.acquisitionChannel,
+            }));
+            const ssrCards = parseTrustMrrSsrCardsFromHtml(html, {
+              acquisitionChannel: target.acquisitionChannel,
+              defaultForSale: target.defaultForSale,
+            });
+            return [...jsonLd, ...ssrCards];
+          })
+        );
+        for (const list of deepResponses) {
+          directEntries.push(...list);
+        }
+      }
+
+      addScannedCountFromExternal(directEntries.length);
+
+      for (const entry of directEntries) {
+        if (!isEligibleDirectEntry(entry)) continue;
+        const effectiveRev = Math.max(entry.revenue30d, entry.mrr);
         seenUrls.add(entry.url);
 
         const revLabel = formatCompactUsd(entry.revenue30d);
-        const mrrLabel = formatCompactUsd(entry.mrr);
+        const mrrLabel = entry.mrr >= 150 ? formatCompactUsd(entry.mrr) : "";
         const priceLabel = formatCompactUsd(entry.askingPrice);
         const multLabel =
           entry.multiple > 0 ? `${entry.multiple.toFixed(1)}x` : "";
@@ -196,7 +284,11 @@ export async function fetchTrustMrr(
             : revLabel
               ? `验证营收 ${revLabel}`
               : "",
-          priceLabel ? `叫价 ${priceLabel}` : "",
+          priceLabel
+            ? `叫价 ${priceLabel}`
+            : entry.acquisitionChannel
+              ? `${entry.acquisitionChannel} 获客`
+              : "",
           multLabel ? `(${multLabel})` : "",
         ].filter(Boolean);
 
@@ -204,11 +296,18 @@ export async function fetchTrustMrr(
           ? truncateAtWordBoundary(entry.description, 320)
           : entry.name;
         const marginNote =
-          entry.profitMargin > 0 ? ` · ${Math.round(entry.profitMargin)}% profit margin` : "";
+          entry.profitMargin > 0
+            ? ` · ${Math.round(entry.profitMargin)}% profit margin`
+            : "";
+        const channelNote = entry.acquisitionChannel
+          ? ` | Primary Acquisition Channel: ${entry.acquisitionChannel}`
+          : "";
+        const indieSweetSpotBonus =
+          effectiveRev >= 300 && effectiveRev <= 85_000 ? 10 : 0;
 
         candidates.push({
           title: entry.name,
-          summary: `TrustMRR Stripe/Payment-verified startup${entry.category ? ` (${entry.category})` : ""}: ${descSnippet}${marginNote}`,
+          summary: `TrustMRR Stripe/Payment-verified startup${entry.category ? ` (${entry.category})` : ""}${channelNote}: ${descSnippet}${marginNote}`,
           url: entry.url,
           sourcePlatform: "trustmrr",
           sourceSublabel: entry.isForSale
@@ -222,7 +321,10 @@ export async function fetchTrustMrr(
           rankScore:
             (effectiveRev > 0
               ? Math.min(90, Math.log10(effectiveRev + 10) * 18)
-              : 36) + (entry.isForSale ? 6 : 0),
+              : 36) +
+            (entry.isForSale ? 6 : 0) +
+            (entry.acquisitionChannel ? 5 : 0) +
+            indieSweetSpotBonus,
           slugUrl: entry.url,
           fromDirectHtml: true,
         });
@@ -263,7 +365,11 @@ export async function fetchTrustMrr(
           discussionUrl: item.slugUrl,
         };
       }
-      if (parsed.mrrLabel && !/\bMRR\s*\$/i.test(item.rawMetric)) {
+      if (
+        parsed.mrrLabel &&
+        parseDollarValue(parsed.mrrLabel) >= 150 &&
+        !/\bMRR\s*\$/i.test(item.rawMetric)
+      ) {
         item.rawMetric = prependTrustMrrBadge(parsed.mrrLabel, item.rawMetric);
       }
       if (parsed.metaDescription && parsed.metaDescription.length > 40) {

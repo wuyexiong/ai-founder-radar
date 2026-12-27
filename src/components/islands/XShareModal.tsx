@@ -50,6 +50,9 @@ const PLATFORM_DISPLAY_LABELS: Record<SourcePlatform, string> = {
   appstore: "App Store",
   microns: "Microns.io",
   skool: "Skool",
+  empireflippers: "Empire Flippers",
+  shopifyapps: "Shopify Apps",
+  apify: "Apify Store",
 };
 
 async function copyTextSafe(text: string): Promise<boolean> {

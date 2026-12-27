@@ -1,8 +1,12 @@
-import { decodeBasicHtmlEntities } from "../shared/html-text";
+import {
+  cleanText,
+  decodeBasicHtmlEntities,
+  parseDollarValue,
+} from "../shared/html-text";
 import { isSafeHttpsUrl } from "../shared/http-ssrf";
 
 export const TRUSTMRR_ANONYMOUS_SLUG =
-  /(anonymous|hidden[\s-]business|private[\s-]enterprise|stealth[\s-](?:venture|company)|^https:\/\/trustmrr\.com\/startup\/startup-[a-f0-9]+)/i;
+  /(anonymous|confidential[\s-]startup|unnamed[\s-]company|hidden[\s-]business|private[\s-]enterprise|stealth[\s-](?:venture|company|comp)|^https:\/\/trustmrr\.com\/startup\/startup-[a-f0-9]+|^startup-[a-f0-9]+$)/i;
 
 export const TRUSTMRR_EXCLUDED_EXT_HOST =
   /(^|\.)(trustmrr\.com|x\.com|twitter\.com|stripe\.com|polar\.sh|revenuecat\.com|linkedin\.com|youtube\.com|facebook\.com|instagram\.com)$/i;
@@ -12,6 +16,7 @@ export interface TrustMrrJsonLdStartup {
   name: string;
   description: string;
   category?: string;
+  acquisitionChannel?: string;
   revenue30d: number;
   mrr: number;
   askingPrice: number;
@@ -178,4 +183,147 @@ export function parseTrustMrrStartupDetailHtml(html: string): {
   )?.[1];
 
   return { productUrl, metaDescription, mrrLabel };
+}
+
+/**
+ * Parses TrustMRR SSR HTML startup cards across `/recent`, `/channels/<channel>`,
+ * and `/acquire/<vertical>` pages where schema.org ItemList JSON-LD is omitted.
+ */
+export function parseTrustMrrSsrCardsFromHtml(
+  html: string,
+  options?: {
+    acquisitionChannel?: string;
+    defaultForSale?: boolean;
+  }
+): TrustMrrJsonLdStartup[] {
+  if (!html) return [];
+  const results: TrustMrrJsonLdStartup[] = [];
+  const seenUrls = new Set<string>();
+
+  const parts = html.split(
+    /href=["'](?:https:\/\/trustmrr\.com)?\/startup\/([a-z0-9_-]+)["']/i
+  );
+  if (parts.length < 3) return [];
+
+  for (let i = 1; i <= parts.length - 2; i += 2) {
+    const slug = (parts[i] ?? "").trim().toLowerCase();
+    const rawSegment = (parts[i + 1] ?? "").slice(0, 3600);
+    if (!slug || TRUSTMRR_ANONYMOUS_SLUG.test(slug)) continue;
+
+    const url = `https://trustmrr.com/startup/${slug}`;
+    if (seenUrls.has(url)) continue;
+
+    const tokens = rawSegment
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+      .split(/<[^>]+>/g)
+      .map((t) => cleanText(decodeBasicHtmlEntities(t)))
+      .filter((t) => t.length > 0 && t !== ">" && t !== "—" && t !== "-");
+
+    if (tokens.length === 0) continue;
+
+    let isForSale = Boolean(options?.defaultForSale);
+    let revenue30d = 0;
+    let mrr = 0;
+    let askingPrice = 0;
+    let multiple = 0;
+    const textTokens: string[] = [];
+
+    for (let idx = 0; idx < tokens.length; idx++) {
+      const tok = tokens[idx]!;
+      const nextTok = tokens[idx + 1] ?? "";
+
+      if (/^for\s+sale$/i.test(tok)) {
+        isForSale = true;
+        continue;
+      }
+      if (/^view$/i.test(tok)) continue;
+      if (/^@[a-z0-9_.-]+$/i.test(tok)) continue;
+      if (/^\d+\s*(?:minutes?|hours?|days?|months?)$/i.test(tok) && /^ago$/i.test(nextTok)) {
+        idx += 1;
+        continue;
+      }
+      if (/^ago$/i.test(tok)) continue;
+
+      if (/^revenue(?:\s*\(30d\))?$/i.test(tok) && /^\$[\d,.]+[kKmMbB]?$/.test(nextTok)) {
+        revenue30d = Math.max(revenue30d, parseDollarValue(nextTok));
+        idx += 1;
+        continue;
+      }
+      if (/^mrr$/i.test(tok) && /^\$[\d,.]+[kKmMbB]?$/.test(nextTok)) {
+        mrr = Math.max(mrr, parseDollarValue(nextTok));
+        idx += 1;
+        continue;
+      }
+      if (/^(?:asking(?:\s+price)?|price)$/i.test(tok) && /^\$[\d,.]+[kKmMbB]?$/.test(nextTok)) {
+        askingPrice = Math.max(askingPrice, parseDollarValue(nextTok));
+        isForSale = true;
+        idx += 1;
+        continue;
+      }
+      if (/^total$/i.test(tok) && /^\$[\d,.]+[kKmMbB]?$/.test(nextTok)) {
+        idx += 1;
+        continue;
+      }
+      if (/^multiple$/i.test(tok) && /^[\d.]+x$/i.test(nextTok)) {
+        multiple = Number.parseFloat(nextTok) || 0;
+        idx += 1;
+        continue;
+      }
+      if (/^\$[\d,.]+[kKmMbB]?$/.test(tok) || /^[\d,.]+[kKmM]?$/.test(tok)) {
+        continue;
+      }
+      // Skip single-character avatar initials (e.g. "N", "A", "C")
+      if (tok.length === 1 && /^[A-Z0-9]$/i.test(tok)) {
+        continue;
+      }
+      textTokens.push(tok);
+    }
+
+    // Deduplicate consecutive repeated title tokens (e.g. sr-only "Newfound" + heading "Newfound")
+    const dedupedText: string[] = [];
+    for (const t of textTokens) {
+      if (
+        dedupedText.length === 0 ||
+        dedupedText[dedupedText.length - 1]!.toLowerCase() !== t.toLowerCase()
+      ) {
+        dedupedText.push(t);
+      }
+    }
+
+    const name = (dedupedText[0] ?? "").trim();
+    if (!name || name.length < 2 || TRUSTMRR_ANONYMOUS_SLUG.test(name)) {
+      continue;
+    }
+
+    let category: string | undefined;
+    let descTokens = dedupedText.slice(1);
+    if (
+      descTokens.length >= 2 &&
+      descTokens[0]!.length <= 28 &&
+      !/[.!?]/.test(descTokens[0]!)
+    ) {
+      category = descTokens[0];
+      descTokens = descTokens.slice(1);
+    }
+    const description = descTokens.join(" ").trim().slice(0, 420);
+
+    seenUrls.add(url);
+    results.push({
+      url,
+      name,
+      description,
+      category,
+      acquisitionChannel: options?.acquisitionChannel,
+      revenue30d,
+      mrr,
+      askingPrice,
+      multiple,
+      profitMargin: 0,
+      isForSale,
+    });
+  }
+
+  return results;
 }

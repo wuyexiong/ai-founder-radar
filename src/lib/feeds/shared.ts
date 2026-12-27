@@ -154,11 +154,17 @@ export function computeGeoSignalPriorityScore(
   // Commercial demand weighting calibrated on 32-day production CTR (revenue 72.7%, Acquire 3.59x, TrustMRR 2.00x, HN 0.14x)
   const isRev = item.category === "revenue" || item.metricType === "revenue";
   if (isRev) score += 1.65;
-  if (item.sourcePlatform === "acquire") score += 1.35;
+  if (item.sourcePlatform === "acquire" || item.sourcePlatform === "empireflippers")
+    score += 1.35;
   else if (item.sourcePlatform === "microns") score += 1.2;
   else if (item.sourcePlatform === "trustmrr") score += 1.1;
   else if (item.sourcePlatform === "skool") score += 0.95;
   else if (
+    item.sourcePlatform === "shopifyapps" ||
+    item.sourcePlatform === "apify"
+  ) {
+    score += 0.75;
+  } else if (
     item.sourcePlatform === "indiehackers" ||
     item.sourcePlatform === "appstore"
   ) {

@@ -196,6 +196,30 @@ export function parseMicronsCatalogHtml(html: string): MicronsCatalogCard[] {
   return Array.from(bySlug.values());
 }
 
+/**
+ * Extracts Webflow pagination URLs (e.g. `?c150de50_page=2..maxPages`) from Microns'
+ * catalog HTML so daily sync automatically paginates deeper once page-1 listings
+ * are already in the 30-day deduplication pool.
+ */
+export function extractMicronsPaginationUrls(
+  catalogHtml: string,
+  baseUrl = "https://www.microns.io/online-businesses-and-startups-for-sale",
+  maxPage = 4
+): string[] {
+  if (!catalogHtml || maxPage < 2) return [];
+  const paramMatch = catalogHtml.match(
+    /[?&]([a-z0-9_]+_page)=\d+/i
+  );
+  const pageParam = paramMatch?.[1];
+  if (!pageParam) return [];
+
+  const urls: string[] = [];
+  for (let p = 2; p <= maxPage; p++) {
+    urls.push(`${baseUrl}?${pageParam}=${p}`);
+  }
+  return urls;
+}
+
 export function parseMicronsDetailHtml(html: string): MicronsDetailParsed {
   if (!html) return { isSold: false };
   const tokens = tokenizeHtmlSegments(html);
@@ -307,9 +331,8 @@ export async function fetchMicronsListings(
     ]);
 
     const mergedBySlug = new Map<string, MicronsCatalogCard>();
-    for (const settled of [catalogRes, homeRes]) {
-      if (settled.status !== "fulfilled" || !settled.value.ok) continue;
-      const html = await settled.value.text();
+    let firstCatalogHtml = "";
+    const absorbCatalogHtml = (html: string) => {
       const cards = parseMicronsCatalogHtml(html);
       addScannedCountFromExternal(cards.length);
       for (const card of cards) {
@@ -330,28 +353,62 @@ export async function fetchMicronsListings(
           });
         }
       }
+    };
+
+    for (const [idx, settled] of [catalogRes, homeRes].entries()) {
+      if (settled.status !== "fulfilled" || !settled.value.ok) continue;
+      const html = await settled.value.text();
+      if (idx === 0) firstCatalogHtml = html;
+      absorbCatalogHtml(html);
     }
 
     const excludedLower = new Set(
       Array.from(excludeUrls ?? [], (u) => u.trim().toLowerCase().replace(/\/+$/, ""))
     );
 
-    const eligible = Array.from(mergedBySlug.values())
-      .filter((card) => {
-        if (!isSafeHttpsUrl(card.url)) return false;
-        if (excludedLower.has(card.url.toLowerCase())) return false;
-        const blob = `${card.title} ${card.pitch} ${card.category} ${card.slug.replace(/-/g, " ")}`;
-        if (MICRONS_NON_SOFTWARE_REJECT_RE.test(blob)) return false;
+    const isCardEligible = (card: MicronsCatalogCard): boolean => {
+      if (!isSafeHttpsUrl(card.url)) return false;
+      if (excludedLower.has(card.url.toLowerCase())) return false;
+      const blob = `${card.title} ${card.pitch} ${card.category} ${card.slug.replace(/-/g, " ")}`;
+      if (MICRONS_NON_SOFTWARE_REJECT_RE.test(blob)) return false;
+      if (
+        card.category &&
+        MICRONS_PURE_AGENCY_CATEGORY_RE.test(card.category.trim()) &&
+        !MICRONS_SOFTWARE_CATEGORY_RE.test(`${card.title} ${card.slug.replace(/-/g, " ")}`)
+      ) {
+        return false;
+      }
+      if (!MICRONS_SOFTWARE_CATEGORY_RE.test(blob)) return false;
+      return card.annualRevenueUsd >= 300 || card.askingPriceUsd >= 1_000;
+    };
+
+    // Auto-paginate pages 2..4 when page 1 listings are already saturated by 30-day dedup
+    if (
+      firstCatalogHtml &&
+      Array.from(mergedBySlug.values()).filter(isCardEligible).length < limit
+    ) {
+      const nextUrls = extractMicronsPaginationUrls(firstCatalogHtml);
+      for (const nextUrl of nextUrls) {
         if (
-          card.category &&
-          MICRONS_PURE_AGENCY_CATEGORY_RE.test(card.category.trim()) &&
-          !MICRONS_SOFTWARE_CATEGORY_RE.test(`${card.title} ${card.slug.replace(/-/g, " ")}`)
+          Array.from(mergedBySlug.values()).filter(isCardEligible).length >=
+          limit
         ) {
-          return false;
+          break;
         }
-        if (!MICRONS_SOFTWARE_CATEGORY_RE.test(blob)) return false;
-        return card.annualRevenueUsd >= 300 || card.askingPriceUsd >= 1_000;
-      })
+        try {
+          const pRes = await fetchWithTimeout(nextUrl, {}, 10_000);
+          if (pRes.ok) {
+            absorbCatalogHtml(await pRes.text());
+          }
+        } catch {
+          // Stop pagination gracefully on network timeout
+          break;
+        }
+      }
+    }
+
+    const eligible = Array.from(mergedBySlug.values())
+      .filter(isCardEligible)
       .map((card) => {
         const activeBonus = card.isSold ? 0 : 120;
         const revScore = Math.min(85, Math.log10(Math.max(10, card.annualRevenueUsd)) * 20);

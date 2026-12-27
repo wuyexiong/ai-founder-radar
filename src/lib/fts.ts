@@ -66,6 +66,9 @@ const AGGREGATOR_HOSTS = new Set([
   "app.acquire.com",
   "microns.io",
   "skool.com",
+  "empireflippers.com",
+  "apify.com",
+  "apps.shopify.com",
   "apps.apple.com",
   "github.com",
 ]);
@@ -166,6 +169,32 @@ export function extractIndexableDomainTokens(
         const cleanSlug = segments[0].replace(/-\d+$/, "");
         pushUnique(cleanSlug);
         for (const part of cleanSlug.split("-")) {
+          if (part.length >= 3) pushUnique(part);
+        }
+      } else if (
+        host === "empireflippers.com" &&
+        segments[0] === "listing" &&
+        segments[1]
+      ) {
+        pushUnique(segments[1]);
+      } else if (
+        host === "apify.com" &&
+        segments.length >= 2 &&
+        segments[0] !== "store"
+      ) {
+        pushUnique(segments[0]!);
+        pushUnique(segments[1]!);
+        for (const part of segments[1]!.split("-")) {
+          if (part.length >= 3) pushUnique(part);
+        }
+      } else if (
+        host === "apps.shopify.com" &&
+        segments[0] &&
+        segments[0] !== "categories" &&
+        segments[0] !== "collections"
+      ) {
+        pushUnique(segments[0]);
+        for (const part of segments[0].split("-")) {
           if (part.length >= 3) pushUnique(part);
         }
       }

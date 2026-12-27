@@ -1,7 +1,9 @@
 import type { SourcePlatform } from "@/types/signal";
+import { MARKETPLACE_SOURCE_DEFINITIONS } from "./sources-marketplace";
 import type { SourceDefinition } from "./types";
 
 export const SOURCE_DEFINITIONS: Record<SourcePlatform, SourceDefinition> = {
+  ...MARKETPLACE_SOURCE_DEFINITIONS,
   producthunt: {
     platform: "producthunt",
     brandName: "Product Hunt",

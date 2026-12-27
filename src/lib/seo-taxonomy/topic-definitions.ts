@@ -10,6 +10,7 @@ export const TOPIC_DEFINITIONS: Record<TopicSlug, TopicDefinition> = {
   },
   shopify: {
     slug: "shopify",
+    platforms: ["shopifyapps"],
     pattern:
       /\bshopify\b|跨境电商|跨境電商|独立站卖家|獨立站賣家|e-?commerce\s*(seller|store|merchant|product\s*photo|background)|ec(セラー|商品|ストア)/i,
     copy: TOPIC_COPY.shopify,

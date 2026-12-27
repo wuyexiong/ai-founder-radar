@@ -19,10 +19,13 @@ import type {
 
 export const PLATFORM_ORDER: SourcePlatform[] = [
   "trustmrr",
+  "empireflippers",
   "acquire",
   "microns",
   "skool",
   "appstore",
+  "shopifyapps",
+  "apify",
   "reddit",
   "producthunt",
   "github",

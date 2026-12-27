@@ -26,7 +26,7 @@ To minimize context/token usage while preserving 100% quality:
 
 | Feature Domain | Direct Implementation Module(s) (`<= 550` lines each) | Targeted Test (`npm run test:unit -- ...`) |
 | :--- | :--- | :--- |
-| **Data Collectors (11 Sources)** | `src/lib/collectors/providers/{hackernews,producthunt,producthunt-parser,github,reddit,indiehackers,trustmrr,trustmrr-parser,appstore,appstore-parser,acquire,microns,skool}.ts`, `shared/{http-ssrf,html-text,scan-counter}.ts` | `tests/collectors.test.ts`, `tests/wave6-sprint3-collectors.test.ts` |
+| **Data Collectors (14 Sources)** | `src/lib/collectors/providers/{hackernews,producthunt,producthunt-parser,github,reddit,indiehackers,trustmrr,trustmrr-parser,appstore,appstore-parser,acquire,empireflippers,microns,skool,shopifyapps,apify}.ts`, `shared/{http-ssrf,html-text,scan-counter}.ts` | `tests/collectors.test.ts`, `tests/p0-p1-channels-expansion.test.ts` |
 | **URL Identity & Growth Milestones** | `src/lib/collectors/url/{product-identity,cross-source-merge,milestone-history}.ts` | `tests/url-canonical-and-milestones.test.ts` |
 | **AI Distiller & Strict Revenue** | `src/lib/ai-distiller/{prompts,llm-clients,distill-pipeline,dossier-distiller,weekly-editorial,types-and-guards}.ts` | `tests/ai-distiller.test.ts`, `tests/card-p1-p2.test.ts` |
 | **D1 Signals Repo (Board / Daily / Hubs)** | `src/lib/signals-repo/{board-queries,daily-queries,hub-queries,balancing,row-mappers,runtime-cache,fallback}.ts` | `tests/cloudflare-migration.test.ts`, `tests/worker-prod-hardening.test.ts` |

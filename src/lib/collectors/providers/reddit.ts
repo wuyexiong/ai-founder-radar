@@ -19,6 +19,9 @@ export const DEFAULT_REDDIT_SUBREDDITS = [
   "smallbusiness",
   "Bookkeeping",
   "AppBusiness",
+  "n8n",
+  "ecommerce",
+  "MSP",
 ] as const;
 
 const REDDIT_JUNK_PATTERN =
@@ -32,11 +35,15 @@ const REDDIT_PAIN_SUBS = new Set([
   "shopify",
   "smallbusiness",
   "bookkeeping",
+  "ecommerce",
+  "msp",
 ]);
 
 const REDDIT_STRICT_BUYER_SOFTWARE_SUBS = new Set([
   "smallbusiness",
   "bookkeeping",
+  "ecommerce",
+  "msp",
 ]);
 
 const REDDIT_BUYER_SOFTWARE_NOUN_PATTERN =
@@ -360,7 +367,52 @@ export async function fetchRedditSubreddits(
 
   const results = mergeSubredditBuckets(arcticBuckets, maxTotal);
 
-  // 轨道 3：极端情况下双通道均为空，使用 HN Algolia Ask HN / SaaS 痛点帖兜底
+  // 轨道 2.5：当 Arctic Shift 发生 500 故障且未配 OAuth 时，低频回退官方公开 Atom RSS 订阅源
+  // （严控并发=2，若上游返回 403/429 立即熔断停止后续请求，绝不触发重试风暴）
+  if (results.length === 0) {
+    let rssRateLimited = false;
+    const rssSubs = subreddits.slice(0, 8);
+    const rssBuckets = await mapWithConcurrency(
+      rssSubs,
+      2,
+      async (sub): Promise<Array<RawFetchedItem & { rank: number }>> => {
+        if (rssRateLimited) return [];
+        try {
+          const rssUrl = `https://www.reddit.com/r/${encodeURIComponent(sub)}/top/.rss?t=week&limit=15`;
+          const rssRes = await fetchWithTimeout(
+            rssUrl,
+            {
+              headers: {
+                "User-Agent": "nodejs:com.aifounderradar.rss-reader:v0.4",
+                Accept: "application/atom+xml, application/xml, text/xml;q=0.9",
+              },
+            },
+            7000
+          ).catch(() => null);
+          if (!rssRes) return [];
+          if (rssRes.status === 403 || rssRes.status === 429) {
+            rssRateLimited = true;
+            await rssRes.body?.cancel().catch(() => undefined);
+            return [];
+          }
+          if (!rssRes.ok) {
+            await rssRes.body?.cancel().catch(() => undefined);
+            return [];
+          }
+          const xml = await rssRes.text();
+          return parseRedditSubredditAtomRss(xml, sub, perSub, excludeUrls);
+        } catch {
+          return [];
+        }
+      }
+    );
+    const rssMerged = mergeSubredditBuckets(rssBuckets, maxTotal);
+    if (rssMerged.length > 0) {
+      return rssMerged;
+    }
+  }
+
+  // 轨道 3：极端情况下所有 Reddit 通道均不可达，使用 HN Algolia Ask HN / SaaS 痛点帖兜底
   if (results.length === 0) {
     try {
       const algoliaRes = await fetchWithTimeout(
@@ -402,4 +454,75 @@ export async function fetchRedditSubreddits(
   }
 
   return results;
+}
+
+/**
+ * Parses Reddit's official public `/r/<sub>/top/.rss?t=week` Atom feed entries
+ * using the exact same relevance, buyer-pain, and spam filters as OAuth & Arctic Shift.
+ */
+export function parseRedditSubredditAtomRss(
+  xml: string,
+  sub: string,
+  perSub = 2,
+  excludeUrls?: Set<string>
+): Array<RawFetchedItem & { rank: number }> {
+  if (!xml) return [];
+  const subLower = sub.toLowerCase();
+  const isPainSub = REDDIT_PAIN_SUBS.has(subLower);
+  const entryBlocks = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)];
+  addScannedCount(entryBlocks.length);
+
+  const minCreatedMs = Date.now() - 8 * 24 * 3600 * 1000;
+  const bucket: Array<RawFetchedItem & { rank: number }> = [];
+
+  for (const match of entryBlocks) {
+    const block = match[1] ?? "";
+    const rawTitle = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "";
+    const title = decodeXmlEntities(rawTitle).trim();
+    if (!title || title.includes("[ Removed by Reddit ]")) continue;
+
+    const rawLink =
+      block.match(/<link[^>]+href=["']([^"']+)["']/i)?.[1]?.trim() ?? "";
+    const url = rawLink.replace(/\/+$/, "");
+    if (!url || !isSafePublicHttpUrl(url)) continue;
+    if (excludeUrls?.has(url) || excludeUrls?.has(`${url}/`)) continue;
+
+    const updatedRaw =
+      block.match(/<(?:published|updated)>([^<]+)<\/(?:published|updated)>/i)?.[1]?.trim() ??
+      "";
+    const pubMs = updatedRaw ? Date.parse(updatedRaw) : NaN;
+    if (Number.isFinite(pubMs) && pubMs < minCreatedMs) continue;
+
+    const rawContent =
+      block.match(/<content[^>]*>([\s\S]*?)<\/content>/i)?.[1] ?? "";
+    const cleanBody = decodeXmlEntities(decodeXmlEntities(rawContent))
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\bsubmitted\s+by\s+\/u\/[^\s]+[\s\S]*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    const fullBlob = `${title} ${cleanBody}`;
+    if (REDDIT_JUNK_PATTERN.test(fullBlob)) continue;
+    if (!passesSubredditRelevanceGate(subLower, title, fullBlob)) continue;
+
+    const rank =
+      computeRedditSignalBoost(subLower, fullBlob) +
+      Math.min(18, Math.floor(cleanBody.length / 60));
+
+    bucket.push({
+      title,
+      summary: (cleanBody.length >= 40 ? cleanBody : title).slice(0, 500),
+      url,
+      sourcePlatform: "reddit",
+      sourceSublabel: `r/${sub}`,
+      rawMetric: isPainSub ? `r/${sub} 痛点精选` : `r/${sub} 热门讨论`,
+      publishedAt: Number.isFinite(pubMs)
+        ? new Date(pubMs).toISOString()
+        : new Date().toISOString(),
+      rank,
+    });
+  }
+
+  bucket.sort((a, b) => b.rank - a.rank);
+  return bucket.slice(0, perSub);
 }

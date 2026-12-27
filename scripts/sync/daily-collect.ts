@@ -1,8 +1,11 @@
 import type { D1Executor } from "../../src/db/d1";
 import {
+  fetchApifyStoreActors,
   fetchAppStoreTopGrossing,
+  fetchEmpireFlippersListings,
   fetchGitHubTrending,
   fetchMicronsListings,
+  fetchShopifyApps,
   fetchSkoolPaidCommunities,
   fetchTrustMrr,
 } from "../../src/lib/collectors/extra-sources";
@@ -227,8 +230,11 @@ export async function collectDailyCandidates(params: {
     askHnItems,
     ihItems,
     acqItems,
+    efItems,
     micronsItems,
     skoolItems,
+    shopifyItems,
+    apifyItems,
     trustItems,
     appStoreItems,
     githubItems,
@@ -242,8 +248,14 @@ export async function collectDailyCandidates(params: {
     fetchHackerNewsAskHN(quotas.askHn, syncPlan.collectorExcludeUrls),
     fetchIndieHackers(quotas.indiehackers, syncPlan.collectorExcludeUrls),
     fetchAcquireListings(quotas.acquire, syncPlan.collectorExcludeUrls),
+    fetchEmpireFlippersListings(
+      quotas.empireflippers,
+      syncPlan.collectorExcludeUrls
+    ),
     fetchMicronsListings(quotas.microns, syncPlan.collectorExcludeUrls),
     fetchSkoolPaidCommunities(quotas.skool, syncPlan.collectorExcludeUrls),
+    fetchShopifyApps(quotas.shopifyapps, syncPlan.collectorExcludeUrls),
+    fetchApifyStoreActors(quotas.apify, syncPlan.collectorExcludeUrls),
     fetchTrustMrr(quotas.trustmrr, syncPlan.collectorExcludeUrls),
     quotas.appstore > 0
       ? fetchAppStoreTopGrossing(
@@ -268,13 +280,16 @@ export async function collectDailyCandidates(params: {
     ),
   ]);
 
-  // Order streams by verified user click ROI so high-conviction revenue & buyer pain-point
-  // signals (Acquire 3.59x, TrustMRR 2.00x, Reddit/AppStore) always lead round-robin interleaving.
+  // Order streams by verified user click ROI & cashflow proof so audited revenue, traffic-channel
+  // breakdowns, and built-in buyer marketplace signals lead round-robin interleaving.
   const rawStreams = [
     acquireOrEmpty(acqItems),
+    efItems,
     trustItems,
     micronsItems,
     skoolItems,
+    shopifyItems,
+    apifyItems,
     redditItems,
     appStoreItems,
     ihItems,
@@ -299,8 +314,11 @@ export async function collectDailyCandidates(params: {
     hackernews: hnItems.length + askHnItems.length + redditFallbackHnCount,
     indiehackers: ihItems.length,
     acquire: acquireOrEmpty(acqItems).length,
+    empireflippers: efItems.length,
     microns: micronsItems.length,
     skool: skoolItems.length,
+    shopifyapps: shopifyItems.length,
+    apify: apifyItems.length,
     reddit: redditNativeCount,
     github: githubItems.length,
     trustmrr: trustItems.length,
@@ -310,8 +328,8 @@ export async function collectDailyCandidates(params: {
   console.log(
     `📡 已扫描 ${rawScannedTotal} 条海外一手动态，初筛命中 ${totalMatchedCount} 条 ` +
       `(PH: ${phItems.length}, ShowHN: ${hnItems.length}, AskHN: ${askHnItems.length}, ` +
-      `IH: ${ihItems.length}, Acquire: ${acqItems.length}, Microns: ${micronsItems.length}, ` +
-      `Skool: ${skoolItems.length}, TrustMRR: ${trustItems.length}, ` +
+      `IH: ${ihItems.length}, Acquire: ${acqItems.length}, EF: ${efItems.length}, Microns: ${micronsItems.length}, ` +
+      `Skool: ${skoolItems.length}, Shopify: ${shopifyItems.length}, Apify: ${apifyItems.length}, TrustMRR: ${trustItems.length}, ` +
       `AppStore: ${appStoreItems.length}, GitHub: ${githubItems.length}, Reddit: ${redditNativeCount})`
   );
 

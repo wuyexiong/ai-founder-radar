@@ -1949,6 +1949,9 @@ describe("Collectors & Jina Throttling Pool", () => {
         "smallbusiness",
         "Bookkeeping",
         "AppBusiness",
+        "n8n",
+        "ecommerce",
+        "MSP",
       ]);
 
       const mock = installFetchMock((url) => {
