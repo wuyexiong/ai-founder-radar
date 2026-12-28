@@ -19,6 +19,7 @@ import {
   mapNarrowD1RowToRawRecord,
   parseD1HubStatsRows,
   resolveLocalizedSignal,
+  stampSubThresholdDossiers,
 } from "./row-mappers";
 import {
   getCorpusRuntimeSnapshot,
@@ -265,8 +266,9 @@ export async function getTopicHubPayload(
           ) ?? { topics: [], sources: [] };
       }
 
-      const matchedRecords = matchedRows.map((r) =>
-        mapNarrowD1RowToRawRecord(r, locale)
+      const matchedRecords = stampSubThresholdDossiers(
+        matchedRows.map((r) => mapNarrowD1RowToRawRecord(r, locale)),
+        loadedMeta?.subThresholdDossierIds
       );
       const topicStat = hubDirectory.topics.find((t) => t.slug === slug);
 
@@ -404,8 +406,9 @@ export async function getSourceHubPayload(
           ) ?? { topics: [], sources: [] };
       }
 
-      const matchedRecords = matchedRows.map((r) =>
-        mapNarrowD1RowToRawRecord(r, locale)
+      const matchedRecords = stampSubThresholdDossiers(
+        matchedRows.map((r) => mapNarrowD1RowToRawRecord(r, locale)),
+        loadedMeta?.subThresholdDossierIds
       );
       const sourceStat = hubDirectory.sources.find(
         (s) => s.platform === platform

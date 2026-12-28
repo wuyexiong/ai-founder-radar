@@ -85,16 +85,33 @@ export function resolveOuterFastRejectOrRedirect(
     return null;
   }
 
-  // Mirror production Workers Static Assets `html_handling: "drop-trailing-slash"` in local `astro dev`
-  if (isDev && isGetOrHead && pathname.length > 1 && pathname.endsWith("/")) {
-    const strippedPath = pathname.replace(/\/+$/, "") || "/";
-    const nextUrl = new URL(url.toString());
-    nextUrl.pathname = strippedPath;
+  // Normalize duplicate slashes (`//en/signal/...`, `//api/...`) and trailing slashes (`/en/signal/.../`)
+  // across BOTH production and local dev BEFORE segment splitting or cache-key lookup so non-canonical
+  // slash variants never miss Astro `trailingSlash: "never"` and poison `caches.default` with 404s.
+  if (pathname.includes("//") || (pathname.length > 1 && pathname.endsWith("/"))) {
+    const canonicalPath =
+      pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+    const isCanonicalApi =
+      canonicalPath === "/api" || canonicalPath.startsWith("/api/");
+    const normFirst = canonicalPath.split("/").filter(Boolean)[0];
+    const isKnownOuterFirst =
+      !normFirst ||
+      isValidLocale(normFirst) ||
+      ALLOWED_OUTER_FIRST_SEGMENTS.has(normFirst);
+
+    if (!isKnownOuterFirst || isCanonicalApi) {
+      return fastNotFoundResponse(isGetOrHead ? isHead : false);
+    }
+    if (!isGetOrHead) {
+      return fastMethodNotAllowedResponse();
+    }
     return new Response(null, {
-      status: 307,
+      status: isDev ? 307 : 308,
       headers: {
-        Location: `${nextUrl.pathname}${nextUrl.search}`,
-        "Cache-Control": "no-store",
+        Location: `${canonicalPath}${url.search}`,
+        "Cache-Control": isDev
+          ? "no-store"
+          : "public, max-age=3600, s-maxage=86400",
       },
     });
   }
@@ -254,12 +271,12 @@ export function resolveOuterFastRejectOrRedirect(
       if (!extractCanonicalSignalId(stripped)) {
         return fastNotFoundResponse(isHead);
       }
-      const normalizedSeg = /\.md$/i.test(decoded) ? `${stripped}.md` : stripped;
-      if (segments[3] !== normalizedSeg) {
+      const canonicalEncoded = encodeURIComponent(stripped);
+      if (segments[3] !== canonicalEncoded) {
         return new Response(null, {
           status: 308,
           headers: {
-            Location: `/md/${segments[1]}/signal/${encodeURIComponent(stripped)}`,
+            Location: `/md/${segments[1]}/signal/${canonicalEncoded}`,
             "Cache-Control": "public, max-age=3600, s-maxage=2592000",
           },
         });
@@ -267,12 +284,34 @@ export function resolveOuterFastRejectOrRedirect(
       return null;
     }
     if (mdKind === "topic") {
-      return isValidTopicSlug(stripped) ? null : fastNotFoundResponse(isHead);
+      if (!isValidTopicSlug(stripped)) {
+        return fastNotFoundResponse(isHead);
+      }
+      if (segments[3] !== stripped) {
+        return new Response(null, {
+          status: 308,
+          headers: {
+            Location: `/md/${segments[1]}/topic/${stripped}`,
+            "Cache-Control": "public, max-age=300, s-maxage=43200",
+          },
+        });
+      }
+      return null;
     }
     if (mdKind === "source") {
-      return isValidSourcePlatform(stripped)
-        ? null
-        : fastNotFoundResponse(isHead);
+      if (!isValidSourcePlatform(stripped)) {
+        return fastNotFoundResponse(isHead);
+      }
+      if (segments[3] !== stripped) {
+        return new Response(null, {
+          status: 308,
+          headers: {
+            Location: `/md/${segments[1]}/source/${stripped}`,
+            "Cache-Control": "public, max-age=300, s-maxage=43200",
+          },
+        });
+      }
+      return null;
     }
     return fastNotFoundResponse(isHead);
   }

@@ -76,7 +76,7 @@ export function resolveSignalDossier(params: {
 }): ResolvedSignalDossier {
   const { locale, item, benchmark, stored } = params;
 
-  const parsedRev = parseSignalRevenueMetrics({
+  const rawParsedRev = parseSignalRevenueMetrics({
     sourcePlatform: item.sourcePlatform,
     metricsBadge: item.metricsBadge,
     enMetricsBadge: item.translations?.en?.metricsBadge,
@@ -84,6 +84,25 @@ export function resolveSignalDossier(params: {
     businessSignal: item.businessSignal,
     enBusinessSignal: item.translations?.en?.businessSignal,
   });
+  const isVerifiedRevenuePlatform =
+    item.sourcePlatform === "trustmrr" ||
+    item.sourcePlatform === "acquire" ||
+    item.sourcePlatform === "empireflippers" ||
+    item.sourcePlatform === "microns" ||
+    item.sourcePlatform === "skool";
+  const parsedRev =
+    item.category === "revenue" ||
+    item.metricType === "revenue" ||
+    isVerifiedRevenuePlatform
+      ? rawParsedRev
+      : {
+          ...rawParsedRev,
+          revenueTier: "unquantified" as const,
+          monthlyUsd: null,
+          annualUsd: null,
+          normalizedMonthlyUsd: null,
+          profitUsd: null,
+        };
   const unitPricing = extractUnitPricingInfo(
     item,
     typeof stored?.metrics?.pricingSummary === "string"

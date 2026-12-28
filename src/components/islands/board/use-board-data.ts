@@ -42,9 +42,26 @@ export function useSavedBoardSnapshots({
   >({});
 
   useEffect(() => {
-    const { nextMap, migrated } = loadSavedSnapshotsFromStorage(items);
-    if (migrated) writeSavedSnapshotsToStorage(nextMap);
-    setSavedSnapshots(nextMap);
+    const refreshFromStorage = () => {
+      const { nextMap, migrated } = loadSavedSnapshotsFromStorage(items);
+      if (migrated) writeSavedSnapshotsToStorage(nextMap);
+      setSavedSnapshots(nextMap);
+    };
+    refreshFromStorage();
+
+    if (typeof window === "undefined") return;
+    const onPageShow = () => refreshFromStorage();
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key.startsWith("afr-")) {
+        refreshFromStorage();
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("storage", onStorage);
+    };
   }, [items]);
 
   const savedItems = useMemo(
@@ -65,7 +82,9 @@ export function useSavedBoardSnapshots({
   }, [savedItems.length, activeTab]);
 
   const toggleBookmark = (targetItem: ClientSignalItem) => {
-    const willSave = !Boolean(savedSnapshots[targetItem.id]);
+    // Re-read fresh storage baseline before mutating so bfcache / background tabs never clobber bookmarks saved on detail pages
+    const freshBase = loadSavedSnapshotsFromStorage(items).nextMap;
+    const willSave = !Boolean(freshBase[targetItem.id]);
     trackRadarEvent("signal_bookmark", {
       signal_id: targetItem.id,
       platform: targetItem.sourcePlatform,
@@ -73,13 +92,11 @@ export function useSavedBoardSnapshots({
       action: willSave ? "save" : "remove",
       locale,
     });
-    setSavedSnapshots((prev) => {
-      const next = { ...prev };
-      if (next[targetItem.id]) delete next[targetItem.id];
-      else next[targetItem.id] = targetItem;
-      writeSavedSnapshotsToStorage(next);
-      return next;
-    });
+    const next = { ...freshBase };
+    if (next[targetItem.id]) delete next[targetItem.id];
+    else next[targetItem.id] = targetItem;
+    writeSavedSnapshotsToStorage(next);
+    setSavedSnapshots(next);
   };
 
   return { savedSnapshots, setSavedSnapshots, savedItems, toggleBookmark };

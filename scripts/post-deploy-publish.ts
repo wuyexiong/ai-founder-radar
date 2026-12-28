@@ -481,12 +481,13 @@ export async function runPostDeployPublish(
     publishedAt: r.published_at,
   }));
 
-  // 1. Direct Cloudflare Zone Purge for global 300+ PoPs (static hot pages/hubs + dynamic daily routes + updated dossier details)
-  const staticHotPaths = collectWebDeployStaticPurgePaths();
+  // 1. Direct Cloudflare Zone Purge for global 300+ PoPs (static hot pages/hubs + dynamic daily/weekly routes + updated dossier details)
+  const weeklyReportKeys = outcomeHint?.newlyGeneratedWeeklyReports ?? [];
+  const staticHotPaths = collectWebDeployStaticPurgePaths({ signalShardCount });
   const dynamicPaths = collectDynamicRevalidatePaths(
     activeDate,
     previousDateKey,
-    { signalShardCount }
+    { signalShardCount, weeklyReportKeys }
   );
   const updatedDossierSlugs = outcomeHint?.updatedDossierSignalSlugs ?? [];
   // Only purge pre-existing signals whose dossiers were updated in-place; brand-new today signals have no stale 30d cache entries.
@@ -530,6 +531,7 @@ export async function runPostDeployPublish(
           dateKey: activeDate,
           previousDateKey,
           signalShardCount,
+          weeklyReportKeys,
         }),
         signal: AbortSignal.timeout(20_000),
       });
@@ -640,7 +642,6 @@ export async function runPostDeployPublish(
     );
 
     // 5. IndexNow push (includes 4 SSG homepages + today archive + touched hubs + newly published weekly reports + top/dossier signals)
-    const weeklyReportKeys = outcomeHint?.newlyGeneratedWeeklyReports;
     indexNowAttempted = await pingIndexNow(
       siteUrl,
       activeDate,

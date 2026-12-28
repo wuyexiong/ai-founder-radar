@@ -64,6 +64,7 @@ export interface TargetedHubSlugs {
   sources?: readonly string[];
   dateKeys?: readonly string[];
   signalShardCount?: number;
+  weeklyReportKeys?: readonly string[];
 }
 
 export function collectTouchedHubSlugs(
@@ -105,6 +106,9 @@ export function collectDynamicRevalidatePaths(
   const validExtraDates = (options?.dateKeys ?? [])
     .filter((d): d is string => isPlausibleArchiveDate(d))
     .slice(0, 30);
+  const validWeekKeys = (options?.weeklyReportKeys ?? [])
+    .filter((w): w is string => isValidIsoWeekKey(w))
+    .slice(0, 8);
 
   for (const loc of LOCALES) {
     if (isPlausibleArchiveDate(dateKey)) {
@@ -115,6 +119,10 @@ export function collectDynamicRevalidatePaths(
     }
     for (const extraDate of validExtraDates) {
       paths.add(`/${loc}/daily/${extraDate}`);
+    }
+    for (const weekKey of validWeekKeys) {
+      paths.add(`/${loc}/reports/weekly-revenue/${weekKey}`);
+      paths.add(`/${loc}/reports/weekly-revenue/${weekKey}.md`);
     }
   }
 
@@ -148,14 +156,22 @@ export function collectStaticCutoverPurgePaths(): string[] {
  * Static hot-page, doc, sitemap, and GEO feed paths purged on web-only code deploys (`deploy-web.yml`),
  * ensuring outer CDN nodes immediately serve updated Astro SSG HTML, asset hashes, sitemaps & llms*.txt.
  */
-export function collectWebDeployStaticPurgePaths(): string[] {
+export function collectWebDeployStaticPurgePaths(options?: {
+  signalShardCount?: number;
+}): string[] {
+  const shardCount = Math.max(
+    1,
+    Math.min(5, Math.floor(options?.signalShardCount ?? 5))
+  );
   const paths = new Set<string>(collectStaticCutoverPurgePaths());
   paths.add("/sitemap.xml");
   paths.add("/sitemaps/core.xml");
   paths.add("/sitemaps/hubs.xml");
   paths.add("/sitemaps/daily.xml");
   paths.add("/sitemaps/reports.xml");
-  paths.add("/sitemaps/signals-0.xml");
+  for (let idx = 0; idx < shardCount; idx += 1) {
+    paths.add(`/sitemaps/signals-${idx}.xml`);
+  }
   paths.add("/llms.txt");
   paths.add("/llms-full.txt");
   for (const loc of LOCALES) {

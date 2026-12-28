@@ -763,19 +763,34 @@ export async function syncRemoteD1ToLocalSqlite(options: {
   }
 
   try {
-    const dossiersRemote = await remoteD1.query<Record<string, unknown>>(
-      effectiveMode === "incremental" && incrementalCutoffDate
-        ? `SELECT signal_id, dossier_zh_json, dossier_en_json, dossier_ja_json,
+    const dossierRows: Array<Record<string, unknown>> = [];
+    if (effectiveMode === "incremental" && incrementalCutoffDate) {
+      const incRes = await remoteD1.query<Record<string, unknown>>(
+        `SELECT signal_id, dossier_zh_json, dossier_en_json, dossier_ja_json,
+                dossier_zh_tw_json, metrics_json, source_version, updated_at
+         FROM signal_dossiers
+         WHERE updated_at >= ?1`,
+        [`${incrementalCutoffDate}T00:00:00.000Z`]
+      );
+      dossierRows.push(...incRes.results);
+    } else {
+      let lastDossierId = "";
+      while (true) {
+        const page = await remoteD1.query<Record<string, unknown>>(
+          `SELECT signal_id, dossier_zh_json, dossier_en_json, dossier_ja_json,
                   dossier_zh_tw_json, metrics_json, source_version, updated_at
            FROM signal_dossiers
-           WHERE updated_at >= ?1`
-        : `SELECT signal_id, dossier_zh_json, dossier_en_json, dossier_ja_json,
-                  dossier_zh_tw_json, metrics_json, source_version, updated_at
-           FROM signal_dossiers`,
-      effectiveMode === "incremental" && incrementalCutoffDate
-        ? [`${incrementalCutoffDate}T00:00:00.000Z`]
-        : []
-    );
+           WHERE signal_id > ?1
+           ORDER BY signal_id ASC
+           LIMIT 80`,
+          [lastDossierId]
+        );
+        if (page.results.length === 0) break;
+        dossierRows.push(...page.results);
+        lastDossierId = String(page.results[page.results.length - 1]!.signal_id ?? "");
+        if (page.results.length < 80 || !lastDossierId) break;
+      }
+    }
     localDb.exec("BEGIN IMMEDIATE");
     try {
       if (effectiveMode === "full") {
@@ -795,7 +810,7 @@ export async function syncRemoteD1ToLocalSqlite(options: {
           source_version = excluded.source_version,
           updated_at = excluded.updated_at
       `);
-      for (const dr of dossiersRemote.results) {
+      for (const dr of dossierRows) {
         upsertDossier.run(
           String(dr.signal_id),
           normalizeJsonColumn(dr.dossier_zh_json, "{}"),
@@ -820,8 +835,11 @@ export async function syncRemoteD1ToLocalSqlite(options: {
         // ignore
       }
     }
-  } catch {
-    // Gracefully skip if remote or local schema has not migrated 0007 yet
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table:\s*signal_dossiers/i.test(msg)) {
+      console.warn("⚠️ signal_dossiers 同步告警:", msg);
+    }
   }
 
   // Fallback: if remote `hub_stats` or `corpus_meta` was empty, recompute locally at $0 cost

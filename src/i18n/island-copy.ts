@@ -1,23 +1,15 @@
 import type { Locale } from "@/i18n/config";
 import { type CardLensLabels, getDictionary } from "@/i18n/dictionaries";
+import { formatTpl } from "@/i18n/format-tpl";
 import type { FeedbackType } from "@/lib/feedback";
 import { getTopicCopy, TOPIC_SLUGS, type TopicSlug } from "@/lib/seo-taxonomy";
 import type { XShareMode } from "@/lib/x-share";
 import type { SignalCategory } from "@/types/signal";
 
+export { formatTpl };
+
 const SENTINEL_A = 987654321;
 const SENTINEL_B = 123456789;
-
-export function formatTpl(
-  template: string,
-  ...values: ReadonlyArray<string | number>
-): string {
-  let out = template;
-  for (let i = 0; i < values.length; i += 1) {
-    out = out.replaceAll(`{${i}}`, String(values[i] ?? ""));
-  }
-  return out;
-}
 
 export interface TopicPillCopy {
   shortLabel: string;

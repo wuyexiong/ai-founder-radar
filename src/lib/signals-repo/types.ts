@@ -139,6 +139,7 @@ export interface NarrowD1SignalRow {
   locale_json?: string | null;
   en_title?: string | null;
   en_badge?: string | null;
+  en_biz?: string | null;
   translations_json?: string | null;
 }
 

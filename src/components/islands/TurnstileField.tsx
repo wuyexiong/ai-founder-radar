@@ -121,7 +121,16 @@ export function TurnstileField({
         size: "flexible",
         appearance: "interaction-only",
         callback: (tok) => callbackRef.current(tok),
-        "expired-callback": () => callbackRef.current(""),
+        "expired-callback": () => {
+          callbackRef.current("");
+          if (widgetIdRef.current && window.turnstile) {
+            try {
+              window.turnstile.reset(widgetIdRef.current);
+            } catch {
+              // ignore reset error
+            }
+          }
+        },
         "error-callback": () => {
           callbackRef.current("");
           errorCallbackRef.current?.();

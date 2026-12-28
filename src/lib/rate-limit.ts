@@ -153,6 +153,68 @@ export async function readBoundedJsonBody(
   }
 }
 
+export type BoundedTextPrefixResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: "TOO_LARGE" };
+
+/**
+ * Reads at most `maxBytes` of a form/text request body without `.clone().text()` buffering,
+ * immediately cancelling the remaining stream so large POST bodies cannot exhaust Worker `128 MB` RAM.
+ */
+export async function readBoundedTextPrefix(
+  request: Request,
+  maxBytes = 512,
+  maxContentLength = 4_096
+): Promise<BoundedTextPrefixResult> {
+  const rawContentLength = request.headers.get("content-length");
+  if (rawContentLength !== null) {
+    const declared = Number.parseInt(rawContentLength.trim(), 10);
+    if (Number.isFinite(declared) && declared > maxContentLength) {
+      await request.body?.cancel().catch(() => {});
+      return { ok: false, reason: "TOO_LARGE" };
+    }
+  }
+
+  if (!request.body) {
+    return { ok: true, text: "" };
+  }
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let totalObserved = 0;
+  let totalDecoded = 0;
+  let text = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      totalObserved += value.byteLength;
+      if (totalObserved > maxContentLength) {
+        return { ok: false, reason: "TOO_LARGE" };
+      }
+      if (totalDecoded < maxBytes) {
+        const remaining = maxBytes - totalDecoded;
+        const slice =
+          value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        totalDecoded += slice.byteLength;
+        text += decoder.decode(slice, { stream: totalDecoded < maxBytes });
+      }
+    }
+    text += decoder.decode();
+    return { ok: true, text };
+  } catch {
+    return { ok: true, text };
+  } finally {
+    await reader.cancel().catch(() => {});
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore if already released
+    }
+  }
+}
+
 export function cancelResponseBodyQuietly(
   response: Response | null | undefined,
   waitUntil?: (promise: Promise<unknown>) => void

@@ -189,6 +189,24 @@ export async function persistDailySyncResults(
       process.env.SKIP_DOSSIER_SYNC?.trim().toLowerCase() === "true" ||
       process.env.SKIP_DOSSIER_SYNC?.trim() === "1";
     if (!skipDossierSync && newlyDistilledDossierContexts.length > 0) {
+      const persistedIdBySourceUrl = new Map<string, string>();
+      try {
+        const urls = newlyDistilledDossierContexts.map((c) => c.item.sourceUrl);
+        for (let offset = 0; offset < urls.length; offset += 80) {
+          const slice = urls.slice(offset, offset + 80);
+          const ph = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+          const idRes = await d1.query<{ id: string; source_url: string }>(
+            `SELECT id, source_url FROM signal_items WHERE source_url IN (${ph})`,
+            slice
+          );
+          for (const row of idRes.results) {
+            persistedIdBySourceUrl.set(row.source_url, row.id);
+          }
+        }
+      } catch {
+        // Fall back to item.id when lookup fails
+      }
+
       const dossierCandidates = newlyDistilledDossierContexts
         .filter((c) => c.item.score >= 7.5)
         .sort((a, b) => b.item.score - a.item.score)
@@ -196,17 +214,23 @@ export async function persistDailySyncResults(
       const generatedDossiers: SignalDossierRecord[] = [];
       for (let i = 0; i < dossierCandidates.length; i++) {
         const ctxItem = dossierCandidates[i]!;
+        const effectiveSignalId =
+          persistedIdBySourceUrl.get(ctxItem.item.sourceUrl) ?? ctxItem.item.id;
+        const alignedItem =
+          effectiveSignalId === ctxItem.item.id
+            ? ctxItem.item
+            : { ...ctxItem.item, id: effectiveSignalId };
         try {
           const evidence = await fetchOfflineDossierEvidence({
-            sourcePlatform: ctxItem.item.sourcePlatform,
-            sourceUrl: ctxItem.item.sourceUrl,
-            productUrl: ctxItem.item.productUrl,
+            sourcePlatform: alignedItem.sourcePlatform,
+            sourceUrl: alignedItem.sourceUrl,
+            productUrl: alignedItem.productUrl,
           });
           const mergedRawSummary = [ctxItem.rawSummary, evidence.contextSnippet]
             .filter(Boolean)
             .join("\n");
           const { dossier, usedLlm } = await distillSignalDossier({
-            item: ctxItem.item,
+            item: alignedItem,
             rawSummary: mergedRawSummary || undefined,
             rawMetric: ctxItem.rawMetric,
             observedTechStack: evidence.observedTechStack,
@@ -219,7 +243,7 @@ export async function persistDailySyncResults(
           }
         } catch (err) {
           console.warn(
-            `  ⚠️ [深度研报] 生成失败已降级跳过 (${ctxItem.item.id}):`,
+            `  ⚠️ [深度研报] 生成失败已降级跳过 (${alignedItem.id}):`,
             formatSafeError(err)
           );
         }

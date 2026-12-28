@@ -122,6 +122,7 @@ export function SubmitProductForm({
     setBadgeUrl("");
     setContactEmail("");
     setHoneypot("");
+    setTurnstileFailed(false);
     setTurnstileToken("");
     setTurnstileResetNonce((n) => n + 1);
     setErrorMsg(null);
@@ -174,7 +175,7 @@ export function SubmitProductForm({
             tokenWaiterRef.current = null;
             resolve("");
           }
-        }, 3500);
+        }, 12_000);
         tokenWaiterRef.current = (tok: string) => {
           clearTimeout(timer);
           resolve(tok);
@@ -182,7 +183,7 @@ export function SubmitProductForm({
       });
     }
 
-    let shouldResetTurnstile = Boolean(effectiveToken);
+    let shouldResetTurnstile = Boolean(effectiveToken || turnstileFailed);
     try {
       const res = await fetch("/api/submissions", {
         method: "POST",
@@ -258,6 +259,7 @@ export function SubmitProductForm({
     } finally {
       setSubmitting(false);
       if (shouldResetTurnstile) {
+        setTurnstileFailed(false);
         setTurnstileToken("");
         setTurnstileResetNonce((n) => n + 1);
       }

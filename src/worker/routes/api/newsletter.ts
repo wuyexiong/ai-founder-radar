@@ -39,6 +39,7 @@ import {
   jsonBodyErrorResponse,
   NO_STORE_HEADERS,
   readBoundedJsonBody,
+  readBoundedTextPrefix,
   resolveClientIpIdentity,
   resolvePreferredRequestLocale,
   toRecordPayload,
@@ -91,22 +92,6 @@ export function registerNewsletterRoutes(app: Hono<HonoAppEnv>): void {
         : DEFAULT_LOCALE;
     const cadence = normalizeNewsletterCadence(payload.cadence, "daily");
 
-    const turnstileCheck = await verifyOptionalTurnstileToken({
-      payload,
-      headers: c.req.raw.headers,
-      clientIp: ip,
-      expectedAction: "newsletter_subscribe",
-      env: c.env,
-      requestUrl: c.req.url,
-    });
-    if (!turnstileCheck.ok) {
-      return c.json(
-        { ok: false, code: turnstileCheck.code },
-        turnstileCheck.status as 400 | 403 | 502,
-        NO_STORE_HEADERS
-      );
-    }
-
     const d1 = resolveD1Executor(c.env);
     if (!d1 || !hasD1Configured(c.env)) {
       return c.json(
@@ -128,7 +113,8 @@ export function registerNewsletterRoutes(app: Hono<HonoAppEnv>): void {
         },
       ];
 
-      // Persistent D1 sliding-window IP rate limit + daily confirm quota check collapsed into 1 batch RTT
+      // Check D1 sliding-window IP rate limit BEFORE Turnstile Siteverify so abusive bursts
+      // cannot burn Worker subrequests and rate-limited users do not waste single-use tokens.
       let ipLimitStmtIdx = -1;
       if (ipHash) {
         const windowStartIso = new Date(
@@ -166,6 +152,22 @@ export function registerNewsletterRoutes(app: Hono<HonoAppEnv>): void {
         return c.json(
           { ok: false, code: "RATE_LIMITED" },
           429,
+          NO_STORE_HEADERS
+        );
+      }
+
+      const turnstileCheck = await verifyOptionalTurnstileToken({
+        payload,
+        headers: c.req.raw.headers,
+        clientIp: ip,
+        expectedAction: "newsletter_subscribe",
+        env: c.env,
+        requestUrl: c.req.url,
+      });
+      if (!turnstileCheck.ok) {
+        return c.json(
+          { ok: false, code: turnstileCheck.code },
+          turnstileCheck.status as 400 | 403 | 502,
           NO_STORE_HEADERS
         );
       }
@@ -269,10 +271,15 @@ export function registerNewsletterRoutes(app: Hono<HonoAppEnv>): void {
     const contentType = (c.req.header("content-type") ?? "").toLowerCase();
     let wantsHtml = accept.includes("text/html");
     if (contentType.includes("application/x-www-form-urlencoded")) {
-      const formText = (await c.req.raw.clone().text().catch(() => "")).slice(
-        0,
-        256
-      );
+      const prefixRes = await readBoundedTextPrefix(c.req.raw, 256, 4_096);
+      if (!prefixRes.ok) {
+        return c.json(
+          { ok: false, code: "PAYLOAD_TOO_LARGE" },
+          413,
+          NO_STORE_HEADERS
+        );
+      }
+      const formText = prefixRes.text;
       if (/List-Unsubscribe=One-Click/i.test(formText)) {
         wantsHtml = false;
       } else if (/(?:^|&)ui=1(?:&|$)/.test(formText)) {

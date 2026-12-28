@@ -209,14 +209,14 @@ function buildSyncTooltip(
 
   switch (locale) {
     case "zh":
-      return `信源最后更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（北京时间 ${bjtTime}）自动扫描 10 大海外一手信源`;
+      return `信源最后更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（北京时间 ${bjtTime}）自动扫描 14 路海外一手商业信源`;
     case "zh-TW":
-      return `信源最後更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（台北時間 ${bjtTime}）自動掃描 10 大海外一手信源`;
+      return `信源最後更新：${formattedFullTime} · 每日美西 23:30 ${ptZone}（台北時間 ${bjtTime}）自動掃描 14 路海外一手商業信源`;
     case "ja":
-      return `ソース最終更新：${formattedFullTime} · 毎日 23:30 ${ptZone}（日本時間 ${jstTime}）に10の一次情報源を自動スキャン`;
+      return `ソース最終更新：${formattedFullTime} · 毎日 23:30 ${ptZone}（日本時間 ${jstTime}）に14の一次情報チャネルを自動スキャン`;
     case "en":
     default:
-      return `Sources last updated: ${formattedFullTime} · Auto-scans 10 primary sources daily at 23:30 ${ptZone} (${utcTime})`;
+      return `Sources last updated: ${formattedFullTime} · Auto-scans 14 primary signal channels daily at 23:30 ${ptZone} (${utcTime})`;
   }
 }
 

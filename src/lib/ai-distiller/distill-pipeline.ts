@@ -60,15 +60,26 @@ export async function distillRawItem(
       (distilled.zh?.title || distilled.en?.title || distilled.ja?.title)
   );
 
+  const safeRawTitle = raw.title.replace(/\u0000/g, "");
+  const safeRawUrl = raw.url.replace(/\u0000/g, "");
+  const isUnitPriceMarketplace =
+    raw.sourcePlatform === "github" ||
+    raw.sourcePlatform === "shopifyapps" ||
+    raw.sourcePlatform === "apify";
+
   const isPain =
-    /(?:SomebodyMakeThis|shopify|smallbusiness|Bookkeeping|痛点|Ask HN)/i.test(
+    raw.sourcePlatform !== "shopifyapps" &&
+    /(?:SomebodyMakeThis|r\/shopify|\bshopify\b|smallbusiness|Bookkeeping|痛点|Ask HN)/i.test(
       raw.sourceSublabel
     );
   const isRevenue =
-    raw.sourcePlatform === "acquire" ||
-    /\b(mrr|arr|ttm|revenue|profit|grossing)\b|\$[\d,.]+\s*[kKmMbB]\b|(?:净利|年收|月收|月入|年入)/i.test(
-      `${raw.title} ${raw.summary} ${raw.rawMetric}`
-    );
+    !isUnitPriceMarketplace &&
+    (raw.sourcePlatform === "acquire" ||
+      raw.sourcePlatform === "empireflippers" ||
+      raw.sourcePlatform === "microns" ||
+      /\b(mrr|arr|ttm|revenue|profit|grossing)\b|\$[\d,.]+\s*[kKmMbB]\b|(?:净利|年收|月收|月入|年入)/i.test(
+        `${safeRawTitle} ${raw.summary} ${raw.rawMetric}`
+      ));
 
   const validCategories: SignalCategory[] = [
     "launch",
@@ -78,7 +89,7 @@ export async function distillRawItem(
   ];
 
   const rawCategory = String(distilled?.category ?? "").trim();
-  const normalizedCategory: SignalCategory = validCategories.includes(
+  const candidateCategory: SignalCategory = validCategories.includes(
     rawCategory as SignalCategory
   )
     ? (rawCategory as SignalCategory)
@@ -87,6 +98,14 @@ export async function distillRawItem(
       : isPain
         ? "pain_point"
         : "launch";
+  const normalizedCategory: SignalCategory =
+    candidateCategory === "revenue" &&
+    isUnitPriceMarketplace &&
+    !/\b(?:mrr|arr|ttm\s+rev(?:enue)?)\b|(?:月入|月收|年收)\s*[:：]?\s*\$/i.test(
+      `${safeRawTitle} ${raw.summary} ${raw.rawMetric}`
+    )
+      ? "launch"
+      : candidateCategory;
 
   const ghStats = resolveGitHubStats(raw);
   const lockedGhBadges = ghStats ? formatGitHubDualBadges(ghStats) : null;
@@ -188,7 +207,7 @@ export async function distillRawItem(
     : new Date().toISOString();
 
   const urlHash = createHash("sha256")
-    .update(raw.url)
+    .update(safeRawUrl)
     .digest("hex")
     .slice(0, 12);
 
@@ -197,7 +216,7 @@ export async function distillRawItem(
     : zhBlock.metricsBadge || sharedBadge;
   const resolvedLinks = resolveSignalLinks({
     sourcePlatform: raw.sourcePlatform,
-    sourceUrl: raw.url,
+    sourceUrl: safeRawUrl,
     meta: raw.launchMeta,
   });
   const ageBadge = formatSignalAgeBadge({
@@ -217,7 +236,7 @@ export async function distillRawItem(
       dateKey,
       title: zhBlock.title,
       titleZh: zhBlock.title,
-      titleOrig: raw.title,
+      titleOrig: safeRawTitle,
       category: normalizedCategory,
       whatItIs: zhBlock.whatItIs,
       businessSignal: zhBlock.businessSignal,
@@ -230,7 +249,7 @@ export async function distillRawItem(
       isTopPick: usedLlm && normalizedScore >= 8.5,
       sourcePlatform: raw.sourcePlatform,
       sourceSublabel: raw.sourceSublabel,
-      sourceUrl: raw.url,
+      sourceUrl: safeRawUrl,
       ...(resolvedLinks.productUrl
         ? { productUrl: resolvedLinks.productUrl }
         : {}),
@@ -297,7 +316,26 @@ export async function translateExistingSignalRow(
   }>(BACKFILL_TRANSLATE_PROMPT, userPrompt, callIndex);
 
   const fallbackTag = `#${row.sourcePlatform}`;
-  const enFallback: LocalizedSignalFields = {
+  const backfillCjkRe =
+    /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]/;
+  const isCleanEnField = (val: string | undefined): val is string =>
+    Boolean(val && val.trim().length > 0 && !backfillCjkRe.test(val));
+
+  const safeEnBadgeFallback = !backfillCjkRe.test(row.metricsBadge)
+    ? row.metricsBadge
+    : "Verified Signal";
+  const safeEnTagsFallback = (row.tags ?? []).filter(
+    (t) => Boolean(t) && !backfillCjkRe.test(t)
+  );
+  const enSafeFallback: LocalizedSignalFields = {
+    title: !backfillCjkRe.test(row.titleOrig) ? row.titleOrig : fallbackTag,
+    whatItIs: "",
+    businessSignal: "",
+    indieTakeaway: "",
+    metricsBadge: safeEnBadgeFallback,
+    tags: safeEnTagsFallback.length > 0 ? safeEnTagsFallback : [fallbackTag],
+  };
+  const jaFallback: LocalizedSignalFields = {
     title: row.titleOrig || row.titleZh,
     whatItIs: row.whatItIs,
     businessSignal: row.businessSignal,
@@ -306,8 +344,18 @@ export async function translateExistingSignalRow(
     tags: row.tags,
   };
 
-  const hasValidEn = Boolean(parsed?.en?.title?.trim());
-  const hasValidJa = Boolean(parsed?.ja?.title?.trim());
+  // Require all 4 narrative fields to be non-empty and CJK-free before persisting `en`
+  // so partial LLM responses never lock raw Chinese fallback text into `translations_json.en`.
+  const hasValidEn =
+    isCleanEnField(parsed?.en?.title) &&
+    isCleanEnField(parsed?.en?.whatItIs) &&
+    isCleanEnField(parsed?.en?.businessSignal) &&
+    isCleanEnField(parsed?.en?.indieTakeaway);
+  const hasValidJa =
+    Boolean(parsed?.ja?.title?.trim()) &&
+    Boolean(parsed?.ja?.whatItIs?.trim()) &&
+    Boolean(parsed?.ja?.businessSignal?.trim()) &&
+    Boolean(parsed?.ja?.indieTakeaway?.trim());
 
   // 若 LLM 回填失败，绝不把中文原文写死进 en/ja 字段，避免永久污染且跳过后续重试
   if (!hasValidEn && !hasValidJa) {
@@ -334,10 +382,23 @@ export async function translateExistingSignalRow(
   }
 
   const nextEn = hasValidEn
-    ? normalizeLocaleBlock(parsed?.en, enFallback, fallbackTag)
+    ? (() => {
+        const cleanEn: Partial<LocalizedSignalFields> = {
+          ...parsed?.en,
+          metricsBadge: isCleanEnField(parsed?.en?.metricsBadge)
+            ? parsed?.en?.metricsBadge
+            : safeEnBadgeFallback,
+          tags: Array.isArray(parsed?.en?.tags)
+            ? parsed.en.tags.filter(
+                (t) => typeof t === "string" && !backfillCjkRe.test(t)
+              )
+            : enSafeFallback.tags,
+        };
+        return normalizeLocaleBlock(cleanEn, enSafeFallback, fallbackTag);
+      })()
     : existing.en;
   const nextJa = hasValidJa
-    ? normalizeLocaleBlock(parsed?.ja, enFallback, fallbackTag)
+    ? normalizeLocaleBlock(parsed?.ja, jaFallback, fallbackTag)
     : existing.ja;
 
   if (lockedGhRowBadges) {

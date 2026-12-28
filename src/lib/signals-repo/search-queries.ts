@@ -11,8 +11,13 @@ import {
   isValidSignalCategory,
   mapNarrowD1RowToRawRecord,
   resolveLocalizedSignal,
+  stampSubThresholdDossiers,
 } from "./row-mappers";
-import { getEffectiveD1, isD1Ready } from "./runtime-cache";
+import {
+  getEffectiveD1,
+  isD1Ready,
+  readCachedCorpusSnapshotSync,
+} from "./runtime-cache";
 import {
   type NarrowD1SignalRow,
   type RepoQueryContext,
@@ -145,11 +150,18 @@ export async function searchSignalsCorpus(
         }
       }
 
-      const items = sqlRes.results.map((row) =>
-        resolveLocalizedSignal(
-          mapNarrowD1RowToRawRecord(row, params.locale),
-          params.locale
-        )
+      const cachedMeta =
+        ctx?.corpusSnapshot !== undefined
+          ? ctx.corpusSnapshot
+          : readCachedCorpusSnapshotSync(ctx);
+      const rawRecords = stampSubThresholdDossiers(
+        sqlRes.results.map((row) =>
+          mapNarrowD1RowToRawRecord(row, params.locale)
+        ),
+        cachedMeta?.subThresholdDossierIds
+      );
+      const items = rawRecords.map((rec) =>
+        resolveLocalizedSignal(rec, params.locale)
       );
 
       return {

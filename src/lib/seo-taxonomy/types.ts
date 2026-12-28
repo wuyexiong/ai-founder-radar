@@ -34,6 +34,13 @@ export const SOURCE_PLATFORMS: readonly SourcePlatform[] = [
   "appstore",
 ] as const;
 
+export function isValidSourcePlatform(
+  value: string | undefined | null
+): value is SourcePlatform {
+  if (!value) return false;
+  return (SOURCE_PLATFORMS as readonly string[]).includes(value);
+}
+
 export interface LocalizedHubCopy {
   label: string;
   shortLabel: string;

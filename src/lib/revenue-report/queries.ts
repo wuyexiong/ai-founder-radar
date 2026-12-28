@@ -109,6 +109,24 @@ export async function resolveWeeklyRevenueReportPayload(
       if (topic.topSignalId) signalIds.push(topic.topSignalId);
     }
 
+    // Also include any listing-only M&A deals within `[startDate, endDate]` so SSR `[week]`
+    // and SSG `/reports/weekly-revenue` compute identical M&A valuation multiples.
+    if (stored.startDate && stored.endDate) {
+      const weekRevIdsRes = await d1.query<{ id: string }>(
+        `SELECT id
+         FROM signal_items
+         WHERE (category = 'revenue' OR metric_type = 'revenue')
+           AND date_key >= ?1
+           AND date_key <= ?2
+         ORDER BY date_key DESC, score DESC
+         LIMIT 120`,
+        [stored.startDate, stored.endDate]
+      );
+      for (const r of weekRevIdsRes.results) {
+        if (r.id) signalIds.push(String(r.id));
+      }
+    }
+
     const signalsById = await fetchNarrowRawSignalsByIds(signalIds, locale, ctx);
     const hydrated = hydrateWeeklyRevenueReport({
       report: stored,

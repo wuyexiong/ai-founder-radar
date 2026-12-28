@@ -26,7 +26,13 @@ export function SignalDecisionTools({
   const [unitPrice, setUnitPrice] = useState<number>(
     calculatorSeed.unitPriceUsd
   );
+  const [priceDraft, setPriceDraft] = useState<string>(
+    String(calculatorSeed.unitPriceUsd)
+  );
   const [convPct, setConvPct] = useState<number>(calculatorSeed.conversionPct);
+  const [convDraft, setConvDraft] = useState<string>(
+    String(calculatorSeed.conversionPct)
+  );
   const inputDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -47,7 +53,10 @@ export function SignalDecisionTools({
     }, 700);
   };
 
-  const safePrice = Math.max(1, Number.isFinite(unitPrice) ? unitPrice : 19);
+  const safePrice = Math.min(
+    9999,
+    Math.max(1, Number.isFinite(unitPrice) ? unitPrice : 19)
+  );
   const safeTarget = Math.max(
     100,
     Number.isFinite(targetMrr) ? targetMrr : 3000
@@ -115,13 +124,19 @@ export function SignalDecisionTools({
             min={1}
             max={9999}
             step={1}
-            value={unitPrice}
+            value={priceDraft}
             onInput={(e) => {
-              const v = Number(e.currentTarget.value);
-              if (Number.isFinite(v) && v > 0) {
-                setUnitPrice(v);
-                scheduleInputTrack("unit_price", v);
+              const raw = e.currentTarget.value;
+              setPriceDraft(raw);
+              const v = Number(raw);
+              if (raw.trim() !== "" && Number.isFinite(v) && v > 0) {
+                const clamped = Math.min(9999, v);
+                setUnitPrice(clamped);
+                scheduleInputTrack("unit_price", clamped);
               }
+            }}
+            onBlur={() => {
+              setPriceDraft(String(safePrice));
             }}
             className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 font-mono text-xs text-slate-900 tabular-nums focus:border-slate-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
@@ -135,13 +150,19 @@ export function SignalDecisionTools({
             min={0.1}
             max={50}
             step={0.5}
-            value={convPct}
+            value={convDraft}
             onInput={(e) => {
-              const v = Number(e.currentTarget.value);
-              if (Number.isFinite(v) && v > 0) {
-                setConvPct(v);
-                scheduleInputTrack("conversion_pct", v);
+              const raw = e.currentTarget.value;
+              setConvDraft(raw);
+              const v = Number(raw);
+              if (raw.trim() !== "" && Number.isFinite(v) && v > 0) {
+                const clamped = Math.min(50, Math.max(0.1, v));
+                setConvPct(clamped);
+                scheduleInputTrack("conversion_pct", clamped);
               }
+            }}
+            onBlur={() => {
+              setConvDraft(String(safeConv));
             }}
             className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 font-mono text-xs text-slate-900 tabular-nums focus:border-slate-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />

@@ -93,13 +93,21 @@ export function NewsletterCard({
             tokenWaiterRef.current = null;
             resolve("");
           }
-        }, 3500);
+        }, 12_000);
         tokenWaiterRef.current = (tok: string) => {
           clearTimeout(timer);
           resolve(tok);
         };
       });
     }
+
+    const resetConsumedTurnstile = () => {
+      setTurnstileFailed(false);
+      if (effectiveToken) {
+        setTurnstileToken("");
+        setTurnstileResetNonce((n) => n + 1);
+      }
+    };
 
     try {
       const res = await fetch("/api/newsletter/subscribe", {
@@ -137,6 +145,7 @@ export function NewsletterCard({
           result: nextStatus,
         });
       } else if (res.status === 429 || data?.code === "RATE_LIMITED") {
+        resetConsumedTurnstile();
         setStatus("rate_limited");
         trackRadarEvent("newsletter_submit", {
           locale,
@@ -145,8 +154,10 @@ export function NewsletterCard({
           result: "rate_limited",
         });
       } else if (data?.code === "DB_NOT_CONFIGURED") {
+        resetConsumedTurnstile();
         setStatus("local_demo");
       } else {
+        setTurnstileFailed(false);
         setTurnstileToken("");
         setTurnstileResetNonce((n) => n + 1);
         setStatus("error");
@@ -158,6 +169,7 @@ export function NewsletterCard({
         });
       }
     } catch {
+      setTurnstileFailed(false);
       setTurnstileToken("");
       setTurnstileResetNonce((n) => n + 1);
       setStatus("error");

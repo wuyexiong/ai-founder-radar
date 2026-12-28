@@ -962,8 +962,8 @@ describe("Code Review Remediations — Full 22-Finding Regression Suite", () => 
       )
     );
     assert.equal(headersText.includes("/reports/weekly-revenue/*.md"), false);
-    assert.equal(getAboutDocCopy("en").sources.length, 10);
-    assert.equal(getAboutDocCopy("zh").sources.length, 10);
+    assert.equal(getAboutDocCopy("en").sources.length, 13);
+    assert.equal(getAboutDocCopy("zh").sources.length, 13);
     assert.ok(
       JSON.stringify(getPrivacyDocCopy("en")).includes("localStorage: afr-theme)")
     );

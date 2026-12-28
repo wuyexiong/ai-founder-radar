@@ -298,8 +298,18 @@ export function resolveSignalOriginInfo(
     ? neutralizeBareDomainsForX(productHost)
     : null;
 
+  // On `/en`, `trimSignalItemForClient` omits `titleOrig` when identical to `title`;
+  // fall back to sanitized `item.title` so English App Store & separator patterns still extract `subjectName`.
+  const effectiveOrigForName =
+    cleanOrigTitle ??
+    (locale === "en" && item.title
+      ? stripShareIcons(item.title.replace(/https?:\/\/\S+/gi, "")).trim() ||
+        null
+      : null);
+
   const subjectName =
-    repoSlug ?? extractExplicitProductName(item, cleanOrigTitle, discussionUrl);
+    repoSlug ??
+    extractExplicitProductName(item, effectiveOrigForName, discussionUrl);
   const safeSubjectName = subjectName
     ? neutralizeBareDomainsForX(subjectName)
     : null;

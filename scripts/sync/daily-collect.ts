@@ -85,8 +85,16 @@ export async function collectDailyCandidates(params: {
       const thirtyDaysAgoDateKey = getShanghaiDateKey(
         new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
       );
-      const [recentUrlRes, olderAppStoreRes, todayRowsRes, todayStatRow] =
-        await Promise.all([
+      const seventyFiveDaysAgoDateKey = getShanghaiDateKey(
+        new Date(Date.now() - 75 * 24 * 60 * 60 * 1000)
+      );
+      const [
+        recentUrlRes,
+        olderAppStoreRes,
+        todayRowsRes,
+        todayStatRow,
+        olderStickyCatalogRes,
+      ] = await Promise.all([
           d1.query<{
             id: string;
             date_key: string;
@@ -135,9 +143,47 @@ export async function collectDailyCandidates(params: {
             `SELECT * FROM daily_stats WHERE date_key = ?1 LIMIT 1`,
             [today]
           ),
+          // Pre-exclude non-milestone sticky catalogs (`apify`, `shopifyapps`, `indiehackers`, `github`)
+          // plus 31..75d unsold M&A catalog cards (`microns`, `empireflippers`) before collection so
+          // evergreen page-1 items never consume `limit` and suppress page-2+ deep pagination on Day 31+.
+          d1
+            .query<{
+              date_key: string;
+              source_platform: string;
+              source_url: string;
+            }>(
+              `SELECT date_key, source_platform, source_url
+               FROM signal_items
+               WHERE source_platform IN ('apify', 'shopifyapps', 'indiehackers', 'github', 'microns', 'empireflippers')
+                 AND date_key <= ?1
+               ORDER BY date_key DESC
+               LIMIT 1200`,
+              [thirtyDaysAgoDateKey]
+            )
+            .catch(() => ({
+              results: [] as Array<{
+                date_key: string;
+                source_platform: string;
+                source_url: string;
+              }>,
+            })),
         ]);
 
       existingTodayStat = todayStatRow ?? undefined;
+
+      for (const row of olderStickyCatalogRes.results) {
+        if (row.date_key === today) continue;
+        const plat = row.source_platform as SourcePlatform;
+        const isEligibleForMilestone = MILESTONE_ELIGIBLE_PLATFORMS.has(plat);
+        if (
+          !isEligibleForMilestone ||
+          row.date_key > seventyFiveDaysAgoDateKey
+        ) {
+          historicalUrls.add(row.source_url);
+          const canon = canonicalizeUrl(row.source_url);
+          if (canon) historicalUrls.add(canon);
+        }
+      }
 
       for (const row of recentUrlRes.results) {
         if (row.date_key !== today) {

@@ -232,12 +232,31 @@ export async function syncCompletedWeeklyRevenueReports(
   const generatedWeeks: string[] = [];
   const upgradedWeeks: string[] = [];
   let previousWeekSummary: {
+    endDate: string;
     totalRevenueSignals: number;
     disclosedUsdCount: number;
   } | null = null;
   let processedInThisRun = 0;
 
+  const isAdjacentIsoWeek = (prevEndDate: string, currStartDate: string): boolean => {
+    const prevMs = Date.parse(`${prevEndDate}T00:00:00Z`);
+    const currMs = Date.parse(`${currStartDate}T00:00:00Z`);
+    return (
+      Number.isFinite(prevMs) &&
+      Number.isFinite(currMs) &&
+      Math.round((currMs - prevMs) / 86_400_000) === 1
+    );
+  };
+
   for (const w of completedWeeks) {
+    const adjacentPrevSummary =
+      previousWeekSummary &&
+      isAdjacentIsoWeek(previousWeekSummary.endDate, w.info.startDate)
+        ? {
+            totalRevenueSignals: previousWeekSummary.totalRevenueSignals,
+            disclosedUsdCount: previousWeekSummary.disclosedUsdCount,
+          }
+        : null;
     const existing = existingMap.get(w.info.weekKey);
     const shouldGenerate =
       !existing ||
@@ -248,9 +267,12 @@ export async function syncCompletedWeeklyRevenueReports(
     if (!shouldGenerate || processedInThisRun >= maxWeeksPerRun) {
       if (existing) {
         previousWeekSummary = {
+          endDate: w.info.endDate,
           totalRevenueSignals: Number(existing.total_revenue_signals ?? 0),
           disclosedUsdCount: Number(existing.disclosed_usd_count ?? 0),
         };
+      } else {
+        previousWeekSummary = null;
       }
       continue;
     }
@@ -276,7 +298,7 @@ export async function syncCompletedWeeklyRevenueReports(
       weekInfo: w.info,
       records,
       activeDays: w.activeDays,
-      previousWeekSummary,
+      previousWeekSummary: adjacentPrevSummary,
     });
 
     const signalsById: Record<string, RawSignalRecord> = {};
@@ -320,6 +342,7 @@ export async function syncCompletedWeeklyRevenueReports(
       editorialResult.editorialSource === "fallback"
     ) {
       previousWeekSummary = {
+        endDate: w.info.endDate,
         totalRevenueSignals: reportData.summary.totalRevenueSignals,
         disclosedUsdCount: reportData.summary.disclosedUsdCount,
       };
@@ -377,6 +400,7 @@ export async function syncCompletedWeeklyRevenueReports(
     }
     processedInThisRun += 1;
     previousWeekSummary = {
+      endDate: w.info.endDate,
       totalRevenueSignals: reportData.summary.totalRevenueSignals,
       disclosedUsdCount: reportData.summary.disclosedUsdCount,
     };

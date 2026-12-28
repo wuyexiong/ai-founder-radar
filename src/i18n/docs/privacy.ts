@@ -115,7 +115,7 @@ export const PRIVACY_DOCS: Record<Locale, PrivacyDocCopy> = {
         ],
       },
     ],
-    aboutCta: "← 查看 10 大信源与评分算法标准",
+    aboutCta: "← 查看 13 大信源与评分算法标准",
     exploreCta: "浏览今日最新商业信号 →",
   },
   "zh-TW": {
@@ -173,7 +173,7 @@ export const PRIVACY_DOCS: Record<Locale, PrivacyDocCopy> = {
         ],
       },
     ],
-    aboutCta: "← 檢視 10 大來源與評分演算法標準",
+    aboutCta: "← 檢視 13 大來源與評分演算法標準",
     exploreCta: "瀏覽今日最新商業信號 →",
   },
   ja: {
@@ -231,7 +231,7 @@ export const PRIVACY_DOCS: Record<Locale, PrivacyDocCopy> = {
         ],
       },
     ],
-    aboutCta: "← 10の一次情報ソースと採点基準を見る",
+    aboutCta: "← 13の一次情報ソースと採点基準を見る",
     exploreCta: "本日の最新シグナルを見る →",
   },
 };

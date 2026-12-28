@@ -20,7 +20,10 @@ export const FOLO_FEED_IDS: Record<Locale, string> = {
 
 export function escapeXml(raw: string): string {
   return raw
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+    .replace(
+      /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+      ""
+    )
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

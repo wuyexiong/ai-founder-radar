@@ -121,10 +121,19 @@ export function buildSignalDetailJsonLd({
       item: primaryTopicUrl,
     });
   }
+  const safeHeadline =
+    locale === "en" && EN_CJK_GUARD_RE.test(item.title)
+      ? `${getSourceCopy(item.sourcePlatform, "en").label} Commercial Signal (${item.dateKey})`
+      : item.title;
+  const safeWhatItIs =
+    locale === "en" && EN_CJK_GUARD_RE.test(item.whatItIs)
+      ? articleDescription
+      : item.whatItIs;
+
   breadcrumbItems.push({
     "@type": "ListItem",
     position: breadcrumbItems.length + 1,
-    name: item.title,
+    name: safeHeadline,
     item: pageUrl,
   });
 
@@ -185,10 +194,7 @@ export function buildSignalDetailJsonLd({
         "@id": `${pageUrl}#article`,
         url: pageUrl,
         mainEntityOfPage: pageUrl,
-        headline:
-          locale === "en" && EN_CJK_GUARD_RE.test(item.title)
-            ? `${getSourceCopy(item.sourcePlatform, "en").label} Commercial Signal (${item.dateKey})`
-            : item.title,
+        headline: safeHeadline,
         description: articleDescription,
         image: ogImageUrl,
         datePublished: publishedIso,
@@ -227,10 +233,7 @@ export function buildSignalDetailJsonLd({
               "@type": "SoftwareApplication",
               "@id": `${pageUrl}#software`,
               name: entityName,
-              description:
-                locale === "en" && EN_CJK_GUARD_RE.test(item.whatItIs)
-                  ? articleDescription
-                  : item.whatItIs,
+              description: safeWhatItIs,
               applicationCategory: appCategory,
               operatingSystem,
               ...(safeProductUrl !== "#" ? { url: safeProductUrl } : {}),
@@ -250,7 +253,7 @@ export function buildSignalDetailJsonLd({
               "@type": "Thing",
               "@id": `${pageUrl}#subject`,
               name: entityName,
-              description: item.whatItIs,
+              description: safeWhatItIs,
             },
         ...(mentionNodes.length > 0 ? { mentions: mentionNodes } : {}),
         ...(citationUrls.length > 0 ? { citation: citationUrls } : {}),

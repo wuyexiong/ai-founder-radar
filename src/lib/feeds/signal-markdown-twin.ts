@@ -14,6 +14,7 @@ import {
 } from "@/lib/signal-intel";
 import type { SignalDetailPayload } from "@/lib/signals-repo";
 import { buildSignalSeoSlug, toSafeHttpUrl } from "@/lib/utils";
+import { sanitizeLocaleGeoText } from "./shared";
 
 export function buildSignalMarkdownTwin(params: {
   siteUrl: string;
@@ -53,8 +54,13 @@ export function buildSignalMarkdownTwin(params: {
   const validTopics = (item.topics ?? []).filter((t): t is TopicSlug =>
     isValidTopicSlug(t)
   );
-  const primaryTopicLabel = validTopics[0]
-    ? getTopicCopy(validTopics[0], locale).label
+  const resolvedPrimaryTopic =
+    params.payload.primaryTopicSlug &&
+    isValidTopicSlug(params.payload.primaryTopicSlug)
+      ? params.payload.primaryTopicSlug
+      : validTopics[0];
+  const primaryTopicLabel = resolvedPrimaryTopic
+    ? getTopicCopy(resolvedPrimaryTopic, locale).label
     : getSourceCopy(item.sourcePlatform, locale).shortLabel;
 
   const headings =
@@ -210,18 +216,19 @@ export function buildSignalMarkdownTwin(params: {
               relatedSection: "## Related Commercial Signals",
             };
 
-  const badgePrefix = item.metricsBadge.trim()
-    ? `[${item.metricsBadge.trim()}] `
-    : "";
+  const cleanGeo = (val: string) => sanitizeLocaleGeoText(val, locale);
+  const cleanBadge = cleanGeo(item.metricsBadge.trim());
+  const badgePrefix = cleanBadge ? `[${cleanBadge}] ` : "";
   const updatedBit =
     dossier.source === "llm" && dossier.updatedAt
       ? ` | ${headings.updatedLabel}: ${dossier.updatedAt.slice(0, 10)}`
       : "";
-  const escapePipe = (val: string) => val.replace(/\|/g, "\\|");
+  const escapePipe = (val: string) =>
+    cleanGeo(val).replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
   const peerRows = [item, ...relatedItems.slice(0, 4)];
 
   const lines: string[] = [
-    `# ${badgePrefix}${item.title}`,
+    `# ${badgePrefix}${cleanGeo(item.title) || item.id}`,
     "",
     `> **AI Founder Radar** | ${headings.canonicalLabel}: ${canonicalUrl} | ${headings.archiveLabel}: [${item.dateKey}](${dailyUrl}) | ${headings.scoreLabel}: **${item.score.toFixed(1)}/10** (${headings.topPct(benchmark.topPercentile)}) | ${headings.mvpLabel}: **${dossier.metrics.mvpWeeks}**${updatedBit}`,
     "",
@@ -234,9 +241,9 @@ export function buildSignalMarkdownTwin(params: {
     ),
     "",
     headings.lensSection,
-    `- **${lens.whatItIs}**: ${item.whatItIs}`,
-    `- **${lens.monetization}**: ${item.businessSignal}`,
-    `- **${lens.playbook}**: ${item.indieTakeaway}`,
+    `- **${lens.whatItIs}**: ${cleanGeo(item.whatItIs)}`,
+    `- **${lens.monetization}**: ${cleanGeo(item.businessSignal)}`,
+    `- **${lens.playbook}**: ${cleanGeo(item.indieTakeaway)}`,
     ...(safeProduct !== "#"
       ? [`- **${headings.productUrlLabel}**: ${safeProduct}`]
       : []),

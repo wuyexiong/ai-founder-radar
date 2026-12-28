@@ -145,10 +145,59 @@ export function normalizeSignalWriteMetadata(record: D1SignalWriteRecord): {
  * - Syncs `signal_fts` strictly by O(1) integer `rowid` (`WHERE rowid = (SELECT rowid ...)`),
  *   preventing full-table scans on `UNINDEXED` `signal_id` and `SQLITE_CORRUPT_VTAB`.
  */
+function stripNul(val: string | null | undefined): string {
+  return typeof val === "string" ? val.replace(/\u0000/g, "") : "";
+}
+
+function stripNulDeep<T>(value: T): T {
+  if (typeof value === "string") {
+    return (value.includes("\u0000") ? value.replace(/\u0000/g, "") : value) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripNulDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[stripNul(k)] = stripNulDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export function buildSignalUpsertStatements(
-  record: D1SignalWriteRecord,
+  rawRecord: D1SignalWriteRecord,
   conflictTarget: "id" | "source_url" = "source_url"
 ): D1StatementSpec[] {
+  const record: D1SignalWriteRecord = {
+    ...rawRecord,
+    id: stripNul(rawRecord.id),
+    dateKey: stripNul(rawRecord.dateKey),
+    titleZh: stripNul(rawRecord.titleZh),
+    titleOrig: stripNul(rawRecord.titleOrig),
+    category: stripNul(String(rawRecord.category)),
+    whatItIs: stripNul(rawRecord.whatItIs),
+    businessSignal: stripNul(rawRecord.businessSignal),
+    indieTakeaway: stripNul(rawRecord.indieTakeaway),
+    metricsBadge: stripNul(rawRecord.metricsBadge),
+    metricType: stripNul(String(rawRecord.metricType)),
+    tags: Array.isArray(rawRecord.tags)
+      ? rawRecord.tags.map((t) => stripNul(String(t)))
+      : [],
+    ...(rawRecord.topics
+      ? { topics: rawRecord.topics.map((t) => stripNul(String(t))) }
+      : {}),
+    ...(rawRecord.seoSlug !== undefined
+      ? { seoSlug: stripNul(rawRecord.seoSlug) }
+      : {}),
+    ...(rawRecord.translations
+      ? { translations: stripNulDeep(rawRecord.translations) }
+      : {}),
+    sourcePlatform: stripNul(String(rawRecord.sourcePlatform)),
+    sourceSublabel: stripNul(rawRecord.sourceSublabel),
+    sourceUrl: stripNul(rawRecord.sourceUrl),
+  };
   const meta = normalizeSignalWriteMetadata(record);
   const fts = buildSignalFtsColumns({
     titleZh: record.titleZh,
@@ -568,7 +617,9 @@ export async function refreshCorpusRuntimeSnapshot(
       `SELECT s.id, s.date_key, s.score
        FROM signal_dossiers d
        CROSS JOIN signal_items s ON s.id = d.signal_id
-       WHERE s.score < 8.0 AND s.seo_slug != ''`
+       WHERE s.score < 8.0 AND s.seo_slug != ''
+       ORDER BY d.updated_at DESC
+       LIMIT 1000`
     );
     if (sub8DossierRes.results.length > 0) {
       for (const row of sub8DossierRes.results) {

@@ -494,14 +494,16 @@ export function formatSavedSignalsMarkdown(
       );
     }
 
+    const encodeMdHref = (u: string) =>
+      u.replace(/\(/g, "%28").replace(/\)/g, "%29");
     const linkParts: string[] = [];
     if (safePostUrl !== "#") {
       linkParts.push(
-        `[${escapeMarkdownLinkText(copy.sourcePostLinkLabel)}](${safePostUrl})`
+        `[${escapeMarkdownLinkText(copy.sourcePostLinkLabel)}](${encodeMdHref(safePostUrl)})`
       );
     }
     linkParts.push(
-      `[${escapeMarkdownLinkText(copy.permalinkLabel)}](${permalink})`
+      `[${escapeMarkdownLinkText(copy.permalinkLabel)}](${encodeMdHref(permalink)})`
     );
     lines.push(`- 🔗 ${linkParts.join(" · ")}`);
     lines.push("", "---", "");

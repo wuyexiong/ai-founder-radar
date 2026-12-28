@@ -1,11 +1,12 @@
 import {
   fetchWithTimeout,
-  isSafePublicHttpUrl,
+  isSafeResolvedPublicHttpUrl,
   readHtmlSnippetLimited,
 } from "./http-ssrf";
 
 export function decodeXmlEntities(str: string): string {
   return str
+    .replace(/\u0000/g, "")
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/<[^>]+>/g, " ")
     .replace(/&amp;/g, "&")
@@ -22,6 +23,7 @@ export function decodeXmlEntities(str: string): string {
 
 export function cleanText(str: string): string {
   return str
+    .replace(/\u0000/g, "")
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/<[^>]+>/g, " ")
     .replace(/&amp;/g, "&")
@@ -111,9 +113,9 @@ export async function fetchPageMetaSnippet(
     let currentUrl = url;
     let res: Response | null = null;
 
-    // 手动校验最多 3 跳重定向目标，防止 302 跳转至 127.0.0.1 / 169.254.169.254 触发 SSRF
+    // 手动校验最多 3 跳重定向目标与 DNS 解析 IP，防止 302 或自定义域名解析至 127.0.0.1 / 169.254.169.254 触发 SSRF
     for (let hop = 0; hop <= 3; hop++) {
-      if (!isSafePublicHttpUrl(currentUrl)) return {};
+      if (!(await isSafeResolvedPublicHttpUrl(currentUrl))) return {};
       res = await fetchWithTimeout(
         currentUrl,
         {

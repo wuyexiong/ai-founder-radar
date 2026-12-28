@@ -206,7 +206,7 @@ export function buildReplyCtaDraft(
     lines.push(`完整商业拆解：${replyUrl}`);
     lines.push(
       "",
-      "每天 5 分钟筛完 TrustMRR / Product Hunt / Show HN / Reddit 等 10 大海外一手信源，只留真变现与真痛点。"
+      "每天 5 分钟筛完 TrustMRR / Product Hunt / Show HN / Reddit 等 14 路海外一手信源，只留真变现与真痛点。"
     );
     return lines.join("\n");
   }
@@ -227,7 +227,7 @@ export function buildReplyCtaDraft(
     lines.push(`完整商業拆解：${replyUrl}`);
     lines.push(
       "",
-      "每天 5 分鐘篩選 TrustMRR / Product Hunt / Show HN / Reddit 等 10 大海外一手來源，只留真變現與真痛點。"
+      "每天 5 分鐘篩選 TrustMRR / Product Hunt / Show HN / Reddit 等 14 路海外一手來源，只留真變現與真痛點。"
     );
     return lines.join("\n");
   }
@@ -248,7 +248,7 @@ export function buildReplyCtaDraft(
     lines.push(`詳細ビジネス分析：${replyUrl}`);
     lines.push(
       "",
-      "毎日5分で TrustMRR / Product Hunt / Show HN / Reddit など海外10大ソースからリアルな収益事例と課題だけを厳選。"
+      "毎日5分で TrustMRR / Product Hunt / Show HN / Reddit など海外14媒体からリアルな収益事例と課題を厳選。"
     );
     return lines.join("\n");
   }
@@ -269,7 +269,7 @@ export function buildReplyCtaDraft(
   lines.push(`Full breakdown: ${replyUrl}`);
   lines.push(
     "",
-    "Daily 5-min indie radar scanning 10 primary sources — pure commercial signal, zero noise."
+    "Daily 5-min indie radar scanning 14 primary channels — pure commercial signal, zero noise."
   );
   return lines.join("\n");
 }

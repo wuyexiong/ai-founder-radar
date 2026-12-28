@@ -1,4 +1,7 @@
-import { isSafePublicHttpUrl } from "@/lib/collectors/sources";
+import {
+  isSafePublicHttpUrl,
+  isSafeResolvedPublicHttpUrl,
+} from "./shared/http-ssrf";
 import type { SignalItem } from "@/types/signal";
 
 const USER_AGENT =
@@ -162,7 +165,12 @@ async function fetchSafeWithRedirects(
   })();
 
   for (let hop = 0; hop <= 3; hop++) {
-    if (!isSafeDossierFetchUrl(currentUrl)) return null;
+    if (
+      !isSafeDossierFetchUrl(currentUrl) ||
+      !(await isSafeResolvedPublicHttpUrl(currentUrl))
+    ) {
+      return null;
+    }
     try {
       const res = await fetch(currentUrl, {
         headers: { "User-Agent": USER_AGENT, ...activeHeaders },

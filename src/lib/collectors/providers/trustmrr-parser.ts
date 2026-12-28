@@ -207,7 +207,12 @@ export function parseTrustMrrSsrCardsFromHtml(
 
   for (let i = 1; i <= parts.length - 2; i += 2) {
     const slug = (parts[i] ?? "").trim().toLowerCase();
-    const rawSegment = (parts[i + 1] ?? "").slice(0, 3600);
+    const rawTail = (parts[i + 1] ?? "")
+      .slice(0, 3600)
+      .replace(/<a\b[^>]*$/i, "");
+    const articleCloseIdx = rawTail.search(/<\/(?:article|li)\s*>/i);
+    const rawSegment =
+      articleCloseIdx > 0 ? rawTail.slice(0, articleCloseIdx) : rawTail;
     if (!slug || TRUSTMRR_ANONYMOUS_SLUG.test(slug)) continue;
 
     const url = `https://trustmrr.com/startup/${slug}`;

@@ -16,11 +16,11 @@ export const SUBMISSION_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const MAX_SUBMISSIONS_PER_WINDOW = 5;
 
 const PRIVATE_IPV4_RE =
-  /^(?:127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|(?:22[4-9]|23\d|24\d|25[0-5])\.)/;
+  /^(?:127\.|10\.|0\.|169\.254\.|192\.168\.|192\.0\.0\.|198\.1[89]\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|(?:22[4-9]|23\d|24\d|25[0-5])\.)/;
 const REBINDING_HOST_SUFFIX_RE =
-  /\.(?:nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)$/;
+  /(?:^|\.)(?:nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|traefik\.me)$/i;
 
-const submissionIpLimiter = createBoundedIpRateLimiter({
+const submissionIpLimiter = /* @__PURE__ */ createBoundedIpRateLimiter({
   windowMs: SUBMISSION_RATE_WINDOW_MS,
   maxRequests: MAX_SUBMISSIONS_PER_WINDOW,
   maxEntries: 2000,

@@ -16,7 +16,7 @@ export const FEEDBACK_MAX_PATH_LENGTH = 240;
 export const FEEDBACK_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const MAX_FEEDBACK_PER_WINDOW = 8;
 
-const feedbackIpLimiter = createBoundedIpRateLimiter({
+const feedbackIpLimiter = /* @__PURE__ */ createBoundedIpRateLimiter({
   windowMs: FEEDBACK_RATE_WINDOW_MS,
   maxRequests: MAX_FEEDBACK_PER_WINDOW,
   maxEntries: 2000,

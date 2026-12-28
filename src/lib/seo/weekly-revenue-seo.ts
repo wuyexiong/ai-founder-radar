@@ -209,28 +209,22 @@ export function buildWeeklyRevenueJsonLd({
   const indexableReportEntries = candidateEntries.filter((entry) =>
     isIndexableSignalDetail(entry.signal)
   );
-  const topListItems = (
-    indexableReportEntries.length > 0
-      ? indexableReportEntries
-      : candidateEntries
-  )
-    .slice(0, 15)
-    .map((entry, idx) => {
-      const slug =
-        entry.signal.slug ||
-        buildSignalSeoSlug({
-          id: entry.signal.id,
-          titleOrig: entry.signal.titleOrig,
-          title: entry.signal.title,
-          metricsBadge: entry.signal.metricsBadge,
-        });
-      return {
-        "@type": "ListItem",
-        position: idx + 1,
-        name: `${entry.signal.title} (${entry.signal.metricsBadge})`,
-        url: `${siteUrl}/${locale}/signal/${encodeURIComponent(slug)}`,
-      };
-    });
+  const topListItems = indexableReportEntries.slice(0, 15).map((entry, idx) => {
+    const slug =
+      entry.signal.slug ||
+      buildSignalSeoSlug({
+        id: entry.signal.id,
+        titleOrig: entry.signal.titleOrig,
+        title: entry.signal.title,
+        metricsBadge: entry.signal.metricsBadge,
+      });
+    return {
+      "@type": "ListItem",
+      position: idx + 1,
+      name: `${entry.signal.title} (${entry.signal.metricsBadge})`,
+      url: `${siteUrl}/${locale}/signal/${encodeURIComponent(slug)}`,
+    };
+  });
 
   return {
     "@context": "https://schema.org",
@@ -315,14 +309,18 @@ export function buildWeeklyRevenueJsonLd({
           },
         ],
       },
-      {
-        "@type": "ItemList",
-        "@id": `${pageUrl}#leaderboard`,
-        name: copy.leaderboardHeading,
-        numberOfItems: topListItems.length,
-        itemListOrder: "https://schema.org/ItemListOrderDescending",
-        itemListElement: topListItems,
-      },
+      ...(topListItems.length > 0
+        ? [
+            {
+              "@type": "ItemList",
+              "@id": `${pageUrl}#leaderboard`,
+              name: copy.leaderboardHeading,
+              numberOfItems: topListItems.length,
+              itemListOrder: "https://schema.org/ItemListOrderDescending",
+              itemListElement: topListItems,
+            },
+          ]
+        : []),
       ...(report.editorial.faqs.length > 0
         ? [
             {

@@ -285,7 +285,9 @@ export function extractProductKeyFromUrl(
   // 8. Acquire listing identity
   if (host === "acquire.com" || host === "app.acquire.com") {
     if (
-      (segments[0] === "startup" || segments[0] === "listings") &&
+      (segments[0] === "startup" ||
+        segments[0] === "listings" ||
+        segments[0] === "public") &&
       segments[1]
     ) {
       return `acquire:${segments[1].toLowerCase()}`;

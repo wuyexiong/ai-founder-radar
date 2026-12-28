@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { Locale } from "@/i18n/config";
 import type { FeedbackIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
@@ -20,12 +20,18 @@ export function LazyFeedbackModal({
   const [LoadedModal, setLoadedModal] = useState<
     typeof FeedbackModalType | null
   >(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (import.meta.env.SSR || LoadedModal) return;
 
     let loading = false;
-    const loadModal = (placement: string) => {
+    const loadModal = (placement: string, explicitOpener?: HTMLElement | null) => {
+      if (explicitOpener) {
+        openerRef.current = explicitOpener;
+      } else if (document.activeElement instanceof HTMLElement) {
+        openerRef.current = document.activeElement;
+      }
       trackRadarEvent("feedback_open", { locale, placement });
       if (loading) return;
       loading = true;
@@ -51,7 +57,7 @@ export function LazyFeedbackModal({
       ev.preventDefault();
       const placement =
         target.getAttribute("data-open-feedback") || "delegated";
-      loadModal(placement);
+      loadModal(placement, target instanceof HTMLElement ? target : null);
     };
 
     window.addEventListener(AFR_OPEN_FEEDBACK_EVENT, onOpenEvent);
@@ -70,6 +76,7 @@ export function LazyFeedbackModal({
       copy={copy}
       turnstileSiteKey={turnstileSiteKey}
       initialOpen={true}
+      initialOpener={openerRef.current}
     />
   );
 }

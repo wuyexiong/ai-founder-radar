@@ -117,22 +117,6 @@ export function registerSubmissionsRoutes(app: Hono<HonoAppEnv>): void {
         ? payload.locale
         : DEFAULT_LOCALE;
 
-    const turnstileCheck = await verifyOptionalTurnstileToken({
-      payload,
-      headers: c.req.raw.headers,
-      clientIp: ip,
-      expectedAction: "product_submit",
-      env: c.env,
-      requestUrl: c.req.url,
-    });
-    if (!turnstileCheck.ok) {
-      return c.json(
-        { ok: false, code: turnstileCheck.code },
-        turnstileCheck.status as 400 | 403 | 502,
-        NO_STORE_HEADERS
-      );
-    }
-
     const d1 = resolveD1Executor(c.env);
     if (!d1 || !hasD1Configured(c.env)) {
       return c.json(
@@ -163,6 +147,22 @@ export function registerSubmissionsRoutes(app: Hono<HonoAppEnv>): void {
             NO_STORE_HEADERS
           );
         }
+      }
+
+      const turnstileCheck = await verifyOptionalTurnstileToken({
+        payload,
+        headers: c.req.raw.headers,
+        clientIp: ip,
+        expectedAction: "product_submit",
+        env: c.env,
+        requestUrl: c.req.url,
+      });
+      if (!turnstileCheck.ok) {
+        return c.json(
+          { ok: false, code: turnstileCheck.code },
+          turnstileCheck.status as 400 | 403 | 502,
+          NO_STORE_HEADERS
+        );
       }
 
       const id = `subp_${crypto.randomUUID()}`;

@@ -257,7 +257,8 @@ const APPSTORE_PREFIX_MAP: Array<{
   },
 ];
 
-const HAS_CJK_RE = /[\u4e00-\u9fff]/;
+const HAS_CJK_RE =
+  /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]/;
 
 const CROSS_VERIFY_SEGMENT_RE =
   /^(\+[A-Za-z0-9/ ]+?)\s*(?:交叉验证|交叉驗證|Cross-verified|クロス検証)$/i;

@@ -166,28 +166,34 @@ export async function getIndexableSignalEntriesSliceWithStatus(
               sub8Dossiers = [];
               const ids = runtimeSnap.subThresholdDossierIds;
               const chunkSize = 80;
+              const subStmts = [];
               for (let i = 0; i < ids.length; i += chunkSize) {
                 const slice = ids.slice(i, i + chunkSize);
                 const ph = slice.map((_, idx) => `?${idx + 1}`).join(", ");
-                const subRes = await d1.query<{
+                subStmts.push({
+                  sql: `SELECT id, seo_slug, date_key, score
+                        FROM signal_items
+                        WHERE id IN (${ph}) AND score < 8.0 AND seo_slug != ''`,
+                  params: slice,
+                });
+              }
+              if (subStmts.length > 0) {
+                const batchRes = await d1.batch<{
                   id: string;
                   seo_slug: string;
                   date_key: string;
                   score: number;
-                }>(
-                  `SELECT id, seo_slug, date_key, score
-                   FROM signal_items
-                   WHERE id IN (${ph}) AND score < 8.0 AND seo_slug != ''`,
-                  slice
-                );
-                for (const r of subRes.results) {
-                  if (isValidSignalId(r.id)) {
-                    sub8Dossiers.push({
-                      id: String(r.id),
-                      slug: String(r.seo_slug),
-                      dateKey: String(r.date_key),
-                      score: Number(r.score),
-                    });
+                }>(subStmts);
+                for (const subRes of batchRes) {
+                  for (const r of subRes.results) {
+                    if (isValidSignalId(r.id)) {
+                      sub8Dossiers.push({
+                        id: String(r.id),
+                        slug: String(r.seo_slug),
+                        dateKey: String(r.date_key),
+                        score: Number(r.score),
+                      });
+                    }
                   }
                 }
               }

@@ -23,6 +23,7 @@ export function LazyXShareModal({
   const pendingRef = useRef<{
     item: ClientSignalItem;
     placement: "card" | "detail";
+    opener: HTMLElement | null;
   } | null>(null);
 
   useEffect(() => {
@@ -35,6 +36,10 @@ export function LazyXShareModal({
       pendingRef.current = {
         item: detail.item,
         placement: detail.placement ?? "card",
+        opener:
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null,
       };
       if (loading) return;
       loading = true;
@@ -62,6 +67,7 @@ export function LazyXShareModal({
       siteUrl={siteUrl}
       initialItem={pendingRef.current.item}
       initialPlacement={pendingRef.current.placement}
+      initialOpener={pendingRef.current.opener}
     />
   );
 }

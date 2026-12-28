@@ -99,13 +99,18 @@ export function evaluateGrowthMilestoneReentry(params: {
     };
   }
 
-  // TrustMRR / Acquire significant revenue jump check
+  // TrustMRR / Acquire / Empire Flippers / Microns / Skool significant revenue jump check:
+  // Always compare `candidate.rawMetric` first so platforms like Empire Flippers (where `metricsBadge`
+  // records monthly net profit while `summary` lists both gross revenue and net profit) never compare
+  // current gross revenue against historical net profit on unchanged listings.
   const prevRev = parseRevenueUsdMonthly(
     `${previous.metricsBadge ?? ""} ${previous.sourceSublabel ?? ""}`
   );
-  const currRev = parseRevenueUsdMonthly(
-    `${candidate.rawMetric} ${candidate.title} ${candidate.summary}`
-  );
+  const currRev =
+    parseRevenueUsdMonthly(candidate.rawMetric) ??
+    (candidate.sourcePlatform === "empireflippers"
+      ? null
+      : parseRevenueUsdMonthly(`${candidate.title} ${candidate.summary}`));
 
   if (!prevRev || !currRev) {
     return { eligible: false, reason: "missing_revenue_data", ageDays };

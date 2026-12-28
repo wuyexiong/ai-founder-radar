@@ -1,7 +1,8 @@
 import type { RefObject } from "preact";
 import { Loader2 } from "lucide-preact";
 import { buildLocalePath, type Locale } from "@/i18n/config";
-import { type BoardIslandCopy, formatTpl } from "@/i18n/island-copy";
+import { formatTpl } from "@/i18n/format-tpl";
+import type { BoardIslandCopy } from "@/i18n/island-copy";
 import {
   sanitizeSearchQueryPreview,
   trackRadarEvent,

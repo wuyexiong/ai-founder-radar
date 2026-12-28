@@ -53,6 +53,8 @@ async function runWithCadenceFallback<T>(
   }
 }
 
+const UNSUBSCRIBED_RESUBSCRIBE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 export async function subscribeExistingRecord(params: {
   d1: D1Executor;
   existing: D1SubscriberRow;
@@ -84,6 +86,24 @@ export async function subscribeExistingRecord(params: {
     // Never allow unauthenticated POSTs to alter an active subscriber's digest locale,
     // and return uniform `confirmation_required` to prevent cross-PoP active email enumeration.
     return { status: 200, body: { ok: true, status: "confirmation_required" } };
+  }
+
+  if (
+    existing.status === "unsubscribed" &&
+    resendReady &&
+    existing.confirm_sent_at
+  ) {
+    const lastConfirmOrUnsubMs = new Date(existing.confirm_sent_at).getTime();
+    if (
+      !Number.isNaN(lastConfirmOrUnsubMs) &&
+      now.getTime() - lastConfirmOrUnsubMs < UNSUBSCRIBED_RESUBSCRIBE_COOLDOWN_MS
+    ) {
+      // Protect recently opted-out addresses from third-party re-subscription spam & token rotation
+      return {
+        status: 200,
+        body: { ok: true, status: "confirmation_required" },
+      };
+    }
   }
 
   if (
@@ -194,19 +214,23 @@ export async function subscribeExistingRecord(params: {
   });
 
   if (!sent) {
+    // Revert confirmation state while retaining `signup_ip_hash` + `updated_at = nowIso`
+    // so cross-PoP D1 IP rate limiting still accounts for failed mailer attempts.
     await d1
       .run(
         `UPDATE newsletter_subscribers
          SET status = ?1, locale = ?2, unsubscribe_token = ?3,
-             confirm_token = ?4, confirm_sent_at = ?5, updated_at = ?6
-         WHERE id = ?7 AND confirm_token = ?8`,
+             confirm_token = ?4, confirm_sent_at = ?5,
+             signup_ip_hash = ?6, updated_at = ?7
+         WHERE id = ?8 AND confirm_token = ?9`,
         [
           existing.status,
           existing.locale,
           existing.unsubscribe_token,
           existing.confirm_token,
           existing.confirm_sent_at,
-          existing.updated_at,
+          nextIpHash,
+          nowIso,
           existing.id,
           nextConfirmToken,
         ]
@@ -290,6 +314,7 @@ export async function subscribeNewRecord(params: {
   });
 
   if (!sent) {
+    // Roll back the reserved row so legitimate users can retry immediately after transient Resend 5xx
     await d1
       .run(
         `DELETE FROM newsletter_subscribers
@@ -340,8 +365,9 @@ export async function processConfirmation(
     }
 
     const now = new Date();
-    if (sub.confirm_sent_at) {
-      const sentMs = new Date(sub.confirm_sent_at).getTime();
+    const ttlAnchor = sub.confirm_sent_at || sub.created_at;
+    if (ttlAnchor) {
+      const sentMs = new Date(ttlAnchor).getTime();
       if (!Number.isNaN(sentMs) && now.getTime() - sentMs > CONFIRM_TOKEN_TTL_MS) {
         return { locale: subLocale, outcome: "invalid_or_expired" };
       }
@@ -351,7 +377,7 @@ export async function processConfirmation(
     await d1.run(
       `UPDATE newsletter_subscribers
        SET status = 'active', confirmed_at = ?1, updated_at = ?1
-       WHERE id = ?2`,
+       WHERE id = ?2 AND status = 'pending'`,
       [nowIso, sub.id]
     );
 
@@ -425,7 +451,8 @@ export async function processUnsubscribe(
       const nowIso = new Date().toISOString();
       await d1.run(
         `UPDATE newsletter_subscribers
-         SET status = 'unsubscribed', confirm_token = NULL, updated_at = ?1
+         SET status = 'unsubscribed', confirm_token = NULL,
+             confirm_sent_at = ?1, updated_at = ?1
          WHERE id = ?2`,
         [nowIso, sub.id]
       );

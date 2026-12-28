@@ -128,10 +128,15 @@ export function evaluateEmpireFlippersListing(
   const hasDigitalModel = monetizations.some((m) =>
     EF_DIGITAL_MONETIZATION_RE.test(m)
   );
-  const allPhysicalOnly = monetizations.every((m) =>
+  const hasHeavyPhysical = monetizations.some((m) =>
     EF_HEAVY_PHYSICAL_ONLY_RE.test(m)
   );
-  if (!hasDigitalModel || allPhysicalOnly) return null;
+  const hasPureSoftwareCore = monetizations.some((m) =>
+    /\b(?:saas|application|mobile\s+app|subscription)\b/i.test(m)
+  );
+  if (!hasDigitalModel || (hasHeavyPhysical && !hasPureSoftwareCore)) {
+    return null;
+  }
 
   const monthlyNetProfitUsd = Math.round(
     Number(raw.average_monthly_net_profit ?? 0)
@@ -248,10 +253,18 @@ export async function fetchEmpireFlippersListings(
           : [];
         addScannedCountFromExternal(rawListings.length);
 
+        const maxSoldAgeMs = 90 * 86_400_000;
+        const nowMs = Date.now();
         for (const raw of rawListings) {
           if (!raw || typeof raw !== "object") continue;
           const parsed = evaluateEmpireFlippersListing(raw);
           if (!parsed || !isSafeHttpsUrl(parsed.url)) continue;
+          if (parsed.isSold) {
+            const pubMs = Date.parse(parsed.publishedAt);
+            if (!Number.isFinite(pubMs) || nowMs - pubMs > maxSoldAgeMs) {
+              continue;
+            }
+          }
           const normUrl = parsed.url.toLowerCase();
           if (excludedLower.has(normUrl) || excludedLower.has(`${normUrl}/`)) {
             continue;

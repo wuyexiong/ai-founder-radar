@@ -43,10 +43,10 @@ function assembleDictionary(locale: Locale): Dictionary {
 }
 
 export const dictionaries: Record<Locale, Dictionary> = {
-  en: assembleDictionary("en"),
-  zh: assembleDictionary("zh"),
-  "zh-TW": assembleDictionary("zh-TW"),
-  ja: assembleDictionary("ja"),
+  en: /* @__PURE__ */ assembleDictionary("en"),
+  zh: /* @__PURE__ */ assembleDictionary("zh"),
+  "zh-TW": /* @__PURE__ */ assembleDictionary("zh-TW"),
+  ja: /* @__PURE__ */ assembleDictionary("ja"),
 };
 
 export function getDictionary(locale: Locale): Dictionary {

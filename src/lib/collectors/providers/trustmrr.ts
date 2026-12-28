@@ -205,19 +205,8 @@ export async function fetchTrustMrr(
           return false;
         }
         const effectiveRev = Math.max(entry.revenue30d, entry.mrr);
-        if (
-          effectiveRev < 150 &&
-          (entry.acquisitionChannel !== undefined ||
-            entry.revenue30d === 0 ||
-            entry.mrr === 0)
-        ) {
-          if (
-            effectiveRev > 0 ||
-            entry.acquisitionChannel !== undefined ||
-            !entry.isForSale
-          ) {
-            return false;
-          }
+        if (effectiveRev < 150) {
+          return false;
         }
         return true;
       };

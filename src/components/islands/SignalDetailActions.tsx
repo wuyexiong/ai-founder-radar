@@ -78,15 +78,24 @@ export function SignalDetailActions(props: SignalDetailActionsProps) {
     const onSync = () => {
       setSavedSnapshots(loadSavedSnapshotsFromStorage(hydrationSeeds).nextMap);
     };
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key.startsWith("afr-")) onSync();
+    };
     window.addEventListener(DETAIL_BOOKMARKS_SYNC_EVENT, onSync);
+    window.addEventListener("pageshow", onSync);
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener(DETAIL_BOOKMARKS_SYNC_EVENT, onSync);
+      window.removeEventListener("pageshow", onSync);
+      window.removeEventListener("storage", onStorage);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, [syncAnchorKey]);
 
   const toggleBookmark = (targetItem: ClientSignalItem) => {
-    const willSave = !Boolean(savedSnapshots[targetItem.id]);
+    const hydrationSeeds = item ? [item, ...relatedItems] : relatedItems;
+    const freshBase = loadSavedSnapshotsFromStorage(hydrationSeeds).nextMap;
+    const willSave = !Boolean(freshBase[targetItem.id]);
     trackRadarEvent("signal_bookmark", {
       signal_id: targetItem.id,
       platform: targetItem.sourcePlatform,
@@ -94,17 +103,15 @@ export function SignalDetailActions(props: SignalDetailActionsProps) {
       action: willSave ? "save" : "remove",
       locale,
     });
-    setSavedSnapshots((prev) => {
-      const next = { ...prev };
-      if (next[targetItem.id]) {
-        delete next[targetItem.id];
-      } else {
-        next[targetItem.id] = targetItem;
-      }
-      writeSavedSnapshotsToStorage(next);
-      window.dispatchEvent(new CustomEvent(DETAIL_BOOKMARKS_SYNC_EVENT));
-      return next;
-    });
+    const next = { ...freshBase };
+    if (next[targetItem.id]) {
+      delete next[targetItem.id];
+    } else {
+      next[targetItem.id] = targetItem;
+    }
+    writeSavedSnapshotsToStorage(next);
+    setSavedSnapshots(next);
+    window.dispatchEvent(new CustomEvent(DETAIL_BOOKMARKS_SYNC_EVENT));
   };
 
   if (section === "related") {

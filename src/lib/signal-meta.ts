@@ -16,7 +16,7 @@ const VERIFIED_REVENUE_CUE_RE =
 const PURE_ENGAGEMENT_BADGE_RE = /^[★☆▲↑💬🔥]\s*[\d,.]+/;
 
 const MERE_UNIT_PRICING_BADGE_RE =
-  /^\$\s*\d{1,3}(?:\.\d{1,2})?\s*(?:\/\s*(?:mo|month|yr|year|seat|user|wk|week)|(?:起|每月|月付|买断|買斷|ltd|lifetime|pass|scan))\b/i;
+  /^\$\s*\d{1,4}(?:\.\d{1,2})?(?:\s*[~–-]\s*\$?\s*\d{1,4}(?:\.\d{1,2})?)?\s*(?:\/\s*(?:mo|month|yr|year|seat|user|wk|week|千条|千次|次)|(?:起|每月|月付|买断|買斷|ltd|lifetime|pass|scan))\b/i;
 
 /**
  * 严守「翡翠绿营收胶囊 (`revenue`)」门槛：
@@ -40,8 +40,13 @@ export function enforceStrictMetricType(input: {
   const badge = (input.metricsBadge ?? "").trim();
   const rawMetric = (input.rawMetric ?? "").trim();
 
-  // GitHub 仓库双指标星标一律归入热度标，避免把开源项目误染成绿标营收
-  if (input.sourcePlatform === "github" || badge.startsWith("★")) {
+  // GitHub 仓库双指标星标及仅暴露客单价/调用量的插件市场（Shopify Apps / Apify Store）一律归入热度标，避免把套餐单价误染成绿标营收
+  if (
+    input.sourcePlatform === "github" ||
+    input.sourcePlatform === "shopifyapps" ||
+    input.sourcePlatform === "apify" ||
+    badge.startsWith("★")
+  ) {
     return "heat";
   }
 
@@ -236,10 +241,11 @@ export function formatSignalAgeBadge(params: {
     }
   }
 
-  // 2. App Store 上架月数或年份
+  // 2. App Store / Shopify App Store 上架月数或年份
   if (
     meta?.ageKind === "appstore_release" ||
-    sourcePlatform === "appstore"
+    sourcePlatform === "appstore" ||
+    sourcePlatform === "shopifyapps"
   ) {
     if (
       typeof meta?.ageMonths === "number" &&

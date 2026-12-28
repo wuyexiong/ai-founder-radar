@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, X } from "lucide-preact";
-import { type BoardIslandCopy, formatTpl } from "@/i18n/island-copy";
+import { formatTpl } from "@/i18n/format-tpl";
+import type { BoardIslandCopy } from "@/i18n/island-copy";
 import type { TabFilter } from "@/lib/radar-view-state";
 import { cn } from "@/lib/utils";
 import type { SourcePlatform } from "@/types/signal";

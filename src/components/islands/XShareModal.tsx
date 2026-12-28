@@ -82,18 +82,20 @@ export function XShareModal({
   siteUrl,
   initialItem,
   initialPlacement = "card",
+  initialOpener = null,
 }: {
   locale: Locale;
   copy: XShareIslandCopy;
   siteUrl?: string;
   initialItem?: ClientSignalItem;
   initialPlacement?: "card" | "detail";
+  initialOpener?: HTMLElement | null;
 }) {
   const titleId = useId();
   const editorId = useId();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(initialOpener);
   const textTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 

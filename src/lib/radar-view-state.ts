@@ -1,4 +1,4 @@
-import { isValidSourcePlatform } from "@/lib/seo-taxonomy";
+import { isValidSourcePlatform } from "@/lib/seo-taxonomy/types";
 import type {
   SignalCategory,
   SignalItem,
@@ -152,9 +152,22 @@ export function parseRadarFilterQuery(
     items?: ReadonlyArray<
       Pick<SignalItem, "sourcePlatform" | "isTopPick" | "tags">
     >;
+    platformCounts?: Partial<
+      Record<SourcePlatform, number | { all: number; top: number }>
+    >;
+    defaultTagCounts?:
+      | Record<string, number>
+      | ReadonlyArray<readonly [string, number]>;
+    hasDeferredItems?: boolean;
   }
 ): ParsedRadarFilterQuery {
-  const { defaultTab, items } = options;
+  const {
+    defaultTab,
+    items,
+    platformCounts,
+    defaultTagCounts,
+    hasDeferredItems,
+  } = options;
   const normalized = search.startsWith("?") ? search.slice(1) : search;
   const params = new URLSearchParams(normalized);
 
@@ -173,21 +186,38 @@ export function parseRadarFilterQuery(
   // 若 URL 仅指定了信源或切口而未显式指定 tab，在默认 top 频道无匹配或数量被截断时自动展开至 all
   if (!validTab && resolvedTab === "top" && items && items.length > 0) {
     if (validSource) {
-      const totalCount = items.filter(
+      const fullSourceEntry = platformCounts?.[validSource];
+      const sliceTotal = items.filter(
         (i) => i.sourcePlatform === validSource
       ).length;
-      const topCount = items.filter(
+      const sliceTop = items.filter(
         (i) => i.isTopPick && i.sourcePlatform === validSource
       ).length;
+      const totalCount =
+        typeof fullSourceEntry === "number"
+          ? Math.max(fullSourceEntry, sliceTotal)
+          : fullSourceEntry && typeof fullSourceEntry === "object"
+            ? Math.max(fullSourceEntry.all, sliceTotal)
+            : sliceTotal;
+      const topCount =
+        fullSourceEntry && typeof fullSourceEntry === "object"
+          ? Math.max(fullSourceEntry.top, sliceTop)
+          : sliceTop;
       if (totalCount > topCount || topCount === 0) {
         resolvedTab = "all";
       }
     } else if (validTag) {
-      const hasInTop = items.some(
-        (i) => i.isTopPick && i.tags.includes(validTag)
-      );
+      const tagInDefaultCounts = Array.isArray(defaultTagCounts)
+        ? defaultTagCounts.some(([t, c]) => t === validTag && c > 0)
+        : Boolean(
+            defaultTagCounts &&
+              ((defaultTagCounts as Record<string, number>)[validTag] ?? 0) > 0
+          );
+      const hasInTop =
+        items.some((i) => i.isTopPick && i.tags.includes(validTag)) ||
+        tagInDefaultCounts;
       const hasInAll = items.some((i) => i.tags.includes(validTag));
-      if (!hasInTop && hasInAll) {
+      if (!hasInTop && (hasInAll || hasDeferredItems)) {
         resolvedTab = "all";
       }
     }
@@ -584,6 +614,13 @@ export function resolveRadarViewRestoration(params: {
   items?: ReadonlyArray<
     Pick<SignalItem, "sourcePlatform" | "isTopPick" | "tags">
   >;
+  platformCounts?: Partial<
+    Record<SourcePlatform, number | { all: number; top: number }>
+  >;
+  defaultTagCounts?:
+    | Record<string, number>
+    | ReadonlyArray<readonly [string, number]>;
+  hasDeferredItems?: boolean;
   storage?: StorageLike | null;
   now?: number;
 }): ResolvedRadarViewState {
@@ -593,6 +630,9 @@ export function resolveRadarViewRestoration(params: {
   const parsedQuery = parseRadarFilterQuery(params.search, {
     defaultTab: params.defaultTab,
     items: params.items,
+    platformCounts: params.platformCounts,
+    defaultTagCounts: params.defaultTagCounts,
+    hasDeferredItems: params.hasDeferredItems,
   });
 
   // 1. 优先命中当前浏览器历史记录条目绑定的快照（覆盖浏览器后退/前进、router.back()、手势返回与 F5 刷新）

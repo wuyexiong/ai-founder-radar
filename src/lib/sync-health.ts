@@ -71,6 +71,9 @@ export interface SourceOutageEvaluation {
 export const CORE_REVENUE_PLATFORMS: ReadonlySet<SourcePlatform> = new Set([
   "trustmrr",
   "acquire",
+  "empireflippers",
+  "microns",
+  "skool",
   "appstore",
 ]);
 

@@ -198,17 +198,20 @@ export function buildXShareBundle(params: BuildXShareDraftsParams): XShareBundle
       : getConfiguredXHandle();
 
   const origin = resolveSignalOriginInfo(item, locale);
+  const signalSlug = item.slug;
 
   const detailUrl = buildSignalDetailUrl({
     siteUrl,
     locale,
     signalId: item.id,
+    slug: signalSlug,
   });
 
   const replyUrl = buildSignalDetailUrl({
     siteUrl,
     locale,
     signalId: item.id,
+    slug: signalSlug,
     utmSource: "x_reply",
     utmMedium: "social",
     utmCampaign: "card_share",
@@ -218,6 +221,7 @@ export function buildXShareBundle(params: BuildXShareDraftsParams): XShareBundle
     siteUrl,
     locale,
     signalId: item.id,
+    slug: signalSlug,
     utmSource: "x_share",
     utmMedium: "social",
     utmCampaign: "card_share",

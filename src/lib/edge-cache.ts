@@ -130,10 +130,7 @@ export interface EdgeCachePolicy {
  *   to prevent outer free-tier CDN cross-representation poisoning.
  */
 export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
-  if (
-    (request.method !== "GET" && request.method !== "HEAD") ||
-    request.headers.has("authorization")
-  ) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
     return { cacheable: false, cacheControl: "no-store" };
   }
 
@@ -249,10 +246,21 @@ export function resolveEdgeCachePolicy(request: Request): EdgeCachePolicy {
   // 3. 30-day immutable/archival layer: explicit Markdown routes & deduplicated OG brand cards
   if (pathname.startsWith("/md/")) {
     const mdSegs = pathname.split("/").filter(Boolean);
-    if (mdSegs[2] === "topic" || mdSegs[2] === "source") {
-      return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false);
+    const mdLoc = mdSegs[1];
+    const mdKind = mdSegs[2];
+    const mdDecoded = safeDecodePathSegment(mdSegs[3])?.replace(/\.md$/i, "");
+    const normalizedMdPath =
+      isValidLocale(mdLoc) && mdKind && mdDecoded
+        ? `/md/${mdLoc}/${mdKind}/${encodeURIComponent(mdDecoded)}`
+        : pathname;
+    if (mdKind === "topic" || mdKind === "source") {
+      return makePublicPolicy(EDGE_TTL_12_HOURS, "html", false, {
+        cacheKeyPath: normalizedMdPath,
+      });
     }
-    return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false);
+    return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false, {
+      cacheKeyPath: normalizedMdPath,
+    });
   }
   if (pathname === "/opengraph-image") {
     return makePublicPolicy(EDGE_TTL_30_DAYS, "html", false, {

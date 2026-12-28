@@ -106,19 +106,21 @@ export async function executeWatchdogCheck(options?: {
 
   const d1 = options?.d1 ?? resolveD1Executor(env);
   if (!d1 || (!options?.d1 && !hasD1Configured(env))) {
-    await sendOpsAlert(
-      {
-        severity: "error",
-        source: "cloudflare-watchdog",
-        code: "DB_NOT_CONFIGURED",
-        title: "巡检未配置 D1 数据库绑定",
-        summary: "Cloudflare Worker 缺少 DB (D1) 绑定，无法核验今日信源与静态发布状态。",
-        dateKey: today,
-        details: { mode: effectiveMode },
-        actionUrl: actionsUrl,
-      },
-      { env, fetchImpl: fetchFn }
-    );
+    if (!isDryRunDispatch) {
+      await sendOpsAlert(
+        {
+          severity: "error",
+          source: "cloudflare-watchdog",
+          code: "DB_NOT_CONFIGURED",
+          title: "巡检未配置 D1 数据库绑定",
+          summary: "Cloudflare Worker 缺少 DB (D1) 绑定，无法核验今日信源与静态发布状态。",
+          dateKey: today,
+          details: { mode: effectiveMode },
+          actionUrl: actionsUrl,
+        },
+        { env, fetchImpl: fetchFn }
+      );
+    }
     return {
       httpStatus: 503,
       body: { ok: false, code: "DB_NOT_CONFIGURED" },
@@ -143,19 +145,21 @@ export async function executeWatchdogCheck(options?: {
     staticDeployedAt = row?.static_deployed_at ?? null;
     usNightCheckedAt = row?.us_night_checked_at ?? null;
   } catch {
-    await sendOpsAlert(
-      {
-        severity: "error",
-        source: "cloudflare-watchdog",
-        code: "DB_QUERY_FAILED",
-        title: "巡检查询 Cloudflare D1 失败",
-        summary: "Cloudflare Worker 查询 daily_stats 异常，请检查 D1 绑定状态。",
-        dateKey: today,
-        details: { mode: effectiveMode },
-        actionUrl: actionsUrl,
-      },
-      { env, fetchImpl: fetchFn }
-    );
+    if (!isDryRunDispatch) {
+      await sendOpsAlert(
+        {
+          severity: "error",
+          source: "cloudflare-watchdog",
+          code: "DB_QUERY_FAILED",
+          title: "巡检查询 Cloudflare D1 失败",
+          summary: "Cloudflare Worker 查询 daily_stats 异常，请检查 D1 绑定状态。",
+          dateKey: today,
+          details: { mode: effectiveMode },
+          actionUrl: actionsUrl,
+        },
+        { env, fetchImpl: fetchFn }
+      );
+    }
     return {
       httpStatus: 503,
       body: { ok: false, code: "DB_QUERY_FAILED", dateKey: today },
@@ -175,7 +179,25 @@ export async function executeWatchdogCheck(options?: {
     staticDeployCaughtUp &&
     primaryChecked;
 
-  if (isHealthy && !isDryRunDispatch) {
+  if (isDryRunDispatch) {
+    return {
+      httpStatus: 200,
+      body: {
+        ok: true,
+        dryRun: true,
+        status: isHealthy ? "healthy" : "dry_run_needs_sync",
+        mode: effectiveMode,
+        dateKey: today,
+        selectedCount,
+        staticDeployedAt,
+        usNightCheckedAt,
+        staticDeployCaughtUp,
+        dispatched: false,
+      },
+    };
+  }
+
+  if (isHealthy) {
     return {
       httpStatus: 200,
       body: {
@@ -191,47 +213,44 @@ export async function executeWatchdogCheck(options?: {
     };
   }
 
-  // Cooldown guard: avoid queueing back-to-back workflow dispatches while a prior run (<20m) is in flight
-  if (!isDryRunDispatch) {
-    try {
-      const leaseRow = await d1.first<{ payload_json?: string }>(
-        `SELECT payload_json FROM corpus_meta WHERE meta_key = ?1 LIMIT 1`,
-        [WATCHDOG_DISPATCH_LEASE_KEY]
-      );
-      if (leaseRow?.payload_json) {
-        const lease = JSON.parse(leaseRow.payload_json) as {
-          dateKey?: string;
-          mode?: string;
-          dispatchedAt?: string;
+  // Cooldown guard: avoid queueing back-to-back workflow dispatches across ANY mode while a prior run (<20m) is in flight
+  try {
+    const leaseRow = await d1.first<{ payload_json?: string }>(
+      `SELECT payload_json FROM corpus_meta WHERE meta_key = ?1 LIMIT 1`,
+      [WATCHDOG_DISPATCH_LEASE_KEY]
+    );
+    if (leaseRow?.payload_json) {
+      const lease = JSON.parse(leaseRow.payload_json) as {
+        dateKey?: string;
+        mode?: string;
+        dispatchedAt?: string;
+      };
+      const leaseMs = lease.dispatchedAt
+        ? Date.parse(lease.dispatchedAt)
+        : Number.NaN;
+      if (
+        lease.dateKey === today &&
+        Number.isFinite(leaseMs) &&
+        now.getTime() >= leaseMs &&
+        now.getTime() - leaseMs < WATCHDOG_DISPATCH_COOLDOWN_MS
+      ) {
+        return {
+          httpStatus: 200,
+          body: {
+            ok: true,
+            status: "cooldown_active",
+            mode: effectiveMode,
+            dateKey: today,
+            selectedCount,
+            staticDeployCaughtUp,
+            dispatched: false,
+            lastDispatchedAt: lease.dispatchedAt,
+          },
         };
-        const leaseMs = lease.dispatchedAt
-          ? Date.parse(lease.dispatchedAt)
-          : Number.NaN;
-        if (
-          lease.dateKey === today &&
-          lease.mode === effectiveMode &&
-          Number.isFinite(leaseMs) &&
-          now.getTime() >= leaseMs &&
-          now.getTime() - leaseMs < WATCHDOG_DISPATCH_COOLDOWN_MS
-        ) {
-          return {
-            httpStatus: 200,
-            body: {
-              ok: true,
-              status: "cooldown_active",
-              mode: effectiveMode,
-              dateKey: today,
-              selectedCount,
-              staticDeployCaughtUp,
-              dispatched: false,
-              lastDispatchedAt: lease.dispatchedAt,
-            },
-          };
-        }
       }
-    } catch {
-      // tolerate missing corpus_meta table
     }
+  } catch {
+    // tolerate missing corpus_meta table
   }
 
   const dispatchToken = resolveEnvString(env, "GITHUB_DISPATCH_TOKEN");
@@ -281,6 +300,34 @@ export async function executeWatchdogCheck(options?: {
       ? "dispatched_primary"
       : "dispatched_recovery";
 
+  const leaseIso = now.toISOString();
+  await d1
+    .run(
+      `INSERT INTO corpus_meta (meta_key, payload_json, updated_at)
+       VALUES (?1, ?2, ?3)
+       ON CONFLICT(meta_key) DO UPDATE SET
+         payload_json = excluded.payload_json,
+         updated_at = excluded.updated_at`,
+      [
+        WATCHDOG_DISPATCH_LEASE_KEY,
+        JSON.stringify({
+          dateKey: today,
+          mode: effectiveMode,
+          dispatchedAt: leaseIso,
+        }),
+        leaseIso,
+      ]
+    )
+    .catch(() => {});
+
+  const releaseClaimedLease = () =>
+    d1
+      .run(`DELETE FROM corpus_meta WHERE meta_key = ?1 AND updated_at = ?2`, [
+        WATCHDOG_DISPATCH_LEASE_KEY,
+        leaseIso,
+      ])
+      .catch(() => {});
+
   try {
     const postDispatch = (payload: Record<string, unknown>) =>
       fetchFn(dispatchUrl, {
@@ -309,6 +356,7 @@ export async function executeWatchdogCheck(options?: {
     if (!res.ok) {
       const upstreamStatus = res.status;
       await res.body?.cancel().catch(() => {});
+      await releaseClaimedLease();
       const hint =
         upstreamStatus === 401 || upstreamStatus === 403
           ? "请检查 GITHUB_DISPATCH_TOKEN 是否过期或权限不足"
@@ -352,28 +400,6 @@ export async function executeWatchdogCheck(options?: {
 
     await res.body?.cancel().catch(() => {});
 
-    if (!isDryRunDispatch) {
-      const leaseIso = now.toISOString();
-      await d1
-        .run(
-          `INSERT INTO corpus_meta (meta_key, payload_json, updated_at)
-           VALUES (?1, ?2, ?3)
-           ON CONFLICT(meta_key) DO UPDATE SET
-             payload_json = excluded.payload_json,
-             updated_at = excluded.updated_at`,
-          [
-            WATCHDOG_DISPATCH_LEASE_KEY,
-            JSON.stringify({
-              dateKey: today,
-              mode: effectiveMode,
-              dispatchedAt: leaseIso,
-            }),
-            leaseIso,
-          ]
-        )
-        .catch(() => {});
-    }
-
     return {
       httpStatus: 200,
       body: {
@@ -389,6 +415,7 @@ export async function executeWatchdogCheck(options?: {
       },
     };
   } catch {
+    await releaseClaimedLease();
     await sendOpsAlert(
       {
         severity: "error",

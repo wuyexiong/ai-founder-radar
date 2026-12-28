@@ -1,3 +1,4 @@
 server
 _worker.js*
 wrangler.json*
+.dev.vars*

@@ -414,15 +414,39 @@ export function createHttpD1Executor(config: HttpD1Config): D1Executor {
     ): Promise<D1QueryResult<T>[]> {
       if (statements.length === 0) return [];
       const out: D1QueryResult<T>[] = [];
+      const MAX_HTTP_COMBINED_SQL_BYTES = 75_000;
+      const sqlTextEncoder = new TextEncoder();
       const runCombinedSql = async (
         chunk: readonly D1StatementSpec[]
       ): Promise<D1QueryResult<T>[]> => {
-        const combinedSql = chunk
-          .map((s) =>
-            formatSqlWithInlineParams(s.sql, s.params).replace(/;\s*$/, "")
-          )
-          .join(";\n");
-        return postQuery<T>({ sql: combinedSql });
+        const formatted = chunk.map((s) =>
+          formatSqlWithInlineParams(s.sql, s.params).replace(/;\s*$/, "")
+        );
+        const results: D1QueryResult<T>[] = [];
+        let activeLines: string[] = [];
+        let activeBytes = 0;
+
+        for (const stmtSql of formatted) {
+          const stmtBytes = sqlTextEncoder.encode(stmtSql).byteLength + 2;
+          if (
+            activeLines.length > 0 &&
+            activeBytes + stmtBytes > MAX_HTTP_COMBINED_SQL_BYTES
+          ) {
+            results.push(
+              ...(await postQuery<T>({ sql: activeLines.join(";\n") }))
+            );
+            activeLines = [];
+            activeBytes = 0;
+          }
+          activeLines.push(stmtSql);
+          activeBytes += stmtBytes;
+        }
+        if (activeLines.length > 0) {
+          results.push(
+            ...(await postQuery<T>({ sql: activeLines.join(";\n") }))
+          );
+        }
+        return results;
       };
 
       for (let i = 0; i < statements.length; i += D1_MAX_BATCH_STATEMENTS) {

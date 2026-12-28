@@ -12,7 +12,9 @@ import {
 } from "@/lib/newsletter";
 import {
   type BoundedJsonResult,
+  type BoundedTextPrefixResult,
   readBoundedJsonBody,
+  readBoundedTextPrefix,
 } from "@/lib/rate-limit";
 import {
   readCookieFromHeader,
@@ -20,7 +22,12 @@ import {
   type WorkerEnv,
 } from "@/worker/types";
 
-export { type BoundedJsonResult, readBoundedJsonBody };
+export {
+  type BoundedJsonResult,
+  type BoundedTextPrefixResult,
+  readBoundedJsonBody,
+  readBoundedTextPrefix,
+};
 
 export const NO_STORE_HEADERS = {
   "Cache-Control": "no-store",

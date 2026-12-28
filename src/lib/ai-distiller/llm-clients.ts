@@ -88,11 +88,14 @@ async function callGeminiPrompt<T>(
   preferredModels?: string[]
 ): Promise<T | null> {
   const customModel = process.env.GEMINI_MODEL?.trim();
-  const candidateModels =
-    preferredModels ??
-    (customModel
-      ? [customModel]
-      : ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]);
+  const defaultModels = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
+  ];
+  const candidateModels = customModel
+    ? Array.from(new Set([customModel, ...(preferredModels ?? [])]))
+    : (preferredModels ?? defaultModels);
 
   for (const modelName of candidateModels) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;

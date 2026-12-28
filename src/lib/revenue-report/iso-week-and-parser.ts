@@ -123,8 +123,8 @@ const MONTHLY_PATTERNS: readonly RegExp[] = [
   new RegExp(`\\$\\s*${AMT}\\s*(?:mrr|monthly\\s+rev(?:enue)?)\\b`, "i"),
   // "MRR $18.9k", "MRR: $1,200", "月入 $5k", "月收 $4.3k", "月营收 $12k"
   new RegExp(`(?:\\bmrr\\b|monthly\\s+rev(?:enue)?|月入|月收|月营收|月流水)\\s*[:：]?\\s*\\$\\s*${AMT}`, "i"),
-  // "$144k/mo", "$363/month", "$12k monthly"
-  new RegExp(`\\$\\s*${AMT}\\s*(?:\\/mo(?:nth)?|per\\s+month|monthly)\\b`, "i"),
+  // "$144k/mo", "$363/month", "$12k monthly" (rejects price ranges like "$19~$79/mo", unit pricing like "固定月租 $29/mo", and "$4.2k/mo net profit")
+  new RegExp(`(?<![~–\\-/×])(?<!(?:plan|pricing|price|tier|starts?\\s+at|订阅定价|固定月租|起步档)\\s*[:：]?\\s*)\\$\\s*${AMT}\\s*(?:\\/mo(?:nth)?|per\\s+month|monthly)\\b(?!\\s*(?:net\\b|profit\\b|ebitda\\b|plan\\b|tier\\b|pricing\\b|seat\\b|user\\b))`, "i"),
   // "revenue: $20,670 in the last 30 days", "$4,994 in 30 days"
   new RegExp(`\\$\\s*${AMT}\\s*(?:in\\s+(?:the\\s+)?(?:last|past)\\s+)?30\\s*days?\\b`, "i"),
   new RegExp(`(?:last|past)\\s+30\\s*days?[^$\\n]{0,20}\\$\\s*${AMT}`, "i"),
@@ -147,8 +147,8 @@ const ANNUAL_PATTERNS: readonly RegExp[] = [
 ];
 
 const PROFIT_PATTERNS: readonly RegExp[] = [
-  new RegExp(`\\$\\s*${AMT}\\s*(?:net\\s+profit|annual\\s+profit|profit|ebitda|net\\b|净利|净利润)`, "i"),
-  new RegExp(`(?:net\\s+profit|annual\\s+profit|profit|ebitda|净利|净利润)\\s*[:：]?\\s*\\$?\\s*${AMT}`, "i"),
+  new RegExp(`\\$\\s*${AMT}\\s*(?:(?:\\/mo(?:nth)?|per\\s+month|monthly)\\s+)?(?:net\\s+profit|annual\\s+profit|profit|ebitda|net\\b|净利|净利润)`, "i"),
+  new RegExp(`(?:monthly\\s+)?(?:net\\s+profit|annual\\s+profit|profit|ebitda|月净利|月淨利|净利|净利润)\\s*[:：]?\\s*\\$?\\s*${AMT}`, "i"),
 ];
 
 const ASKING_PATTERNS: readonly RegExp[] = [
@@ -223,6 +223,29 @@ export function parseSignalRevenueMetrics(input: {
   ].filter(Boolean);
   const allCombined = [...primarySources, ...secondarySources].join(" | ");
   const primaryCombined = primarySources.join(" | ");
+
+  // Collectors for Shopify App Store, Apify Store, and GitHub expose unit subscription/event pricing
+  // or stars rather than verified aggregate MRR/ARR; never misparse `$19~$79/mo` or `$29/mo` plans as MRR
+  // unless an explicit MRR/ARR/TTM revenue disclosure is present.
+  if (
+    (input.sourcePlatform === "shopifyapps" ||
+      input.sourcePlatform === "apify" ||
+      input.sourcePlatform === "github") &&
+    !/\b(?:mrr|arr|ttm\s+rev(?:enue)?|monthly\s+rev(?:enue)?|annual\s+rev(?:enue)?)\b|(?:月入|月收|月营收|年收|年营收)\s*[:：]?\s*\$/i.test(
+      allCombined
+    )
+  ) {
+    return {
+      verificationTier,
+      revenueTier: "unquantified",
+      monthlyUsd: null,
+      annualUsd: null,
+      normalizedMonthlyUsd: null,
+      profitUsd: null,
+      askingPriceUsd: null,
+      valuationUsd: null,
+    };
+  }
 
   let monthlyUsd =
     extractFirstAmount(primaryCombined, MONTHLY_PATTERNS) ??

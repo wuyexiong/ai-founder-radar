@@ -14,11 +14,13 @@ import {
   parseD1HubStatsRows,
   resolveLocalizedSignal,
   resolveLocalizedSummary,
+  stampSubThresholdDossiers,
 } from "./row-mappers";
 import {
   getCorpusRuntimeSnapshot,
   getEffectiveD1,
   isD1Ready,
+  readCachedCorpusSnapshotSync,
   runWithMemoryCache,
 } from "./runtime-cache";
 import {
@@ -296,12 +298,20 @@ export async function getRadarPayload(
           },
         ]);
 
+        const cachedMeta =
+          ctx?.corpusSnapshot !== undefined
+            ? ctx.corpusSnapshot
+            : readCachedCorpusSnapshotSync(ctx);
         const balancedRows = selectBalancedDailyRows(
           (dayItemsRes?.results ?? []) as unknown as NarrowD1SignalRow[],
           WORKER_DAILY_DISPLAY_ITEMS_LIMIT
         );
-        const mappedItems = balancedRows.map((r) =>
-          resolveLocalizedSignal(mapNarrowD1RowToRawRecord(r, locale), locale)
+        const rawDayRecords = stampSubThresholdDossiers(
+          balancedRows.map((r) => mapNarrowD1RowToRawRecord(r, locale)),
+          cachedMeta?.subThresholdDossierIds
+        );
+        const mappedItems = rawDayRecords.map((rec) =>
+          resolveLocalizedSignal(rec, locale)
         );
 
         let weeklyRevenueLeaders: SignalItem[] | undefined;
@@ -407,6 +417,13 @@ export async function fetchNarrowRawSignalsByIds(
 
   const d1 = getEffectiveD1(ctx);
   if (d1 && isD1Ready(ctx)) {
+    const cachedMeta =
+      ctx?.corpusSnapshot !== undefined
+        ? ctx.corpusSnapshot
+        : readCachedCorpusSnapshotSync(ctx);
+    const sub8Set = cachedMeta?.subThresholdDossierIds
+      ? new Set(cachedMeta.subThresholdDossierIds)
+      : null;
     const selectCols = buildNarrowSignalSelectSql(locale);
     const chunkSize = 85;
     for (let i = 0; i < uniqueIds.length; i += chunkSize) {
@@ -422,6 +439,9 @@ export async function fetchNarrowRawSignalsByIds(
         const rec = mapNarrowD1RowToRawRecord(row, locale, {
           computeFallbackTopics: true,
         });
+        if (sub8Set?.has(rec.id)) {
+          rec.hasDossier = true;
+        }
         out[rec.id] = rec;
       }
     }

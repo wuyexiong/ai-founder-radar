@@ -102,7 +102,7 @@ async function queryDossierMetaForIdsSafe(
   env: WorkerEnv | undefined,
   ids: readonly string[]
 ): Promise<Record<string, LlmsDossierSummary>> {
-  const slice = ids.slice(0, 60);
+  const slice = ids.slice(0, 90);
   if (slice.length === 0 || !hasD1Configured(env)) return {};
   const d1 = resolveD1Executor(env, { preferReadReplica: true });
   if (!d1) return {};

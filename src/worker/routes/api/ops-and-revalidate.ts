@@ -75,12 +75,18 @@ export function registerOpsAndRevalidateRoutes(app: Hono<HonoAppEnv>): void {
           (v): v is string => typeof v === "string"
         )
       : [];
+    const weeklyReportKeys = Array.isArray(body.weeklyReportKeys)
+      ? (body.weeklyReportKeys as unknown[])
+          .filter((v): v is string => typeof v === "string")
+          .slice(0, 8)
+      : undefined;
 
     const dynamicPaths = Array.from(
       new Set([
         ...collectDynamicRevalidatePaths(dateKey, previousDateKey, {
           dateKeys: targetedDateKeys,
           signalShardCount,
+          weeklyReportKeys,
         }),
         ...collectSignalDetailPurgePaths(signalSlugs, 3),
       ])
@@ -99,7 +105,7 @@ export function registerOpsAndRevalidateRoutes(app: Hono<HonoAppEnv>): void {
         /^\/[^/]+\/reports\/weekly-revenue\/[^/]+$/i.test(p)
           ? 2
           : 1;
-      if (estimatedDeletes >= maxSubrequests) break;
+      if (estimatedDeletes + variantsNeeded > maxSubrequests) break;
       processedPaths.push(p);
       estimatedDeletes += variantsNeeded;
     }
@@ -125,8 +131,8 @@ export function registerOpsAndRevalidateRoutes(app: Hono<HonoAppEnv>): void {
     );
   });
 
-  // 7. Cron & External Watchdog Health API (GET + POST, supports CRON_SECRET / REVALIDATE_SECRET + ?dryRun=1)
-  app.on(["GET", "POST"], "/api/cron/watchdog", async (c) => {
+  // 7. Cron & External Watchdog Health API (GET + HEAD + POST, supports CRON_SECRET / REVALIDATE_SECRET + ?dryRun=1)
+  app.on(["GET", "HEAD", "POST"], "/api/cron/watchdog", async (c) => {
     const cronSecret = resolveEnvString(c.env, "CRON_SECRET");
     const revalidateSecret = resolveEnvString(c.env, "REVALIDATE_SECRET");
 
@@ -160,6 +166,12 @@ export function registerOpsAndRevalidateRoutes(app: Hono<HonoAppEnv>): void {
       dryRun: isDryRun,
       env: c.env,
     });
+    if (c.req.method === "HEAD") {
+      return new Response(null, {
+        status: outcome.httpStatus,
+        headers: NO_STORE_HEADERS,
+      });
+    }
     return c.json(
       outcome.body,
       outcome.httpStatus as 200 | 502 | 503,

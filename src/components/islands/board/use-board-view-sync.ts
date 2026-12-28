@@ -13,6 +13,7 @@ import {
 } from "@/lib/radar-view-state";
 import type { ClientSignalItem, SourcePlatform } from "@/types/signal";
 import { syncSearchToHeader } from "./filter-counts";
+import type { BoardPlatformCounts } from "./types";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -26,6 +27,8 @@ export function useBoardViewSync(params: {
   items: ClientSignalItem[];
   deferredItemsUrl?: string;
   deferredLoaded: boolean;
+  initialPlatformCounts?: BoardPlatformCounts;
+  initialDefaultTagCounts?: Array<[string, number]>;
   ensureDeferredRef: { current: () => void };
   activeTab: TabFilter;
   activePlatform: SourcePlatform | null;
@@ -51,6 +54,8 @@ export function useBoardViewSync(params: {
     items,
     deferredItemsUrl,
     deferredLoaded,
+    initialPlatformCounts,
+    initialDefaultTagCounts,
     ensureDeferredRef,
     activeTab,
     activePlatform,
@@ -84,6 +89,9 @@ export function useBoardViewSync(params: {
       historyState: window.history.state,
       defaultTab,
       items: initialItems,
+      platformCounts: initialPlatformCounts,
+      defaultTagCounts: initialDefaultTagCounts,
+      hasDeferredItems: Boolean(deferredItemsUrl),
     });
     viewIdRef.current = resolved.viewId;
 
@@ -258,6 +266,11 @@ export function useBoardViewSync(params: {
       once: true,
     });
 
+    const isDeferredPending = Boolean(deferredItemsUrl && !deferredLoaded);
+    if (isDeferredPending && (targetY > 0 || focusId)) {
+      ensureDeferredRef.current();
+    }
+
     raf1 = window.requestAnimationFrame(() => {
       if (pendingScrollYRef.current === null) return;
       if (Math.abs(window.scrollY - targetY) > 2) {
@@ -269,20 +282,27 @@ export function useBoardViewSync(params: {
           0,
           document.documentElement.scrollHeight - window.innerHeight
         );
+        const reachedTargetY =
+          Math.abs(window.scrollY - targetY) <= 4 || maxScroll >= targetY - 8;
         if (Math.abs(window.scrollY - targetY) > 2 && maxScroll >= targetY - 8) {
           applyScroll();
         } else if (
           focusId &&
           targetY > 0 &&
           maxScroll < targetY - 40 &&
-          !isCrossSearchPending
+          !isCrossSearchPending &&
+          !isDeferredPending
         ) {
           const el = document.getElementById(focusId);
           if (el) {
             el.scrollIntoView({ behavior: "instant", block: "center" });
           }
         }
-        if (!isCrossSearchPending) {
+        const focusReady = !focusId || Boolean(document.getElementById(focusId));
+        if (
+          !isCrossSearchPending &&
+          (!isDeferredPending || (reachedTargetY && focusReady))
+        ) {
           releaseRestoreLock();
         }
       });
@@ -294,7 +314,7 @@ export function useBoardViewSync(params: {
       window.removeEventListener("wheel", releaseRestoreLock);
       window.removeEventListener("touchmove", releaseRestoreLock);
     };
-  }, [viewStateReady, routeKey, isCrossSearchPending]);
+  }, [viewStateReady, routeKey, isCrossSearchPending, deferredLoaded, deferredItemsUrl]);
 
   // Passive scroll listener for view state persistence
   useEffect(() => {

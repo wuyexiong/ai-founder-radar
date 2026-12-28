@@ -209,6 +209,27 @@ describe("Unified Architecture, $0 Golden Rules & Anti-Bloat Modularity Gate", (
     assert.equal(savedSrc.includes("dictionaries"), false);
     assert.equal(savedSrc.includes("seo-taxonomy"), false);
 
+    // Block client-hydrated Preact Islands & view-state helpers from value-importing
+    // full 4-locale dictionaries, server copy builders, zh-tw-light, or full taxonomy/repo barrels.
+    const clientBundleGuardFiles = [
+      resolve(ROOT, "src/lib/radar-view-state.ts"),
+      ...walkFiles(resolve(ROOT, "src/components/islands"), (r) => /\.(ts|tsx)$/.test(r)),
+    ];
+    const forbiddenClientValueImportRe =
+      /^\s*import\s+(?!type\b)[\w*$,{}\s]+?\bfrom\s+["']@\/(?:i18n\/(?:dictionaries|island-copy)|lib\/(?:zh-tw-light|seo-taxonomy|revenue-report|signals-repo))["']/m;
+    const clientLeakViolations: string[] = [];
+    for (const file of clientBundleGuardFiles) {
+      const src = readFileSync(file, "utf8");
+      if (forbiddenClientValueImportRe.test(src)) {
+        clientLeakViolations.push(relative(ROOT, file));
+      }
+    }
+    assert.deepEqual(
+      clientLeakViolations,
+      [],
+      "Client Islands must use import type or zero-dep leaf helpers instead of pulling 4-locale dictionaries/barrels into browser JS"
+    );
+
     for (const lazyRel of [
       "src/components/islands/LazyFeedbackModal.tsx",
       "src/components/islands/LazyXShareModal.tsx",

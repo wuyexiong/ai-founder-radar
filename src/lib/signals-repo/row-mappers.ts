@@ -82,7 +82,23 @@ export function resolvePersistedSlug(
 }
 
 const EN_SIGNAL_CJK_GUARD_RE =
-  /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+  /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff01-\uff60\uac00-\ud7af]/;
+
+export function stampSubThresholdDossiers(
+  records: RawSignalRecord[],
+  subThresholdDossierIds: readonly string[] | null | undefined
+): RawSignalRecord[] {
+  if (!subThresholdDossierIds || subThresholdDossierIds.length === 0) {
+    return records;
+  }
+  const idSet = new Set(subThresholdDossierIds);
+  for (const rec of records) {
+    if (idSet.has(rec.id)) {
+      rec.hasDossier = true;
+    }
+  }
+  return records;
+}
 
 export function resolveLocalizedSignal(
   base: RawSignalRecord,
@@ -174,12 +190,15 @@ export function resolveLocalizedSignal(
     };
   } else {
     localized = translations.ja ?? {
-      title: base.titleOrig || base.titleZh,
-      whatItIs: base.whatItIs,
-      businessSignal: base.businessSignal,
-      indieTakeaway: base.indieTakeaway,
-      metricsBadge: base.metricsBadge,
-      tags: base.tags,
+      title: translations.en?.title || base.titleOrig || base.titleZh,
+      whatItIs: translations.en?.whatItIs || base.whatItIs,
+      businessSignal: translations.en?.businessSignal || base.businessSignal,
+      indieTakeaway: translations.en?.indieTakeaway || base.indieTakeaway,
+      metricsBadge: translations.en?.metricsBadge || base.metricsBadge,
+      tags:
+        translations.en?.tags && translations.en.tags.length > 0
+          ? translations.en.tags
+          : base.tags,
     };
   }
 
@@ -284,10 +303,10 @@ export function resolveLocalizedSummary(
     return summaryTranslations?.["zh-TW"] || toTraditionalTwLight(summaryZh);
   }
   if (locale === "en") {
-    return (
-      summaryTranslations?.en ||
-      `Curated ${selectedCount} verified Micro-SaaS launches, real MRR case studies, and high-intent user pain points.`
-    );
+    const candidateEn = summaryTranslations?.en?.trim();
+    return candidateEn && !EN_SIGNAL_CJK_GUARD_RE.test(candidateEn)
+      ? candidateEn
+      : `Curated ${selectedCount} verified Micro-SaaS launches, real MRR case studies, and high-intent user pain points.`;
   }
   return (
     summaryTranslations?.ja ||
@@ -329,18 +348,21 @@ export function buildNarrowSignalSelectSql(
     baseCols.push(
       `json_extract(${p}translations_json, '$."zh-TW"') AS locale_json`,
       `json_extract(${p}translations_json, '$.en.title') AS en_title`,
-      `json_extract(${p}translations_json, '$.en.metricsBadge') AS en_badge`
+      `json_extract(${p}translations_json, '$.en.metricsBadge') AS en_badge`,
+      `json_extract(${p}translations_json, '$.en.businessSignal') AS en_biz`
     );
   } else if (locale === "ja") {
     baseCols.push(
       `json_extract(${p}translations_json, '$.ja') AS locale_json`,
       `json_extract(${p}translations_json, '$.en.title') AS en_title`,
-      `json_extract(${p}translations_json, '$.en.metricsBadge') AS en_badge`
+      `json_extract(${p}translations_json, '$.en.metricsBadge') AS en_badge`,
+      `json_extract(${p}translations_json, '$.en.businessSignal') AS en_biz`
     );
   } else {
     baseCols.push(
       `json_extract(${p}translations_json, '$.en.title') AS en_title`,
-      `json_extract(${p}translations_json, '$.en.metricsBadge') AS en_badge`
+      `json_extract(${p}translations_json, '$.en.metricsBadge') AS en_badge`,
+      `json_extract(${p}translations_json, '$.en.businessSignal') AS en_biz`
     );
   }
 
@@ -382,11 +404,11 @@ export function mapNarrowD1RowToRawRecord(
         reconstructed[locale] = block;
       }
     }
-    if (locale !== "en" && (row.en_title || row.en_badge)) {
+    if (locale !== "en" && (row.en_title || row.en_badge || row.en_biz)) {
       reconstructed.en = {
         title: row.en_title || row.title_orig || row.title_zh,
         whatItIs: "",
-        businessSignal: "",
+        businessSignal: row.en_biz || "",
         indieTakeaway: "",
         metricsBadge: row.en_badge || row.metrics_badge,
         tags: [],

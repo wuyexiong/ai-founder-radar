@@ -2,7 +2,7 @@
 name: radar-collectors
 description: >-
   Architecture, SSRF safety, strict revenue classification, and provider map for
-  AI Founder Radar's 11 data source collectors (`src/lib/collectors/**`). Use
+  AI Founder Radar's 14 data source collectors (`src/lib/collectors/**`). Use
   whenever adding, debugging, or modifying any scraper, parser, Jina reader, or
   URL canonicalization / cross-source milestone rule.
 ---
@@ -27,8 +27,11 @@ All collectors run **strictly offline** in GitHub Actions (`scripts/sync-radar.t
   - `trustmrr.ts` & `trustmrr-parser.ts`: Stripe-verified TrustMRR startups & JSON-LD / detail HTML parser
   - `appstore.ts` & `appstore-parser.ts`: iTunes RSS/Lookup + US/JP IAP HTML tier parser + `<18mo` solo indie dark-horse detector
   - `acquire.ts`: Acquire.com verified SaaS M&A listings
+  - `empireflippers.ts`: Empire Flippers audited monthly net profit & GA traffic channel M&A listings
   - `microns.ts`: Microns.io verified micro-SaaS listings
   - `skool.ts`: Skool Discovery `__NEXT_DATA__` paid communities (`members * monthlyPrice` MRR)
+  - `shopifyapps.ts`: Shopify App Store indie paid merchant plugins (JSON-LD ratings + monthly tiers + launch age)
+  - `apify.ts`: Apify Store third-party paid scrapers & automation actors (`FLAT_PRICE_PER_MONTH` / `PAY_PER_EVENT` / `PRICE_PER_DATASET_ITEM`)
 - **URL Identity & Cross-Source Merge** (`src/lib/collectors/url/`):
   - `product-identity.ts`: `canonicalizeUrl`, `extractCanonicalProductKey`, App Store track IDs
   - `cross-source-merge.ts`: `mergeCrossSourceBatchCandidates`, commercial priority, `#cross-verified-*` sublabels

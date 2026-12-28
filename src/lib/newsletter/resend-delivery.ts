@@ -174,6 +174,27 @@ export async function sendDailyNewsletterDigests(params: {
     return;
   }
 
+  let alreadySentToday = 0;
+  try {
+    const sentTodayRow = await d1.first<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt
+       FROM newsletter_subscribers
+       WHERE status = 'active' AND last_sent_date = ?1`,
+      [dateKey]
+    );
+    alreadySentToday = Math.max(0, Number(sentTodayRow?.cnt ?? 0));
+  } catch {
+    alreadySentToday = 0;
+  }
+
+  const remainingDigestCap = Math.max(0, effectiveCap - alreadySentToday);
+  if (remainingDigestCap === 0) {
+    console.warn(
+      `⚠️ 今日 (${dateKey}) 已发送 ${alreadySentToday} 封日报，已达每日群发安全上限 (${effectiveCap} 封)，跳过同日重复补发以保护 Resend 100/day 免费额度。`
+    );
+    return;
+  }
+
   let activeRes: { results: ActiveSubscriberRow[] };
   try {
     activeRes = await d1.query<ActiveSubscriberRow>(
@@ -212,7 +233,7 @@ export async function sendDailyNewsletterDigests(params: {
   }
 
   const pending =
-    unsent.length > effectiveCap
+    unsent.length > remainingDigestCap
       ? [...unsent]
           .sort((a, b) => {
             const aDate = a.last_sent_date ?? "";
@@ -220,12 +241,12 @@ export async function sendDailyNewsletterDigests(params: {
             if (aDate !== bDate) return aDate.localeCompare(bDate);
             return (a.created_at ?? "").localeCompare(b.created_at ?? "");
           })
-          .slice(0, effectiveCap)
+          .slice(0, remainingDigestCap)
       : unsent;
 
-  if (unsent.length > effectiveCap) {
+  if (unsent.length > remainingDigestCap) {
     console.warn(
-      `⚠️ 待发订阅者 ${unsent.length} 人已超过每日群发安全上限 (${effectiveCap} 封，为确认信预留 ${RESEND_FREE_DAILY_CAP - effectiveCap} 封缓冲)，本轮按最早未发日期公平轮发 ${pending.length} 封。`
+      `⚠️ 待发订阅者 ${unsent.length} 人已超过今日剩余群发安全额度 (${remainingDigestCap}/${effectiveCap} 封，为确认信预留 ${RESEND_FREE_DAILY_CAP - effectiveCap} 封缓冲)，本轮按最早未发日期公平轮发 ${pending.length} 封。`
     );
   }
 

@@ -1,7 +1,8 @@
 import type { TargetedMouseEvent } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Locale } from "@/i18n/config";
-import { type CardIslandCopy, formatTpl } from "@/i18n/island-copy";
+import { formatTpl } from "@/i18n/format-tpl";
+import type { CardIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { dispatchOpenXShare } from "@/lib/island-events";
@@ -16,7 +17,6 @@ import {
   shouldFollowSignalDetailLink,
   toSafeHttpUrl,
 } from "@/lib/utils";
-import { toTraditionalTwLight } from "@/lib/zh-tw-light";
 import type {
   ClientSignalItem,
   SignalCategory,
@@ -140,11 +140,7 @@ export function SignalCard({
     signalSlug,
     detailHref,
   } = useMemo(() => {
-    const sublabel = localizeSourceSublabel(
-      item.sourceSublabel,
-      locale,
-      locale === "zh-TW" ? toTraditionalTwLight : undefined
-    );
+    const sublabel = localizeSourceSublabel(item.sourceSublabel, locale);
     const safeUrl = toSafeHttpUrl(item.sourceUrl);
     const links = resolveSignalLinks({
       sourcePlatform: item.sourcePlatform,

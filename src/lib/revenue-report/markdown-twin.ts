@@ -15,25 +15,25 @@ function verificationBadgeLabel(
   const labels: Record<Locale, Record<RevenueVerificationTier, string>> = {
     en: {
       stripe_verified: "Stripe Verified",
-      marketplace_verified: "Acquire P&L",
+      marketplace_verified: "Marketplace P&L",
       founder_disclosed: "Founder Disclosed",
       appstore_grossing: "App Store Grossing",
     },
     zh: {
       stripe_verified: "Stripe 核验",
-      marketplace_verified: "Acquire 财报",
+      marketplace_verified: "并购财报核验",
       founder_disclosed: "创始人披露",
       appstore_grossing: "App Store 畅销榜",
     },
     "zh-TW": {
       stripe_verified: "Stripe 核驗",
-      marketplace_verified: "Acquire 財報",
+      marketplace_verified: "併購財報核驗",
       founder_disclosed: "創辦人揭露",
       appstore_grossing: "App Store 暢銷榜",
     },
     ja: {
       stripe_verified: "Stripe 検証済",
-      marketplace_verified: "Acquire 財務開示",
+      marketplace_verified: "M&A 財務開示",
       founder_disclosed: "創業者公開",
       appstore_grossing: "App Store セールス",
     },
@@ -159,7 +159,7 @@ export function buildWeeklyRevenueMarkdownTwin(params: {
     `| Top Indie MRR Eq. | ${formatCompactUsd(s.topIndieMrrUsd)}/mo |`,
     `| Scale & M&A Cohort (>=$50K/mo) | ${s.scaleCount} |`,
     `| Stripe Verified (TrustMRR) | ${s.stripeVerifiedCount} |`,
-    `| Marketplace P&L (Acquire) | ${s.marketplaceVerifiedCount} |`,
+    `| Marketplace P&L (Acquire / EF / Microns) | ${s.marketplaceVerifiedCount} |`,
     `| Founder Disclosed (IH / Reddit / HN) | ${s.founderDisclosedCount} |`,
     `| App Store Top Grossing (Separate) | ${s.appstoreCount} |`,
     "",

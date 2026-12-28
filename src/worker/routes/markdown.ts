@@ -108,34 +108,37 @@ export async function renderSignalMarkdownTwinResponse(params: {
     return markdownServiceUnavailable(params.isHead, params.isNegotiatedVariant);
   }
 
-  // Canonicalize arbitrary non-canonical prefix slugs on explicit `.md` twins (`308`),
-  // while continuing to serve bare short-ID (`sig-<id>.md`) and canonical `<slug>.md` directly (`200`).
+  // Canonicalize arbitrary non-canonical prefix slugs on both explicit `.md` twins and
+  // `Accept: text/markdown` requests (`308`), while serving bare short-ID (`sig-<id>.md`)
+  // and canonical `<slug>.md` directly (`200`) using the already-resolved payload (zero second D1 batch).
   if (resolved.status === "redirect") {
-    if (!params.isNegotiatedVariant && decodedSegment !== targetId) {
-      const targetLocation =
-        params.routePrefix === "md"
+    if (decodedSegment !== targetId) {
+      const targetLocation = params.isNegotiatedVariant
+        ? `/${params.locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}`
+        : params.routePrefix === "md"
           ? `/md/${params.locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}`
           : `/${params.locale}/signal/${encodeURIComponent(resolved.canonicalSlug)}.md`;
       const redirHeaders: Record<string, string> = {
         Location: targetLocation,
-        "Cache-Control": EXPLICIT_MD_CACHE_CONTROL,
+        "Cache-Control": params.isNegotiatedVariant
+          ? EDGE_VARIANT_CLIENT_CACHE_CONTROL
+          : EXPLICIT_MD_CACHE_CONTROL,
       };
+      if (params.isNegotiatedVariant) {
+        redirHeaders["CDN-Cache-Control"] = EDGE_VARIANT_CDN_CACHE_CONTROL;
+        redirHeaders.Vary = EDGE_VARIANT_VARY;
+      }
       if (resolved.degraded) {
         redirHeaders[RADAR_DEGRADED_HEADER] = "1";
       }
       return new Response(null, { status: 308, headers: redirHeaders });
     }
-    const rerun = await resolveSignalDetailPayload(
-      params.locale,
+    return buildResolvedSignalMarkdownResponse(
+      params,
+      resolved.payload,
       resolved.canonicalSlug,
-      { env: params.env }
+      resolved.degraded
     );
-    if (rerun.status !== "ok") {
-      return rerun.status === "not_found"
-        ? markdownNotFound(params.isHead, params.isNegotiatedVariant)
-        : markdownServiceUnavailable(params.isHead, params.isNegotiatedVariant);
-    }
-    return buildResolvedSignalMarkdownResponse(params, rerun.payload, rerun.canonicalSlug, rerun.degraded);
   }
 
   return buildResolvedSignalMarkdownResponse(
@@ -301,12 +304,19 @@ export async function renderHubMarkdownTwinResponse(params: {
           })
         : null;
 
+  const degraded =
+    hasD1Configured(params.env) &&
+    (!payload || payload.storageMode === "local-fallback");
+
   if (!payload || !payload.hub || payload.items.length === 0) {
+    if (degraded) {
+      return markdownServiceUnavailable(
+        params.isHead,
+        params.isNegotiatedVariant
+      );
+    }
     return markdownNotFound(params.isHead, params.isNegotiatedVariant);
   }
-
-  const degraded =
-    hasD1Configured(params.env) && payload.storageMode === "local-fallback";
   const siteUrl = getSiteUrl(params.env);
   const canonicalHtmlUrl = `${siteUrl}/${params.locale}/${params.kind}/${cleanSlug}`;
   const markdownBody = buildHubMarkdownTwin({ siteUrl, payload });

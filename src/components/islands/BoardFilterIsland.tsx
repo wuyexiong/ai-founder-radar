@@ -137,6 +137,8 @@ export function BoardFilterIsland({
     items: deferred.items,
     deferredItemsUrl,
     deferredLoaded: deferred.deferredLoaded,
+    initialPlatformCounts,
+    initialDefaultTagCounts,
     ensureDeferredRef: deferred.ensureDeferredRef,
     activeTab,
     activePlatform,

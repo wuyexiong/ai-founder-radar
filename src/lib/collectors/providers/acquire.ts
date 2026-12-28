@@ -1,6 +1,6 @@
 import { fetchViaJinaMarkdown } from "@/lib/collectors/jina";
 import { fetchPageMetaSnippet } from "../shared/html-text";
-import { fetchWithTimeout } from "../shared/http-ssrf";
+import { fetchWithTimeout, isSafeHttpsUrl } from "../shared/http-ssrf";
 import { addScannedCount } from "../shared/scan-counter";
 import type { RawFetchedItem } from "../shared/types";
 
@@ -36,7 +36,17 @@ export async function fetchAcquireListings(
           return { loc, lastmod, ts: lastmod ? Date.parse(lastmod) : 0 };
         })
         .filter((item) => {
-          if (!item.loc.includes("/public/")) return false;
+          if (!item.loc.includes("/public/") || !isSafeHttpsUrl(item.loc)) {
+            return false;
+          }
+          try {
+            const host = new URL(item.loc).hostname.toLowerCase();
+            if (host !== "acquire.com" && !host.endsWith(".acquire.com")) {
+              return false;
+            }
+          } catch {
+            return false;
+          }
           if (excludeUrls?.has(item.loc)) return false;
           if (ACQUIRE_EXCLUDE_SLUG.test(item.loc)) return false;
           return ACQUIRE_TECH_SLUG.test(item.loc);
@@ -81,7 +91,7 @@ export async function fetchAcquireListings(
 
               const badgeParts: string[] = [];
               if (arr && arr !== "$0") badgeParts.push(`ARR ${arr}`);
-              else if (ttmRev) badgeParts.push(`年收 ${ttmRev}`);
+              else if (ttmRev && ttmRev !== "$0") badgeParts.push(`年收 ${ttmRev}`);
               if (ttmProfit && ttmProfit !== "$0") badgeParts.push(`净利 ${ttmProfit}`);
               else if (lastMonthRev && lastMonthRev !== "$0")
                 badgeParts.push(`月收 ${lastMonthRev}`);

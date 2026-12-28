@@ -3,8 +3,8 @@ import type { AboutDocCopy } from "./types";
 
 export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
   en: {
-    seoTitle: "About AI Founder Radar — 10 Primary Signal Sources & Commercial Scoring Methodology",
-    description: "How AI Founder Radar scans 10 global founder & buyer communities daily at 23:30 US Pacific to distill verified Micro-SaaS MRR, IAP grossing winners, and replicable solo-founder playbooks.",
+    seoTitle: "About AI Founder Radar — 13 Primary Signal Platforms & Commercial Scoring Methodology",
+    description: "How AI Founder Radar scans 14 global founder & buyer channels across 13 platforms daily at 23:30 US Pacific to distill verified Micro-SaaS MRR, M&A multiples, IAP grossing winners, and replicable solo-founder playbooks.",
     breadcrumbLabel: "About & Methodology",
     eyebrow: "Editorial Methodology & Open Architecture",
     h1: "Signal Over Hype: How AI Founder Radar Curates Profitable Indie Opportunities",
@@ -24,8 +24,8 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         body: "Published symmetrically across English, Simplified Chinese, Traditional Chinese, and Japanese with permanent daily archives, evergreen niche hubs, RSS 2.0 feeds, and llms.txt indexing.",
       },
     ],
-    sourcesHeading: "10 Primary Global Signal Sources (Daily Pre-Reset Sync)",
-    sourcesIntro: "Our scheduled pipeline runs once daily at 23:30 US Pacific (auto-DST: 14:30 PDT / 15:30 PST in UTC+8), right before Product Hunt's 00:01 PT reset, across ten primary channels with cross-day URL deduplication:",
+    sourcesHeading: "13 Primary Global Signal Platforms (14 Daily Channels)",
+    sourcesIntro: "Our scheduled pipeline runs once daily at 23:30 US Pacific (auto-DST: 14:30 PDT / 15:30 PST in UTC+8), right before Product Hunt's 00:01 PT reset, across 13 primary platforms (14 channels) with cross-day URL deduplication:",
     sourcesCols: {
       platform: "Primary Source",
       signalType: "Signal Category",
@@ -68,6 +68,11 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         commercialFocus: "Profitable Micro-SaaS listings revealing TTM revenue, net profit margins, low-churn niches, and exit multiples.",
       },
       {
+        name: "Empire Flippers",
+        signalType: "Audited Net Profit & GA",
+        commercialFocus: "Marketplace-audited monthly net profit, valuation multiples, and Google Analytics verified organic & AI search traffic shares.",
+      },
+      {
         name: "Microns.io",
         signalType: "Micro-SaaS Exits",
         commercialFocus: "Verified sub-$100k Micro-SaaS acquisition listings disclosing ARR, customer counts, and solo-maintainable tech stacks.",
@@ -76,6 +81,16 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         name: "Skool Paid Communities",
         signalType: "Recurring Memberships",
         commercialFocus: "High-retention niche paid communities with transparent member counts × monthly subscription pricing ($MRR).",
+      },
+      {
+        name: "Shopify App Store",
+        signalType: "Merchant B2B Plugins",
+        commercialFocus: "Fast-rising indie paid merchant plugins with built-in store search distribution, monthly subscription tiers, and verified ratings.",
+      },
+      {
+        name: "Apify Store",
+        signalType: "Paid Scrapers & Agents",
+        commercialFocus: "Third-party developers monetizing vertical web scrapers and AI automation actors via monthly rentals and pay-per-event pricing.",
       },
       {
         name: "Reddit (7 Buyer & SaaS Subs)",
@@ -113,8 +128,8 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
     privacyCta: "Read Privacy & Data Policy →",
   },
   zh: {
-    seoTitle: "关于 AI Founder Radar — 10 大海外一手商业信源与评分筛选标准说明",
-    description: "透明披露 AI Founder Radar 如何于每日美西 23:30 PT（北京时间 14:30/15:30）全量扫描 TrustMRR、美日 App Store 畅销榜、Product Hunt、Show/Ask HN、Acquire 与 Reddit，提炼真实 MRR 与可复制出海商机。",
+    seoTitle: "关于 AI Founder Radar — 13 大海外一手商业信源与评分筛选标准说明",
+    description: "透明披露 AI Founder Radar 如何于每日美西 23:30 PT（北京时间 14:30/15:30）全量扫描 TrustMRR、Empire Flippers、美日 App Store 畅销榜、Product Hunt、Show/Ask HN、Acquire、Shopify、Apify 与 Reddit，提炼真实 MRR 与可复制出海商机。",
     breadcrumbLabel: "关于与算法标准",
     eyebrow: "编辑部方法论与开源架构说明",
     h1: "拒绝大模型参数水文：AI Founder Radar 如何筛选离钱最近的出海商业信号",
@@ -134,8 +149,8 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         body: "原生支持简中、繁中、英语、日语四语种对称互链，配齐每日静态归档、12 大常青赛道专题库、四语种 RSS 2.0 订阅源与 llms.txt AI 搜索协议。",
       },
     ],
-    sourcesHeading: "10 大海外一手商业信源矩阵（每日美西收官全量同步）",
-    sourcesIntro: "系统于每日美西 23:30 PT（自动适配夏/冬令时，对应北京时间 14:30 / 15:30，Product Hunt 00:01 PT 换榜前 30 分钟）自动运行完整并行采集管线，收录几乎完整一天的海外动态并执行跨日 URL 指纹防重与多语种提炼：",
+    sourcesHeading: "13 大海外一手商业信源矩阵（14 路采集通道 · 每日美西收官同步）",
+    sourcesIntro: "系统于每日美西 23:30 PT（自动适配夏/冬令时，对应北京时间 14:30 / 15:30，Product Hunt 00:01 PT 换榜前 30 分钟）自动运行完整并行采集管线，跨 13 大平台（14 路通道）收录全天海外动态并执行跨日 URL 指纹防重与多语种提炼：",
     sourcesCols: {
       platform: "一手信源平台",
       signalType: "信号类型",
@@ -178,6 +193,11 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         commercialFocus: "从真实挂牌出售的微型 SaaS 中拆解年化营收（ARR）、高净利率细分赛道与买家认可的收购倍数。",
       },
       {
+        name: "Empire Flippers",
+        signalType: "审计净利与真实流量",
+        commercialFocus: "提取经平台审计银行流水的真实月净利、并购估值倍数，以及 GA 验证的自然搜索与 AI 导流占比。",
+      },
+      {
         name: "Microns.io",
         signalType: "微型 SaaS 交易标的",
         commercialFocus: "聚焦单人可维护的微并购挂牌项目，拆解真实年营收（ARR）、付费客户数与低流失率细分切口。",
@@ -186,6 +206,16 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         name: "Skool 付费社群榜",
         signalType: "高粘性订阅社群",
         commercialFocus: "通过公开会员数 × 月费直接核算真实月经常性收入（$MRR），挖掘高复购知识与垂直行业圈层变现模型。",
+      },
+      {
+        name: "Shopify App Store",
+        signalType: "商家生态付费插件",
+        commercialFocus: "挖掘自带绑卡电商卖家搜索流量的独立付费插件，提取月费订阅档位、上架月龄与商家真实口碑。",
+      },
+      {
+        name: "Apify Store",
+        signalType: "按量/月租爬虫与 Agent",
+        commercialFocus: "追踪第三方开发者按月租或按结果事件计费的高活跃数据采集与自动化 Actor，定位高频 API 买家刚需。",
       },
       {
         name: "Reddit（7 大甲方与创业版块）",
@@ -223,8 +253,8 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
     privacyCta: "阅读隐私与数据透明政策 →",
   },
   "zh-TW": {
-    seoTitle: "關於 AI Founder Radar — 10 大海外一手商業來源與評分篩選標準說明",
-    description: "透明公開 AI Founder Radar 如何於每日美西 23:30 PT（台北時間 14:30/15:30）全量掃描 TrustMRR、美日 App Store 暢銷榜、Product Hunt、Show/Ask HN、Acquire 與 Reddit，提煉真實 MRR 與獨立開發商機。",
+    seoTitle: "關於 AI Founder Radar — 13 大海外一手商業來源與評分篩選標準說明",
+    description: "透明公開 AI Founder Radar 如何於每日美西 23:30 PT（台北時間 14:30/15:30）全量掃描 TrustMRR、Empire Flippers、美日 App Store 暢銷榜、Product Hunt、Show/Ask HN、Acquire、Shopify、Apify 與 Reddit，提煉真實 MRR 與獨立開發商機。",
     breadcrumbLabel: "關於與演算法標準",
     eyebrow: "編輯部方法論與開源架構說明",
     h1: "拒絕模型跑分水文：AI Founder Radar 如何篩選離錢最近的出海商業信號",
@@ -244,8 +274,8 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         body: "原生支援繁中、簡中、英語、日語四語系對稱互連，內建每日靜態歸檔、12 大常青賽道專題庫、四語系 RSS 2.0 訂閱源與 llms.txt AI 搜尋標準。",
       },
     ],
-    sourcesHeading: "10 大海外一手商業來源矩陣（每日美西收官全量同步）",
-    sourcesIntro: "系統於每日美西 23:30 PT（自動適配夏/冬令時，對應台北時間 14:30 / 15:30，Product Hunt 00:01 PT 換榜前 30 分鐘）執行完整平行採集管線，收錄幾乎完整一天的海外動態並完成跨日 URL 防重與多語系商業提煉：",
+    sourcesHeading: "13 大海外一手商業來源矩陣（14 路採集通道 · 每日美西收官同步）",
+    sourcesIntro: "系統於每日美西 23:30 PT（自動適配夏/冬令時，對應台北時間 14:30 / 15:30，Product Hunt 00:01 PT 換榜前 30 分鐘）執行完整平行採集管線，跨 13 大平台（14 路通道）收錄全天海外動態並完成跨日 URL 防重與多語系商業提煉：",
     sourcesCols: {
       platform: "一手來源平台",
       signalType: "信號類型",
@@ -288,6 +318,11 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         commercialFocus: "從公開掛牌出售的獲利 Micro-SaaS 中剖析年化營收（ARR）、淨利率與真實買家收購倍數。",
       },
       {
+        name: "Empire Flippers",
+        signalType: "審計淨利與真實流量",
+        commercialFocus: "擷取經平台審計銀行金流的真實月淨利、併購估值倍數，以及 GA 驗證的自然搜尋與 AI 導流佔比。",
+      },
+      {
         name: "Microns.io",
         signalType: "微型 SaaS 併購標的",
         commercialFocus: "聚焦一人可維護的微併購掛牌專案，拆解真實年化營收（ARR）、付費客戶規模與低流失率利基市場。",
@@ -296,6 +331,16 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         name: "Skool 付費社群榜",
         signalType: "高留存訂閱社群",
         commercialFocus: "透過公開會員數 × 月費直接核算真實月經常性收入（$MRR），挖掘高留存垂直領域訂閱變現模式。",
+      },
+      {
+        name: "Shopify App Store",
+        signalType: "商家生態付費外掛",
+        commercialFocus: "挖掘自帶綁卡電商賣家搜尋流量的獨立付費外掛，擷取月費訂閱級距、上架月齡與真實商家評價。",
+      },
+      {
+        name: "Apify Store",
+        signalType: "按量/月租爬蟲與 Agent",
+        commercialFocus: "追蹤第三方開發者按月租或按事件計費的高活躍資料擷取與自動化 Actor，鎖定高頻 API 買家剛需。",
       },
       {
         name: "Reddit（7 大買家與創業版塊）",
@@ -333,8 +378,8 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
     privacyCta: "閱讀隱私權與資料透明政策 →",
   },
   ja: {
-    seoTitle: "AI Founder Radar について — 10の海外一次情報ソースと商業スコア採点基準",
-    description: "TrustMRR、日米App Store売上ランキング、Product Hunt、Hacker News、Acquire.com、Redditから毎日米国太平洋時間23:30 PTにリアルなMRR収益事例と顧客課題を厳選する仕組みを公開。",
+    seoTitle: "AI Founder Radar について — 13の海外一次情報プラットフォームと商業スコア採点基準",
+    description: "TrustMRR、Empire Flippers、日米App Store売上ランキング、Product Hunt、Hacker News、Acquire.com、Shopify、Apify、Redditから毎日米国太平洋時間23:30 PTにリアルなMRR収益事例と顧客課題を厳選する仕組みを公開。",
     breadcrumbLabel: "運営・採点基準",
     eyebrow: "編集メソドロジー＆オープンソース設計",
     h1: "ノイズを排し、個人開発で再現可能な「リアルな収益シグナル」だけを構造化",
@@ -354,8 +399,8 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         body: "日本語・英語・中国語（簡体/繁体）の4言語で完全対称のパーマリンク、テーマ別特集ハブ、RSS 2.0フィード、AI検索向け llms.txt を提供しています。",
       },
     ],
-    sourcesHeading: "10大グローバル一次情報ソース（毎日23:30 PT 自動スキャン）",
-    sourcesIntro: "毎日米国太平洋時間 23:30 PT（夏時間・冬時間自動対応／日本時間 15:30・16:30、Product Hunt 日次更新の30分前）に並列収集パイプラインを実行し、丸1日分の海外動向をURL重複排除のうえ商業スコアリングします：",
+    sourcesHeading: "13大グローバル一次情報プラットフォーム（14チャネル・毎日23:30 PT 自動スキャン）",
+    sourcesIntro: "毎日米国太平洋時間 23:30 PT（夏時間・冬時間自動対応／日本時間 15:30・16:30、Product Hunt 日次更新の30分前）に13プラットフォーム・14チャネルの並列収集パイプラインを実行し、丸1日分の海外動向をURL重複排除のうえ商業スコアリングします：",
     sourcesCols: {
       platform: "一次情報ソース",
       signalType: "シグナル種別",
@@ -398,6 +443,11 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         commercialFocus: "M&A市場に公開される黒字Micro-SaaSの年間収益（ARR）、利益率、低解約率ニッチと評価倍率。",
       },
       {
+        name: "Empire Flippers",
+        signalType: "監査済純利益＆GA流入",
+        commercialFocus: "監査済みの月間純利益、M&A評価倍率、Google Analytics検証済みの自然検索・AI検索流入比率を抽出。",
+      },
+      {
         name: "Microns.io",
         signalType: "小規模SaaS M&A",
         commercialFocus: "個人運営可能なMicro-SaaS売却案件から、実ARR・有料顧客数・低チャーン領域の評価倍率を抽出。",
@@ -406,6 +456,16 @@ export const ABOUT_DOCS: Record<Locale, AboutDocCopy> = {
         name: "Skool 有料コミュニティ",
         signalType: "月額課金コミュニティ",
         commercialFocus: "公開メンバー数×月額料金から検証可能な実MRRを算出し、高継続率の専門コミュニティモデルを分析。",
+      },
+      {
+        name: "Shopify App Store",
+        signalType: "EC事業者向け有料アプリ",
+        commercialFocus: "決済登録済みEC店舗の検索流入を持つ個人開発有料アプリの月額プラン、公開月数、店舗レビューを分析。",
+      },
+      {
+        name: "Apify Store",
+        signalType: "従量・月額スクレイパー＆Agent",
+        commercialFocus: "月額レンタルやイベント従量課金で収益化されているサードパーティ製データ収集・自動化Actorの需要を追跡。",
       },
       {
         name: "Reddit（7つの実務・SaaS板）",

@@ -20,7 +20,8 @@ import {
   LOCALES,
   type Locale,
 } from "@/i18n/config";
-import { formatTpl, type HeaderIslandCopy } from "@/i18n/island-copy";
+import { formatTpl } from "@/i18n/format-tpl";
+import type { HeaderIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
 import {
   AFR_FOCUS_SEARCH_EVENT,
@@ -205,13 +206,29 @@ export function HeaderControls({
       }
     };
 
+    const onPageShowOrStorage = (ev: Event) => {
+      if (
+        ev.type === "storage" &&
+        (ev as StorageEvent).key &&
+        !(ev as StorageEvent).key!.startsWith("afr-")
+      ) {
+        return;
+      }
+      const { nextMap } = loadSavedSnapshotsFromStorage();
+      setSavedCount(Object.keys(nextMap).length);
+    };
+
     window.addEventListener(AFR_SEARCH_CHANGE_EVENT, onSearchSync);
     window.addEventListener(AFR_SAVED_STATE_EVENT, onSavedSync);
+    window.addEventListener("pageshow", onPageShowOrStorage);
+    window.addEventListener("storage", onPageShowOrStorage);
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener("click", onLogoClick);
     return () => {
       window.removeEventListener(AFR_SEARCH_CHANGE_EVENT, onSearchSync);
       window.removeEventListener(AFR_SAVED_STATE_EVENT, onSavedSync);
+      window.removeEventListener("pageshow", onPageShowOrStorage);
+      window.removeEventListener("storage", onPageShowOrStorage);
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("click", onLogoClick);
     };

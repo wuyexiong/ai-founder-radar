@@ -164,8 +164,21 @@ export function parseShopifyAppDetailHtml(
       : name;
   }
 
+  // Scope `$X/month` tier extraction strictly before recommendation carousels ("More apps like this",
+  // "Built by this developer") so 100% free apps never inherit competitor footer pricing.
+  const pricingHtmlSlice =
+    html.split(
+      /(?:More\s+apps\s+like\s+this|Similar\s+apps|Built\s+by\s+this\s+developer|Recommended\s+apps)/i
+    )[0] ?? html;
+  const pricingStripped = pricingHtmlSlice
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+
   const priceSet = new Set<number>();
-  for (const pm of stripped.matchAll(
+  for (const pm of pricingStripped.matchAll(
     /(\$\d[\d,]*(?:\.\d{1,2})?)\s*(?:\/\s*month|per\s+month|\/\s*mo\b)/gi
   )) {
     const val = parseDollarValue(pm[1]);

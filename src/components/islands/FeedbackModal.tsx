@@ -53,18 +53,20 @@ export function FeedbackModal({
   copy,
   turnstileSiteKey,
   initialOpen = false,
+  initialOpener = null,
 }: {
   locale: Locale;
   copy: FeedbackIslandCopy;
   turnstileSiteKey?: string;
   initialOpen?: boolean;
+  initialOpener?: HTMLElement | null;
 }) {
   const titleId = useId();
   const messageId = useId();
   const contactId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(initialOpener);
   const tokenWaiterRef = useRef<((tok: string) => void) | null>(null);
 
   const [open, setOpen] = useState(initialOpen);
@@ -173,6 +175,7 @@ export function FeedbackModal({
 
   const resetFormForAnother = () => {
     setMessage("");
+    setTurnstileFailed(false);
     setTurnstileToken("");
     setTurnstileResetNonce((n) => n + 1);
     setStatus("idle");
@@ -228,13 +231,21 @@ export function FeedbackModal({
             tokenWaiterRef.current = null;
             resolve("");
           }
-        }, 3500);
+        }, 12_000);
         tokenWaiterRef.current = (tok: string) => {
           clearTimeout(timer);
           resolve(tok);
         };
       });
     }
+
+    const resetConsumedTurnstile = () => {
+      setTurnstileFailed(false);
+      if (effectiveToken) {
+        setTurnstileToken("");
+        setTurnstileResetNonce((n) => n + 1);
+      }
+    };
 
     const pagePath =
       typeof window !== "undefined"
@@ -270,6 +281,7 @@ export function FeedbackModal({
           result: "submitted",
         });
       } else if (res.status === 429 || data?.code === "RATE_LIMITED") {
+        resetConsumedTurnstile();
         setStatus("rate_limited");
         trackRadarEvent("feedback_submit", {
           locale,
@@ -277,10 +289,13 @@ export function FeedbackModal({
           result: "rate_limited",
         });
       } else if (data?.code === "DB_NOT_CONFIGURED") {
+        resetConsumedTurnstile();
         setStatus("local_demo");
       } else if (data?.code === "INVALID_MESSAGE") {
+        resetConsumedTurnstile();
         setStatus("too_short");
       } else {
+        setTurnstileFailed(false);
         setTurnstileToken("");
         setTurnstileResetNonce((n) => n + 1);
         setStatus("error");
@@ -291,6 +306,7 @@ export function FeedbackModal({
         });
       }
     } catch {
+      setTurnstileFailed(false);
       setTurnstileToken("");
       setTurnstileResetNonce((n) => n + 1);
       setStatus("error");

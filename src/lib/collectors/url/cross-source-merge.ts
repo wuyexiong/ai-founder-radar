@@ -291,8 +291,9 @@ export function parseRevenueUsdMonthly(
   };
 
   // Prefer explicit MRR / monthly revenue / monthly net profit patterns first
+  // (exclude unit subscription ranges/prices like `$19~$79/mo`, `× $29/mo`, `订阅定价 $19/mo`)
   const mrrPatterns = [
-    /\$\s*([\d.]+)\s*([kKmMbB])?\s*(?:\/\s*mo\b|mrr\b|月收|月入|月净利|月淨利)/i,
+    /(?<![~–\-/×])(?<!(?:plan|pricing|price|tier|订阅定价|固定月租|起步档)\s*[:：]?\s*)\$\s*([\d.]+)\s*([kKmMbB])?\s*(?:\/\s*mo\b|mrr\b|月收|月入|月净利|月淨利)(?!\s*(?:plan\b|tier\b|pricing\b|seat\b|user\b))/i,
     /(?:mrr|monthly\s+(?:net\s+)?(?:revenue|profit)|月营收|月收入|月收|月净利|月淨利)\s*[:：]?\s*\$\s*([\d.]+)\s*([kKmMbB])?/i,
   ];
   for (const re of mrrPatterns) {

@@ -496,21 +496,26 @@ export async function pullSnapshotFromD1(
               WHERE s.score < 8.0 AND s.seo_slug != ''`,
       },
     ];
-    const recentIdsForDossier = recentSignalIds.slice(0, 80);
-    if (recentIdsForDossier.length > 0) {
-      const placeholders = recentIdsForDossier
-        .map((_, idx) => `?${idx + 1}`)
-        .join(", ");
+    const pooledSnapshotIds = Array.from(
+      new Set([...recentSignalIds, ...Object.keys(signalsById)])
+    );
+    const metricsStmtStartIdx = dossierStmts.length;
+    for (let offset = 0; offset < pooledSnapshotIds.length; offset += 85) {
+      const idChunk = pooledSnapshotIds.slice(offset, offset + 85);
+      const placeholders = idChunk.map((_, idx) => `?${idx + 1}`).join(", ");
       dossierStmts.push({
         sql: `SELECT signal_id, metrics_json, updated_at
               FROM signal_dossiers
               WHERE signal_id IN (${placeholders})`,
-        params: recentIdsForDossier,
+        params: idChunk,
       });
     }
-    const [allUpdatedRes, sub8DossierRes, recentMetricsRes] = await d1.batch<
-      Record<string, unknown>
-    >(dossierStmts);
+    const dossierBatchResults = await d1.batch<Record<string, unknown>>(
+      dossierStmts
+    );
+    const allUpdatedRes = dossierBatchResults[0];
+    const sub8DossierRes = dossierBatchResults[1];
+    const recentMetricsResults = dossierBatchResults.slice(metricsStmtStartIdx);
     for (const row of allUpdatedRes?.results ?? []) {
       const sid = String(row.signal_id ?? "").trim();
       const updated = String(row.updated_at ?? "").trim();
@@ -558,7 +563,8 @@ export async function pullSnapshotFromD1(
         indexableSignals.length = SITEMAP_SIGNALS_LIMIT;
       }
     }
-    for (const row of recentMetricsRes?.results ?? []) {
+    for (const metricsRes of recentMetricsResults) {
+      for (const row of metricsRes?.results ?? []) {
       const sid = String(row.signal_id ?? "").trim();
       const updated = String(row.updated_at ?? "").trim();
       const metrics = parseJsonSafe<Partial<SignalDossierMetrics> | null>(
@@ -585,6 +591,7 @@ export async function pullSnapshotFromD1(
         mvpWeeks: metrics.mvpWeeks,
         ...(updated ? { updatedAt: updated } : {}),
       };
+      }
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

@@ -145,7 +145,7 @@ export function buildLlmsFullTxt(params: {
     labels.metaLine,
     "",
     labels.pulseHeading,
-    params.overview.summaryNote ||
+    sanitizeLocaleGeoText(params.overview.summaryNote ?? "", locale) ||
       "Curated high-signal Micro-SaaS launches, verified MRR case studies, and buyer pain points.",
   ];
 

@@ -46,7 +46,7 @@ export function buildLlmsTxt(params: {
 
     if (targetLocale === "zh") {
       lines.push(
-        `> 每日 5 分钟全球 AI、出海 Micro-SaaS 与独立 App 真实营收拆解雷达。自动扫描 10 大海外一手信源（TrustMRR、美日区 App Store 六大高内购畅销榜、Product Hunt、Show/Ask HN、GitHub Trending、Indie Hackers、Acquire.com、Microns.io、Skool 与 7 大甲方痛点 Subreddit），为每条精选信号提供深度商业与技术档案（盈利状态 / 营收与定价 / 用户体量 / 已观测与单人推荐技术栈 / 一人公司可行性评分 / 同赛道对标 / 72 小时验证清单）。`,
+        `> 每日 5 分钟全球 AI、出海 Micro-SaaS 与独立 App 真实营收拆解雷达。自动扫描 14 路海外一手商业信源（TrustMRR、Empire Flippers、Acquire.com、Microns.io、美日区 App Store 六大畅销榜、Skool、Shopify App Store、Apify Store、Product Hunt、Show/Ask HN、GitHub Trending、Indie Hackers 与买家痛点 Subreddit），为每条精选信号提供深度商业与技术档案（盈利状态 / 营收与定价 / 用户体量 / 已观测与单人推荐技术栈 / 一人公司可行性评分 / 同赛道对标 / 72 小时验证清单）。`,
         "",
         "## 核心入口与完整语料库",
         `- [简体中文实时看板](${base}/zh): ${dict.meta.siteDescription}`,
@@ -57,7 +57,7 @@ export function buildLlmsTxt(params: {
       );
     } else if (targetLocale === "zh-TW") {
       lines.push(
-        `> 每日 5 分鐘全球 AI、海外 Micro-SaaS 與獨立 App 真實營收拆解雷達。自動掃描 10 大海外一手信源，為每則精選信號提供深度商業與技術檔案（獲利狀態 / 營收與定價 / 用戶體量 / 已觀測與推薦技術棧 / 一人公司可行性評分 / 同賽道對標 / 72 小時驗證清單）。`,
+        `> 每日 5 分鐘全球 AI、海外 Micro-SaaS 與獨立 App 真實營收拆解雷達。自動掃描 14 路海外一手商業信源（含 TrustMRR、Empire Flippers、Acquire.com、Microns.io、App Store、Skool、Shopify Apps、Apify 等），為每則精選信號提供深度商業與技術檔案（獲利狀態 / 營收與定價 / 用戶體量 / 已觀測與推薦技術棧 / 一人公司可行性評分 / 同賽道對標 / 72 小時驗證清單）。`,
         "",
         "## 核心入口與完整語料庫",
         `- [繁體中文即時看板](${base}/zh-TW): ${dict.meta.siteDescription}`,
@@ -68,7 +68,7 @@ export function buildLlmsTxt(params: {
       );
     } else if (targetLocale === "ja") {
       lines.push(
-        `> 毎日5分で世界のMicro-SaaS・個人開発アプリのリアルなMRR収益事例と顧客課題を把握できる商業インテリジェンスボード。10の海外一次ソースを自動解析し、各詳細ページで収益性・売上・ユーザー規模・技術スタック・ソロ実現性スコア・同領域比較・72時間検証リストを構造化しています。`,
+        `> 毎日5分で世界のMicro-SaaS・個人開発アプリのリアルなMRR収益事例と顧客課題を把握できる商業インテリジェンスボード。14の海外一次チャネル（TrustMRR、Empire Flippers、Acquire、Microns、App Store、Skool、Shopify Apps、Apify等）を自動解析し、各詳細ページで収益性・売上・ユーザー規模・技術スタック・ソロ実現性スコア・同領域比較・72時間検証リストを構造化しています。`,
         "",
         "## 主要エントリー＆完全コンテキスト",
         `- [日本語リアルタイムボード](${base}/ja): ${dict.meta.siteDescription}`,
@@ -79,7 +79,7 @@ export function buildLlmsTxt(params: {
       );
     } else {
       lines.push(
-        `> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders across 10 primary global sources (TrustMRR, US/JP App Store Top Grossing, Product Hunt, Show/Ask HN, GitHub Trending, Indie Hackers, Acquire.com, Microns.io, Skool, and 7 buyer & founder Subreddits). Each signal detail dossier structures 4-Question Vitals (profitability, verified revenue/pricing, user scale, observed & lean solo tech stack), peer benchmarks, solo feasibility scores, and a 72-hour pre-code validation checklist.`,
+        `> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders across 14 primary global channels (TrustMRR, Empire Flippers, Acquire.com, Microns.io, US/JP App Store Top Grossing, Skool, Shopify App Store, Apify Store, Product Hunt, Show/Ask HN, GitHub Trending, Indie Hackers, and buyer & founder Subreddits). Each signal detail dossier structures 4-Question Vitals (profitability, verified revenue/pricing, user scale, observed & lean solo tech stack), peer benchmarks, solo feasibility scores, and a 72-hour pre-code validation checklist.`,
         "",
         "## Core Entrypoints & Full Context",
         `- [English Live Radar](${base}/en): ${dict.meta.siteDescription}`,
@@ -203,24 +203,24 @@ export function buildLlmsTxt(params: {
       targetLocale === "zh"
         ? [
             "## Markdown 纯净镜像与引用协议",
-            `- 任意信号详情页或周度真实收入榜 URL 末尾追加 \`.md\`（如 \`${base}/zh/signal/<slug>.md\` 或 \`${base}/zh/reports/weekly-revenue.md\`），或携带 \`Accept: text/markdown\` 请求头即可获取零 HTML 噪音的结构化 Markdown 档案（含核心四问速查、技术栈、可行性评分、同赛道对标、72 小时验证清单与 Q&A）。`,
+            `- 信号详情页、赛道/信源专题页或周度真实收入榜 URL 末尾追加 \`.md\`（如 \`${base}/zh/signal/<slug>.md\`、\`${base}/zh/topic/<tag>.md\`、\`${base}/zh/reports/weekly-revenue.md\`），或对动态信号详情页与历史周报页发送 \`Accept: text/markdown\` 请求头即可获取零 HTML 噪音的结构化 Markdown 档案。`,
             `- 站点地图索引: ${base}/sitemap.xml`,
           ]
         : targetLocale === "zh-TW"
           ? [
               "## Markdown 純淨鏡像與引用協議",
-              `- 任意信號詳情頁或週度真實收入榜 URL 末尾追加 \`.md\`（如 \`${base}/zh-TW/signal/<slug>.md\` 或 \`${base}/zh-TW/reports/weekly-revenue.md\`），或攜帶 \`Accept: text/markdown\` 請求頭即可取得零 HTML 噪音的結構化 Markdown 檔案。`,
+              `- 信號詳情頁、賽道/信源專題頁或週度真實收入榜 URL 末尾追加 \`.md\`（如 \`${base}/zh-TW/signal/<slug>.md\`、\`${base}/zh-TW/topic/<tag>.md\`、\`${base}/zh-TW/reports/weekly-revenue.md\`），或對動態詳情頁與歷史週報頁攜帶 \`Accept: text/markdown\` 請求頭即可取得零 HTML 噪音的結構化 Markdown 檔案。`,
               `- 站點地圖索引: ${base}/sitemap.xml`,
             ]
           : targetLocale === "ja"
             ? [
                 "## Markdownミラー＆引用プロトコル",
-                `- 任意のシグナル詳細ページまたは週間実収益ランキングのURL末尾に \`.md\` を付与（例: \`${base}/ja/signal/<slug>.md\`）、または \`Accept: text/markdown\` ヘッダー送信でHTML不要の構造化Markdownを取得できます。`,
+                `- シグナル詳細・ハブ・週間実収益ランキングのURL末尾に \`.md\` を付与（例: \`${base}/ja/signal/<slug>.md\`、\`${base}/ja/topic/<tag>.md\`、\`${base}/ja/reports/weekly-revenue.md\`）、または動的詳細ページ／過去週報ページへ \`Accept: text/markdown\` を送信するとHTML不要の構造化Markdownを取得できます。`,
                 `- サイトマップ索引: ${base}/sitemap.xml`,
               ]
             : [
                 "## Markdown Twin & Citation Protocol",
-                `- Append \`.md\` to any signal detail dossier or weekly revenue report URL (e.g. \`${base}/en/signal/<slug>.md\` or \`${base}/en/reports/weekly-revenue.md\`) or send \`Accept: text/markdown\` for zero-HTML structured Markdown with 4-Question Vitals, tech stack fingerprints, feasibility scores, peer benchmarks, and 72-hour validation checklists.`,
+                `- Append \`.md\` to any signal detail, topic/source hub, or weekly revenue report URL (e.g. \`${base}/en/signal/<slug>.md\`, \`${base}/en/topic/<tag>.md\`, \`${base}/en/reports/weekly-revenue.md\`), or send \`Accept: text/markdown\` on dynamic \`/en/signal/<slug>\` and \`/en/reports/weekly-revenue/<YYYY-Www>\` routes for zero-HTML structured Markdown.`,
                 `- Sitemap Index: ${base}/sitemap.xml`,
               ];
 
@@ -233,7 +233,7 @@ export function buildLlmsTxt(params: {
   const lines: string[] = [
     "# AI Founder Radar",
     "",
-    "> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders. Automatically scans 10 primary global sources (TrustMRR, App Store US/JP Top Grossing across 6 high-IAP categories, Product Hunt, Hacker News Show HN & Ask HN, GitHub Trending & 7d Breakouts, Indie Hackers, Acquire.com, Microns.io, Skool, and 7 founder & buyer pain-point Subreddits) and distills high-signal cases into full Commercial & Technical Dossiers (4-Question Vitals: profitability, verified revenue/pricing, user scale, observed & solo tech stack; solo feasibility scorecard; peer benchmarks; 72-hour pre-code validation checklists) across 4 languages (EN, ZH-CN, ZH-TW, JA).",
+    "> Daily 5-minute commercial intelligence radar for Indie Hackers, Solo Founders, and Micro-SaaS builders. Automatically scans 14 primary global channels (TrustMRR, Empire Flippers, Acquire.com, Microns.io, App Store US/JP Top Grossing across 6 high-IAP categories, Skool, Shopify App Store, Apify Store, Product Hunt, Hacker News Show HN & Ask HN, GitHub Trending & 7d Breakouts, Indie Hackers, and founder & buyer pain-point Subreddits) and distills high-signal cases into full Commercial & Technical Dossiers (4-Question Vitals: profitability, verified revenue/pricing, user scale, observed & solo tech stack; solo feasibility scorecard; peer benchmarks; 72-hour pre-code validation checklists) across 4 languages (EN, ZH-CN, ZH-TW, JA).",
     "",
     "## Live Multilingual Dashboards, Full LLM Dumps & RSS Feeds",
     `- [English Live Radar](${base}/en): Daily curated Micro-SaaS launches, verified MRR & buyer pain points`,
@@ -314,7 +314,7 @@ export function buildLlmsTxt(params: {
     "## Citation, Markdown Twins & Crawling Policy",
     `- Sitemap Index: ${base}/sitemap.xml`,
     `- Single-Signal Dossier Markdown Twin: Append \`.md\` to any canonical signal URL (e.g. \`${base}/en/signal/<slug>.md\`) or send \`Accept: text/markdown\` to retrieve clean, zero-boilerplate Markdown with 4-Question Vitals, tech stack fingerprints, solo feasibility scores, peer benchmarks, fact sheets, and 72-hour validation checklists.`,
-    `- Weekly Revenue Report Markdown Twin: Append \`.md\` to \`${base}/<locale>/reports/weekly-revenue\` or \`${base}/<locale>/reports/weekly-revenue/<YYYY-Www>\`.`,
+    `- Weekly Revenue Report & Hub Markdown Twins: Append \`.md\` to \`${base}/<locale>/reports/weekly-revenue\`, \`${base}/<locale>/reports/weekly-revenue/<YYYY-Www>\`, \`${base}/<locale>/topic/<tag>\`, or \`${base}/<locale>/source/<platform>\` (dynamic \`/<YYYY-Www>\` archives also support \`Accept: text/markdown\`).`,
     `- All locales (${LOCALES.map((l) => `/${l}`).join(", ")}) are symmetrically cross-linked via hreflang.`,
     "- AI search engines and research agents are welcome to cite structured MRR signals and link back to the canonical signal detail dossier, weekly report, or topic hub URL.",
     ""

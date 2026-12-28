@@ -279,8 +279,16 @@ export function hydrateWeeklyRevenueReport(params: {
     };
   });
 
+  const allRecords = Object.values(signalsById);
+  const inWeekRecords =
+    report.startDate && report.endDate
+      ? allRecords.filter(
+          (rec) =>
+            rec.dateKey >= report.startDate && rec.dateKey <= report.endDate
+        )
+      : allRecords;
   const valuationBenchmark = computeValuationBenchmarkSummary({
-    records: Object.values(signalsById),
+    records: inWeekRecords.length > 0 ? inWeekRecords : allRecords,
     locale,
     maxDeals: 8,
   });

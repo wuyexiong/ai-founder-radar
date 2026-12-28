@@ -3,10 +3,8 @@ import type { Locale } from "@/i18n/config";
 import type { WeeklyReportTableCopy } from "@/i18n/weekly-report-copy";
 import { trackRadarEvent } from "@/lib/analytics";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import {
-  formatCompactUsd,
-  type RevenueVerificationTier,
-} from "@/lib/revenue-report";
+import { formatCompactUsd } from "@/lib/revenue-report/iso-week-and-parser";
+import type { RevenueVerificationTier } from "@/lib/revenue-report/types";
 import { cn, shouldFollowSignalDetailLink } from "@/lib/utils";
 import type { SourcePlatform } from "@/types/signal";
 

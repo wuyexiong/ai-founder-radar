@@ -89,22 +89,6 @@ export function registerFeedbackRoutes(app: Hono<HonoAppEnv>): void {
         : DEFAULT_LOCALE;
     const pagePath = sanitizeFeedbackPagePath(payload.pagePath);
 
-    const turnstileCheck = await verifyOptionalTurnstileToken({
-      payload,
-      headers: c.req.raw.headers,
-      clientIp: ip,
-      expectedAction: "feedback_submit",
-      env: c.env,
-      requestUrl: c.req.url,
-    });
-    if (!turnstileCheck.ok) {
-      return c.json(
-        { ok: false, code: turnstileCheck.code },
-        turnstileCheck.status as 400 | 403 | 502,
-        NO_STORE_HEADERS
-      );
-    }
-
     const d1 = resolveD1Executor(c.env);
     if (!d1 || !hasD1Configured(c.env)) {
       return c.json(
@@ -135,6 +119,22 @@ export function registerFeedbackRoutes(app: Hono<HonoAppEnv>): void {
             NO_STORE_HEADERS
           );
         }
+      }
+
+      const turnstileCheck = await verifyOptionalTurnstileToken({
+        payload,
+        headers: c.req.raw.headers,
+        clientIp: ip,
+        expectedAction: "feedback_submit",
+        env: c.env,
+        requestUrl: c.req.url,
+      });
+      if (!turnstileCheck.ok) {
+        return c.json(
+          { ok: false, code: turnstileCheck.code },
+          turnstileCheck.status as 400 | 403 | 502,
+          NO_STORE_HEADERS
+        );
       }
 
       const id = `fb_${crypto.randomUUID()}`;

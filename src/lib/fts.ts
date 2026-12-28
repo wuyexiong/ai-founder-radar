@@ -148,6 +148,11 @@ export function extractIndexableDomainTokens(
           (segments[0] === "products" || segments[0] === "posts") &&
           segments[1]) ||
         (host === "trustmrr.com" && segments[0] === "startup" && segments[1]) ||
+        ((host === "acquire.com" || host === "app.acquire.com") &&
+          (segments[0] === "startup" ||
+            segments[0] === "listings" ||
+            segments[0] === "public") &&
+          segments[1]) ||
         (host === "microns.io" &&
           segments[0] === "startup-listings" &&
           segments[1]) ||

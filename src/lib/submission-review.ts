@@ -647,7 +647,12 @@ export async function approveAndPublishSubmission(params: {
   }
 
   const nowIso = new Date().toISOString();
-  const upsertStmts = buildSignalUpsertStatements(record, "source_url");
+  // Use `"id"` conflict target when updating a pre-existing `source_url` row (whose `id` was already
+  // aligned above) so `date_key` and `published_at` advance to `dateKey` and surface on today's board.
+  const upsertStmts = buildSignalUpsertStatements(
+    record,
+    existingSignal?.id ? "id" : "source_url"
+  );
   await params.d1.batch([
     {
       sql: `UPDATE product_submissions SET status = ?1 WHERE id = ?2`,
@@ -657,9 +662,13 @@ export async function approveAndPublishSubmission(params: {
     ...buildHubStatsRefreshStatements(nowIso),
     {
       sql: `UPDATE daily_stats
-            SET updated_at = ?1
-            WHERE date_key = (SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 1)`,
-      params: [nowIso],
+            SET selected_count = (SELECT COUNT(*) FROM signal_items WHERE date_key = daily_stats.date_key),
+                updated_at = ?1
+            WHERE date_key = COALESCE(
+              (SELECT date_key FROM daily_stats WHERE date_key = ?2 LIMIT 1),
+              (SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 1)
+            )`,
+      params: [nowIso, dateKey],
     },
   ]);
   await refreshCorpusRuntimeSnapshot(params.d1, { nowIso });

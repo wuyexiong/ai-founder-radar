@@ -173,6 +173,44 @@ export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
     options?.platformFloors ?? DAILY_PRIORITY_PLATFORM_FLOORS;
   const shouldScaleDefaultFloors = options?.platformFloors === undefined;
 
+  const availableByPlatform = new Map<string, number>();
+  for (const row of orderedRows) {
+    const plat = getRowSourcePlatform(row);
+    if (plat) {
+      availableByPlatform.set(plat, (availableByPlatform.get(plat) ?? 0) + 1);
+    }
+  }
+
+  // Compute active floor demand across platforms actually present in `orderedRows`.
+  // When <= 8 sources are active (demand <= 55 at cap = 60), preserve exact configured floors (e.g. PH 10, HN 10, AppStore 10).
+  // When 9..13 sources are active simultaneously (demand up to 71 > 55), proportionally scale active floors
+  // into 80% of `cap` (48 at cap = 60) so tail sources (Shopify, Apify, IH) are never starved and >= 20% seats
+  // remain open for Pass 2 category diversity and Pass 3 global score-DESC top picks.
+  let activeFloorDemand = 0;
+  if (shouldScaleDefaultFloors) {
+    for (const [platformKey, configuredFloor] of Object.entries(
+      rawPlatformFloors
+    )) {
+      const numericFloor = Number(configuredFloor ?? 0);
+      if (!Number.isFinite(numericFloor) || numericFloor <= 0) continue;
+      const normPlat = platformKey.trim().toLowerCase();
+      const avail = availableByPlatform.get(normPlat) ?? 0;
+      if (avail <= 0) continue;
+      const baseTarget =
+        scaleFactor === 1
+          ? Math.floor(numericFloor)
+          : Math.max(cap >= 12 ? 1 : 0, Math.floor(numericFloor * scaleFactor));
+      activeFloorDemand += Math.min(avail, baseTarget);
+    }
+  }
+  const maxFloorSeatBudget =
+    cap >= 55 ? 55 : Math.max(1, Math.floor(cap * 0.85));
+  const scaledOverflowBudget = Math.max(1, Math.floor(cap * 0.8));
+  const activeOverflowScale =
+    shouldScaleDefaultFloors && activeFloorDemand > maxFloorSeatBudget
+      ? scaledOverflowBudget / activeFloorDemand
+      : 1;
+
   const rawSoftCaps = options?.platformSoftCaps ?? DAILY_PLATFORM_SOFT_CAPS;
   const shouldScaleDefaultSoftCaps = options?.platformSoftCaps === undefined;
   const effectiveSoftCaps = new Map<string, number>();
@@ -203,7 +241,7 @@ export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
     if (!Number.isFinite(numericFloor) || numericFloor <= 0) continue;
 
     const normalizedPlatform = platformKey.trim().toLowerCase();
-    const targetFloor = shouldScaleDefaultFloors
+    const baseTargetFloor = shouldScaleDefaultFloors
       ? Math.min(
           cap,
           scaleFactor === 1
@@ -211,6 +249,13 @@ export function selectBalancedDailyRows<T extends DailyBalanceCandidate>(
             : Math.max(cap >= 12 ? 1 : 0, Math.floor(numericFloor * scaleFactor))
         )
       : Math.min(Math.floor(numericFloor), cap);
+    const targetFloor =
+      activeOverflowScale < 1 && baseTargetFloor > 0
+        ? Math.max(
+            cap >= 13 ? 1 : 0,
+            Math.floor(baseTargetFloor * activeOverflowScale)
+          )
+        : baseTargetFloor;
 
     if (targetFloor <= 0) continue;
 

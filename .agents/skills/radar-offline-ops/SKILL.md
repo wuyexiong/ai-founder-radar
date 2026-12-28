@@ -14,7 +14,7 @@ description: >-
 
 1. **`scripts/sync-radar.ts`** (orchestrates `scripts/sync/*`):
    - `sync/daily-pipeline.ts`: Idempotency lock (`--skip-if-synced`), LLM distillation (`src/lib/ai-distiller/*`), `>= 6.3` score filter
-   - `sync/daily-collect.ts`: 11-source scrape, 30d D1 dedup & `#milestone-*` detection
+   - `sync/daily-collect.ts`: 14-source scrape, 30d/sticky D1 dedup & `#milestone-*` detection
    - `sync/daily-persist.ts`: `ON CONFLICT(source_url)` batch D1 upsert + `rowid` `signal_fts` sync + `signal_dossiers` + orthogonal `daily_stats` (`updated_at`, `us_night_checked_at`) + `corpus_meta` + weekly reports (`src/lib/weekly-report-sync.ts`)
    - `sync/backfill-metadata.ts`: `--backfill-metadata`
    - `sync/backfill-translations.ts`: `--backfill-only` (rolling 7d & historical 4-locale OpenCC/LLM backfill)
