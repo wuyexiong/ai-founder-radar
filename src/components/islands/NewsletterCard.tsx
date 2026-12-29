@@ -6,7 +6,14 @@ import type { NewsletterIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
 import type { NewsletterCadence } from "@/lib/newsletter";
 import { cn } from "@/lib/utils";
-import { TurnstileField } from "./TurnstileField";
+import {
+  isLocalhostTurnstileRuntime,
+  normalizeTurnstileSiteKey,
+  resolveTurnstileSubmitDecision,
+  shouldAllowTokenlessFallbackPost,
+  TurnstileField,
+  type TurnstileStatus,
+} from "./TurnstileField";
 
 export type NewsletterPlacement =
   | "sidebar"
@@ -45,7 +52,7 @@ export function NewsletterCard({
   const [turnstileActivated, setTurnstileActivated] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
-  const [turnstileFailed, setTurnstileFailed] = useState(false);
+  const turnstileStatusRef = useRef<TurnstileStatus>("idle");
   const [status, setStatus] = useState<SubscribeUiStatus>("idle");
   const tokenWaiterRef = useRef<((tok: string) => void) | null>(null);
 
@@ -59,18 +66,7 @@ export function NewsletterCard({
     };
   }, []);
 
-  const handleTurnstileTokenChange = (tok: string) => {
-    setTurnstileToken(tok);
-    if (tok) setTurnstileFailed(false);
-    if (tok && tokenWaiterRef.current) {
-      const resolve = tokenWaiterRef.current;
-      tokenWaiterRef.current = null;
-      resolve(tok);
-    }
-  };
-
-  const handleTurnstileLoadError = () => {
-    setTurnstileFailed(true);
+  const cancelPendingWaiter = () => {
     if (tokenWaiterRef.current) {
       const resolve = tokenWaiterRef.current;
       tokenWaiterRef.current = null;
@@ -78,22 +74,67 @@ export function NewsletterCard({
     }
   };
 
+  const handleTurnstileTokenChange = (tok: string) => {
+    setTurnstileToken(tok);
+    if (tok && tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve(tok);
+    }
+  };
+
+  const handleTurnstileStatusChange = (nextStatus: TurnstileStatus) => {
+    turnstileStatusRef.current = nextStatus;
+    if (
+      nextStatus === "interactive" ||
+      nextStatus === "error" ||
+      nextStatus === "timeout"
+    ) {
+      cancelPendingWaiter();
+    }
+  };
+
+  const handleTurnstileLoadError = () => {
+    cancelPendingWaiter();
+  };
+
   const handleSubmit = async (e: TargetedSubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = emailInput.trim();
     if (!trimmed || status === "submitting") return;
 
+    const hasSiteKey = Boolean(normalizeTurnstileSiteKey(turnstileSiteKey));
+    const allowLocalBypass = isLocalhostTurnstileRuntime();
+    const decision = resolveTurnstileSubmitDecision({
+      hasSiteKey,
+      token: turnstileToken,
+      status: turnstileStatusRef.current,
+      allowLocalhostBypass: allowLocalBypass,
+    });
+
+    if (decision === "prompt_interactive") {
+      setStatus("error");
+      return;
+    }
+
     setStatus("submitting");
     let effectiveToken = turnstileToken;
-    if (turnstileSiteKey?.trim() && !effectiveToken && !turnstileFailed) {
+    let waiterTimedOut = false;
+    if (decision === "wait_for_token" || decision === "reset_and_retry") {
       setTurnstileActivated(true);
+      if (decision === "reset_and_retry") {
+        setTurnstileToken("");
+        turnstileStatusRef.current = "verifying";
+        setTurnstileResetNonce((n) => n + 1);
+      }
       effectiveToken = await new Promise<string>((resolve) => {
         const timer = setTimeout(() => {
           if (tokenWaiterRef.current) {
+            waiterTimedOut = true;
             tokenWaiterRef.current = null;
             resolve("");
           }
-        }, 12_000);
+        }, 10_000);
         tokenWaiterRef.current = (tok: string) => {
           clearTimeout(timer);
           resolve(tok);
@@ -101,10 +142,24 @@ export function NewsletterCard({
       });
     }
 
+    if (
+      !effectiveToken &&
+      !shouldAllowTokenlessFallbackPost({
+        hasSiteKey,
+        allowLocalhostBypass: allowLocalBypass,
+      })
+    ) {
+      if (waiterTimedOut && turnstileStatusRef.current === "verifying") {
+        turnstileStatusRef.current = "timeout";
+      }
+      setStatus("error");
+      return;
+    }
+
     const resetConsumedTurnstile = () => {
-      setTurnstileFailed(false);
       if (effectiveToken) {
         setTurnstileToken("");
+        turnstileStatusRef.current = "verifying";
         setTurnstileResetNonce((n) => n + 1);
       }
     };
@@ -157,9 +212,11 @@ export function NewsletterCard({
         resetConsumedTurnstile();
         setStatus("local_demo");
       } else {
-        setTurnstileFailed(false);
-        setTurnstileToken("");
-        setTurnstileResetNonce((n) => n + 1);
+        if (turnstileStatusRef.current !== "interactive") {
+          setTurnstileToken("");
+          turnstileStatusRef.current = "verifying";
+          setTurnstileResetNonce((n) => n + 1);
+        }
         setStatus("error");
         trackRadarEvent("newsletter_submit", {
           locale,
@@ -169,9 +226,11 @@ export function NewsletterCard({
         });
       }
     } catch {
-      setTurnstileFailed(false);
-      setTurnstileToken("");
-      setTurnstileResetNonce((n) => n + 1);
+      if (turnstileStatusRef.current !== "interactive") {
+        setTurnstileToken("");
+        turnstileStatusRef.current = "verifying";
+        setTurnstileResetNonce((n) => n + 1);
+      }
       setStatus("error");
       trackRadarEvent("newsletter_submit", {
         locale,
@@ -447,6 +506,7 @@ export function NewsletterCard({
               active={turnstileActivated || emailInput.trim().length > 0}
               resetNonce={turnstileResetNonce}
               onTokenChange={handleTurnstileTokenChange}
+              onStatusChange={handleTurnstileStatusChange}
               onLoadError={handleTurnstileLoadError}
             />
             {status === "rate_limited" && (

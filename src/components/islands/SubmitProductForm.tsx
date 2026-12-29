@@ -10,7 +10,14 @@ import {
   buildFeaturedBadgeSnippets,
 } from "@/lib/submissions";
 import { cn } from "@/lib/utils";
-import { normalizeTurnstileSiteKey, TurnstileField } from "./TurnstileField";
+import {
+  isLocalhostTurnstileRuntime,
+  normalizeTurnstileSiteKey,
+  resolveTurnstileSubmitDecision,
+  shouldAllowTokenlessFallbackPost,
+  TurnstileField,
+  type TurnstileStatus,
+} from "./TurnstileField";
 
 export interface SubmitProductFormProps {
   locale: Locale;
@@ -36,7 +43,13 @@ export function SubmitProductForm({
   const [honeypot, setHoneypot] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
-  const [turnstileFailed, setTurnstileFailed] = useState(false);
+  const [turnstileStatus, setTurnstileStatus] = useState<TurnstileStatus>(
+    turnstileSiteKey ? "verifying" : "idle"
+  );
+  const [turnstileHighlight, setTurnstileHighlight] = useState(false);
+  const turnstileStatusRef = useRef<TurnstileStatus>(turnstileStatus);
+  turnstileStatusRef.current = turnstileStatus;
+  const turnstileBoxRef = useRef<HTMLDivElement>(null);
   const tokenWaiterRef = useRef<((tok: string) => void) | null>(null);
 
   useEffect(() => {
@@ -49,23 +62,63 @@ export function SubmitProductForm({
     };
   }, []);
 
-  const handleTurnstileTokenChange = (tok: string) => {
-    setTurnstileToken(tok);
-    if (tok) setTurnstileFailed(false);
-    if (tok && tokenWaiterRef.current) {
-      const resolve = tokenWaiterRef.current;
-      tokenWaiterRef.current = null;
-      resolve(tok);
-    }
-  };
-
-  const handleTurnstileLoadError = () => {
-    setTurnstileFailed(true);
+  const cancelPendingTokenWaiter = () => {
     if (tokenWaiterRef.current) {
       const resolve = tokenWaiterRef.current;
       tokenWaiterRef.current = null;
       resolve("");
     }
+  };
+
+  const handleTurnstileTokenChange = (tok: string) => {
+    setTurnstileToken(tok);
+    if (tok) {
+      setTurnstileHighlight(false);
+      setErrorMsg((prev) => (prev === copy.errTurnstile ? null : prev));
+      if (tokenWaiterRef.current) {
+        const resolve = tokenWaiterRef.current;
+        tokenWaiterRef.current = null;
+        resolve(tok);
+      }
+    }
+  };
+
+  const handleTurnstileStatusChange = (nextStatus: TurnstileStatus) => {
+    turnstileStatusRef.current = nextStatus;
+    setTurnstileStatus(nextStatus);
+    if (nextStatus === "verified") {
+      setTurnstileHighlight(false);
+    } else if (
+      nextStatus === "interactive" ||
+      nextStatus === "error" ||
+      nextStatus === "timeout"
+    ) {
+      // Stop any active submit spinner immediately so the user sees the checkbox/retry prompt
+      cancelPendingTokenWaiter();
+    }
+  };
+
+  const handleTurnstileLoadError = () => {
+    cancelPendingTokenWaiter();
+  };
+
+  const focusTurnstileBox = () => {
+    setTurnstileHighlight(true);
+    try {
+      turnstileBoxRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    } catch {
+      // ignore in non-DOM test environments
+    }
+  };
+
+  const triggerTurnstileReset = () => {
+    setTurnstileToken("");
+    turnstileStatusRef.current = "verifying";
+    setTurnstileStatus("verifying");
+    setTurnstileResetNonce((n) => n + 1);
   };
 
   const [badgeTheme, setBadgeTheme] = useState<BadgeThemeVariant>("dark");
@@ -114,9 +167,8 @@ export function SubmitProductForm({
     setBadgeUrl("");
     setContactEmail("");
     setHoneypot("");
-    setTurnstileFailed(false);
-    setTurnstileToken("");
-    setTurnstileResetNonce((n) => n + 1);
+    setTurnstileHighlight(false);
+    triggerTurnstileReset();
     setErrorMsg(null);
     setSubmitted(false);
     setSubmittedFastTrack(false);
@@ -158,16 +210,39 @@ export function SubmitProductForm({
       return;
     }
 
+    const allowLocalBypass = isLocalhostTurnstileRuntime();
+    const hasSiteKey = Boolean(turnstileSiteKey);
+    const submitDecision = resolveTurnstileSubmitDecision({
+      hasSiteKey,
+      token: turnstileToken,
+      status: turnstileStatusRef.current,
+      allowLocalhostBypass: allowLocalBypass,
+    });
+
+    if (submitDecision === "prompt_interactive") {
+      setErrorMsg(copy.errTurnstile);
+      focusTurnstileBox();
+      return;
+    }
+
     setSubmitting(true);
     let effectiveToken = turnstileToken;
-    if (turnstileSiteKey && !effectiveToken && !turnstileFailed) {
+    let waiterTimedOut = false;
+    if (
+      submitDecision === "wait_for_token" ||
+      submitDecision === "reset_and_retry"
+    ) {
+      if (submitDecision === "reset_and_retry") {
+        triggerTurnstileReset();
+      }
       effectiveToken = await new Promise<string>((resolve) => {
         const timer = setTimeout(() => {
           if (tokenWaiterRef.current) {
+            waiterTimedOut = true;
             tokenWaiterRef.current = null;
             resolve("");
           }
-        }, 12_000);
+        }, 10_000);
         tokenWaiterRef.current = (tok: string) => {
           clearTimeout(timer);
           resolve(tok);
@@ -175,7 +250,24 @@ export function SubmitProductForm({
       });
     }
 
-    let shouldResetTurnstile = Boolean(effectiveToken || turnstileFailed);
+    if (
+      !effectiveToken &&
+      !shouldAllowTokenlessFallbackPost({
+        hasSiteKey,
+        allowLocalhostBypass: allowLocalBypass,
+      })
+    ) {
+      setSubmitting(false);
+      if (waiterTimedOut && turnstileStatusRef.current === "verifying") {
+        turnstileStatusRef.current = "timeout";
+        setTurnstileStatus("timeout");
+      }
+      setErrorMsg(copy.errTurnstile);
+      focusTurnstileBox();
+      return;
+    }
+
+    let shouldResetTurnstile = Boolean(effectiveToken);
     try {
       const res = await fetch("/api/submissions", {
         method: "POST",
@@ -212,8 +304,12 @@ export function SubmitProductForm({
         return;
       }
 
-      if (data?.code === "TURNSTILE_REQUIRED" && !effectiveToken) {
-        shouldResetTurnstile = false;
+      if (
+        data?.code === "TURNSTILE_REQUIRED" ||
+        data?.code === "TURNSTILE_FAILED"
+      ) {
+        shouldResetTurnstile = turnstileStatusRef.current !== "interactive";
+        focusTurnstileBox();
       }
 
       switch (data?.code) {
@@ -251,9 +347,7 @@ export function SubmitProductForm({
     } finally {
       setSubmitting(false);
       if (shouldResetTurnstile) {
-        setTurnstileFailed(false);
-        setTurnstileToken("");
-        setTurnstileResetNonce((n) => n + 1);
+        triggerTurnstileReset();
       }
     }
   };
@@ -565,13 +659,39 @@ export function SubmitProductForm({
       </div>
 
       {turnstileSiteKey && (
-        <TurnstileField
-          siteKey={turnstileSiteKey}
-          action="product_submit"
-          resetNonce={turnstileResetNonce}
-          onTokenChange={handleTurnstileTokenChange}
-          onLoadError={handleTurnstileLoadError}
-        />
+        <div
+          ref={turnstileBoxRef}
+          className={cn(
+            "rounded-lg transition-colors",
+            turnstileHighlight || turnstileStatus === "interactive"
+              ? "border border-amber-300/90 bg-amber-50/60 p-2.5 dark:border-amber-500/40 dark:bg-amber-950/20"
+              : ""
+          )}
+        >
+          {(turnstileStatus === "interactive" || turnstileHighlight) && (
+            <p className="mb-1 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+              {copy.turnstileInteractiveHint}
+            </p>
+          )}
+          <TurnstileField
+            siteKey={turnstileSiteKey}
+            action="product_submit"
+            appearance="always"
+            resetNonce={turnstileResetNonce}
+            onTokenChange={handleTurnstileTokenChange}
+            onStatusChange={handleTurnstileStatusChange}
+            onLoadError={handleTurnstileLoadError}
+          />
+          {(turnstileStatus === "error" || turnstileStatus === "timeout") && (
+            <button
+              type="button"
+              onClick={triggerTurnstileReset}
+              className="mt-1.5 inline-flex items-center text-[11px] font-semibold text-blue-600 underline underline-offset-2 hover:text-blue-700 cursor-pointer dark:text-blue-400"
+            >
+              {copy.turnstileRetryBtn}
+            </button>
+          )}
+        </div>
       )}
 
       {errorMsg && (

@@ -64,6 +64,9 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       errRateLimited:
         "Too many submissions from this network recently. Please try again later.",
       errTurnstile: "Please complete the human verification challenge and retry.",
+      turnstileInteractiveHint:
+        "Complete the verification checkbox below before submitting.",
+      turnstileRetryBtn: "Reload verification",
       errLocalDemo:
         "Local preview mode: D1 database is not connected. Submissions activate automatically on Cloudflare Workers.",
       errGeneric: "Submission failed temporarily. Please try again shortly.",
@@ -159,6 +162,8 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       errBadgeUrl: "请填写合法的公网 https:// 或 http:// 徽章所在页面地址。",
       errRateLimited: "当前网络提交过于频繁，请 10 分钟后再试。",
       errTurnstile: "请先完成人机校验后重新提交。",
+      turnstileInteractiveHint: "请先勾选下方人机验证框，通过后即可提交。",
+      turnstileRetryBtn: "重新加载人机验证",
       errLocalDemo:
         "当前为本地离线预览模式（未连接 D1 数据库），部署至 Cloudflare Workers 后自动生效。",
       errGeneric: "提交暂时失败，请稍后重试。",
@@ -253,6 +258,8 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       errBadgeUrl: "請填寫合法的公開 https:// 或 http:// 徽章所在頁面網址。",
       errRateLimited: "目前網路提交過於頻繁，請 10 分鐘後再試。",
       errTurnstile: "請先完成人機驗證後再重新提交。",
+      turnstileInteractiveHint: "請先勾選下方人機驗證框，通過後即可提交。",
+      turnstileRetryBtn: "重新載入人機驗證",
       errLocalDemo:
         "目前為本機離線預覽模式（未連接 D1 資料庫），部署至 Cloudflare Workers 後自動啟用。",
       errGeneric: "提交暫時失敗，請稍後重試。",
@@ -351,6 +358,9 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       errRateLimited:
         "短時間に送信が集中しています。しばらくしてから再度お試しください。",
       errTurnstile: "ボット対策認証を完了してから再度送信してください。",
+      turnstileInteractiveHint:
+        "送信前に下のボット対策チェックボックスを完了してください。",
+      turnstileRetryBtn: "認証を再読み込み",
       errLocalDemo:
         "ローカルオフラインプレビュー環境のためDB未接続です。Cloudflare Workers本番環境で自動有効化されます。",
       errGeneric: "一時的なエラーが発生しました。時間をおいて再度お試しください。",

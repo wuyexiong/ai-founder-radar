@@ -3,6 +3,11 @@ import { describe, it } from "node:test";
 import { h } from "preact";
 import { renderToString } from "preact-render-to-string";
 import { SubmitProductForm } from "../src/components/islands/SubmitProductForm";
+import {
+  isLocalhostTurnstileRuntime,
+  resolveTurnstileSubmitDecision,
+  shouldAllowTokenlessFallbackPost,
+} from "../src/components/islands/TurnstileField";
 import { createInMemoryD1Executor } from "../src/db/d1-cli";
 import { LOCALES } from "../src/i18n/config";
 import { getDictionary } from "../src/i18n/dictionaries";
@@ -97,6 +102,15 @@ describe("Task 4 (P2): Founder Product Submissions (/[locale]/submit & POST /api
       assert.ok(ssrHtml.includes('name="metricsProof"'));
       assert.ok(ssrHtml.includes('name="contactEmail"'));
       assert.ok(ssrHtml.includes('name="website"'), "includes hidden honeypot");
+      assert.ok(
+        ssrHtml.includes('data-turnstile-appearance="always"'),
+        "SubmitProductForm must render Turnstile with appearance=always so laptop/VPN users immediately see verification state"
+      );
+      assert.equal(
+        ssrHtml.includes("empty:hidden"),
+        false,
+        "Turnstile mount container must never use display:none (empty:hidden) before size=flexible renders"
+      );
 
       if (loc === "en") {
         const enSerialized = JSON.stringify({
@@ -412,5 +426,108 @@ describe("Task 4 (P2): Founder Product Submissions (/[locale]/submit & POST /api
     } finally {
       db.close();
     }
+  });
+
+  it("4. Turnstile submit pre-flight blocks doomed tokenless 403 POSTs in production, prompts immediately on interactive challenges, recovers from error/timeout, and preserves localhost dev bypass", () => {
+    // Ready token -> submit immediately
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: true,
+        token: "valid-token",
+        status: "verified",
+        allowLocalhostBypass: false,
+      }),
+      "submit_now"
+    );
+
+    // No sitekey configured -> submit immediately
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: false,
+        token: "",
+        status: "idle",
+        allowLocalhostBypass: false,
+      }),
+      "submit_now"
+    );
+
+    // Localhost dev bypass -> submit immediately even without token
+    assert.equal(isLocalhostTurnstileRuntime("localhost"), true);
+    assert.equal(isLocalhostTurnstileRuntime("127.0.0.1"), true);
+    assert.equal(isLocalhostTurnstileRuntime("radar.aibuildon.com"), false);
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: true,
+        token: "",
+        status: "error",
+        allowLocalhostBypass: true,
+      }),
+      "submit_now"
+    );
+    assert.equal(
+      shouldAllowTokenlessFallbackPost({
+        hasSiteKey: true,
+        allowLocalhostBypass: true,
+      }),
+      true
+    );
+
+    // Production interactive checkbox -> prompt immediately (ZERO 12s hang, ZERO doomed 403 POST)
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: true,
+        token: "",
+        status: "interactive",
+        allowLocalhostBypass: false,
+      }),
+      "prompt_interactive"
+    );
+
+    // Production error or timeout -> reset & retry instead of deadlocking or shooting tokenless 403
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: true,
+        token: "",
+        status: "error",
+        allowLocalhostBypass: false,
+      }),
+      "reset_and_retry"
+    );
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: true,
+        token: "",
+        status: "timeout",
+        allowLocalhostBypass: false,
+      }),
+      "reset_and_retry"
+    );
+
+    // Production verifying/expired -> wait for silent token, and never allow tokenless fallback POST
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: true,
+        token: "",
+        status: "verifying",
+        allowLocalhostBypass: false,
+      }),
+      "wait_for_token"
+    );
+    assert.equal(
+      resolveTurnstileSubmitDecision({
+        hasSiteKey: true,
+        token: "",
+        status: "expired",
+        allowLocalhostBypass: false,
+      }),
+      "wait_for_token"
+    );
+    assert.equal(
+      shouldAllowTokenlessFallbackPost({
+        hasSiteKey: true,
+        allowLocalhostBypass: false,
+      }),
+      false
+    );
   });
 });

@@ -21,7 +21,14 @@ import {
   type OpenFeedbackDetail,
 } from "@/lib/island-events";
 import { cn } from "@/lib/utils";
-import { TurnstileField } from "./TurnstileField";
+import {
+  isLocalhostTurnstileRuntime,
+  normalizeTurnstileSiteKey,
+  resolveTurnstileSubmitDecision,
+  shouldAllowTokenlessFallbackPost,
+  TurnstileField,
+  type TurnstileStatus,
+} from "./TurnstileField";
 
 type FeedbackSubmitStatus =
   | "idle"
@@ -67,7 +74,7 @@ export function FeedbackModal({
   const [honeypot, setHoneypot] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
-  const [turnstileFailed, setTurnstileFailed] = useState(false);
+  const turnstileStatusRef = useRef<TurnstileStatus>("idle");
   const [status, setStatus] = useState<FeedbackSubmitStatus>("idle");
 
   // Listen for custom DOM events + delegated `[data-open-feedback]` buttons (e.g. Footer.astro)
@@ -166,8 +173,8 @@ export function FeedbackModal({
 
   const resetFormForAnother = () => {
     setMessage("");
-    setTurnstileFailed(false);
     setTurnstileToken("");
+    turnstileStatusRef.current = "verifying";
     setTurnstileResetNonce((n) => n + 1);
     setStatus("idle");
     setTimeout(() => {
@@ -184,9 +191,16 @@ export function FeedbackModal({
     setOpen(false);
   };
 
+  const cancelPendingWaiter = () => {
+    if (tokenWaiterRef.current) {
+      const resolve = tokenWaiterRef.current;
+      tokenWaiterRef.current = null;
+      resolve("");
+    }
+  };
+
   const handleTurnstileTokenChange = (tok: string) => {
     setTurnstileToken(tok);
-    if (tok) setTurnstileFailed(false);
     if (tok && tokenWaiterRef.current) {
       const resolve = tokenWaiterRef.current;
       tokenWaiterRef.current = null;
@@ -194,13 +208,19 @@ export function FeedbackModal({
     }
   };
 
-  const handleTurnstileLoadError = () => {
-    setTurnstileFailed(true);
-    if (tokenWaiterRef.current) {
-      const resolve = tokenWaiterRef.current;
-      tokenWaiterRef.current = null;
-      resolve("");
+  const handleTurnstileStatusChange = (nextStatus: TurnstileStatus) => {
+    turnstileStatusRef.current = nextStatus;
+    if (
+      nextStatus === "interactive" ||
+      nextStatus === "error" ||
+      nextStatus === "timeout"
+    ) {
+      cancelPendingWaiter();
     }
+  };
+
+  const handleTurnstileLoadError = () => {
+    cancelPendingWaiter();
   };
 
   const submitFeedback = async () => {
@@ -213,16 +233,37 @@ export function FeedbackModal({
       return;
     }
 
+    const hasSiteKey = Boolean(normalizeTurnstileSiteKey(turnstileSiteKey));
+    const allowLocalBypass = isLocalhostTurnstileRuntime();
+    const decision = resolveTurnstileSubmitDecision({
+      hasSiteKey,
+      token: turnstileToken,
+      status: turnstileStatusRef.current,
+      allowLocalhostBypass: allowLocalBypass,
+    });
+
+    if (decision === "prompt_interactive") {
+      setStatus("error");
+      return;
+    }
+
     setStatus("submitting");
     let effectiveToken = turnstileToken;
-    if (turnstileSiteKey?.trim() && !effectiveToken && !turnstileFailed) {
+    let waiterTimedOut = false;
+    if (decision === "wait_for_token" || decision === "reset_and_retry") {
+      if (decision === "reset_and_retry") {
+        setTurnstileToken("");
+        turnstileStatusRef.current = "verifying";
+        setTurnstileResetNonce((n) => n + 1);
+      }
       effectiveToken = await new Promise<string>((resolve) => {
         const timer = setTimeout(() => {
           if (tokenWaiterRef.current) {
+            waiterTimedOut = true;
             tokenWaiterRef.current = null;
             resolve("");
           }
-        }, 12_000);
+        }, 10_000);
         tokenWaiterRef.current = (tok: string) => {
           clearTimeout(timer);
           resolve(tok);
@@ -230,10 +271,24 @@ export function FeedbackModal({
       });
     }
 
+    if (
+      !effectiveToken &&
+      !shouldAllowTokenlessFallbackPost({
+        hasSiteKey,
+        allowLocalhostBypass: allowLocalBypass,
+      })
+    ) {
+      if (waiterTimedOut && turnstileStatusRef.current === "verifying") {
+        turnstileStatusRef.current = "timeout";
+      }
+      setStatus("error");
+      return;
+    }
+
     const resetConsumedTurnstile = () => {
-      setTurnstileFailed(false);
       if (effectiveToken) {
         setTurnstileToken("");
+        turnstileStatusRef.current = "verifying";
         setTurnstileResetNonce((n) => n + 1);
       }
     };
@@ -286,9 +341,11 @@ export function FeedbackModal({
         resetConsumedTurnstile();
         setStatus("too_short");
       } else {
-        setTurnstileFailed(false);
-        setTurnstileToken("");
-        setTurnstileResetNonce((n) => n + 1);
+        if (turnstileStatusRef.current !== "interactive") {
+          setTurnstileToken("");
+          turnstileStatusRef.current = "verifying";
+          setTurnstileResetNonce((n) => n + 1);
+        }
         setStatus("error");
         trackRadarEvent("feedback_submit", {
           locale,
@@ -297,9 +354,11 @@ export function FeedbackModal({
         });
       }
     } catch {
-      setTurnstileFailed(false);
-      setTurnstileToken("");
-      setTurnstileResetNonce((n) => n + 1);
+      if (turnstileStatusRef.current !== "interactive") {
+        setTurnstileToken("");
+        turnstileStatusRef.current = "verifying";
+        setTurnstileResetNonce((n) => n + 1);
+      }
       setStatus("error");
       trackRadarEvent("feedback_submit", {
         locale,
@@ -484,8 +543,10 @@ export function FeedbackModal({
             <TurnstileField
               siteKey={turnstileSiteKey}
               action="feedback_submit"
+              appearance="always"
               resetNonce={turnstileResetNonce}
               onTokenChange={handleTurnstileTokenChange}
+              onStatusChange={handleTurnstileStatusChange}
               onLoadError={handleTurnstileLoadError}
             />
 

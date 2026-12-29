@@ -97,6 +97,8 @@ export interface SubmitFormCopy {
   errBadgeUrl: string;
   errRateLimited: string;
   errTurnstile: string;
+  turnstileInteractiveHint: string;
+  turnstileRetryBtn: string;
   errLocalDemo: string;
   errGeneric: string;
 }
