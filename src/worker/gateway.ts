@@ -1,5 +1,4 @@
 export {
-  createHonoApp,
   createRadarWorkerGateway,
   handleRadarScheduled,
 } from "./gateway/app";

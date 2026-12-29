@@ -1,14 +1,6 @@
 import type { TargetedSubmitEvent } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import {
-  Check,
-  CheckCircle2,
-  Copy,
-  ExternalLink,
-  Loader2,
-  Send,
-  Sparkles,
-} from "lucide-preact";
+import { UiIcon } from "./SignalCardIcons";
 import type { Locale } from "@/i18n/config";
 import type { SubmitFormCopy } from "@/i18n/static-docs";
 import { trackRadarEvent } from "@/lib/analytics";
@@ -270,7 +262,7 @@ export function SubmitProductForm({
     <div className="rounded-xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/75 via-white to-white p-3.5 dark:border-emerald-500/30 dark:from-emerald-950/25 dark:via-slate-900/70 dark:to-slate-900/70">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10px] font-bold tracking-wide text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-          <Sparkles class="h-3 w-3" />
+          <UiIcon name="sparkles" class="h-3 w-3" />
           <span>{copy.badgeBoxBadge}</span>
         </span>
         <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[10.5px] font-semibold dark:border-slate-700 dark:bg-slate-900">
@@ -363,12 +355,12 @@ export function SubmitProductForm({
         >
           {badgeCopied ? (
             <>
-              <Check class="h-3 w-3" />
+              <UiIcon name="check" class="h-3 w-3" />
               <span>{copy.badgeCopiedBtn}</span>
             </>
           ) : (
             <>
-              <Copy class="h-3 w-3" />
+              <UiIcon name="copy" class="h-3 w-3" />
               <span>{copy.badgeCopyBtn}</span>
             </>
           )}
@@ -395,13 +387,13 @@ export function SubmitProductForm({
     return (
       <div className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 dark:border-emerald-500/30 dark:bg-emerald-950/25">
         <div className="text-center">
-          <CheckCircle2 class="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+          <UiIcon name="check-circle" class="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-400" />
           <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-white">
             {copy.successTitle}
           </h3>
           {submittedFastTrack && (
             <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-              <Sparkles class="h-3 w-3" />
+              <UiIcon name="sparkles" class="h-3 w-3" />
               <span>{copy.successFastTrackTag}</span>
             </span>
           )}
@@ -420,7 +412,7 @@ export function SubmitProductForm({
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-600 dark:bg-blue-600 dark:hover:bg-blue-500"
           >
             <span>{copy.successShareXCta}</span>
-            <ExternalLink class="h-3.5 w-3.5" />
+            <UiIcon name="external-link" class="h-3.5 w-3.5" />
           </a>
           <button
             type="button"
@@ -598,12 +590,12 @@ export function SubmitProductForm({
       >
         {submitting ? (
           <>
-            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+            <UiIcon name="loader" class="h-3.5 w-3.5 animate-spin" />
             <span>{copy.submittingBtn}</span>
           </>
         ) : (
           <>
-            <Send class="h-3.5 w-3.5" />
+            <UiIcon name="send" class="h-3.5 w-3.5" />
             <span>{copy.submitBtn}</span>
           </>
         )}

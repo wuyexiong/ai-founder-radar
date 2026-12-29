@@ -1,15 +1,6 @@
 import type { ComponentChildren, RefObject } from "preact";
 import { useMemo } from "preact/hooks";
-import {
-  Flame,
-  Layers,
-  Search,
-  Sparkles,
-  Target,
-  Terminal,
-  TrendingUp,
-  X,
-} from "lucide-preact";
+import { UiIcon } from "../SignalCardIcons";
 import type { BoardIslandCopy } from "@/i18n/island-copy";
 import type { TabFilter } from "@/lib/radar-view-state";
 import { cn } from "@/lib/utils";
@@ -46,33 +37,33 @@ export function BoardControlsToolbar({
         {
           id: "top",
           label: copy.tabs.top,
-          icon: <Flame class="h-3.5 w-3.5 text-orange-500" />,
+          icon: <UiIcon name="flame" class="h-3.5 w-3.5 text-orange-500" />,
         },
         {
           id: "all",
           label: copy.tabs.all,
-          icon: <Layers class="h-3.5 w-3.5" />,
+          icon: <UiIcon name="layers" class="h-3.5 w-3.5" />,
         },
         {
           id: "revenue",
           label: copy.tabs.revenue,
-          icon: <TrendingUp class="h-3.5 w-3.5 text-emerald-500" />,
+          icon: <UiIcon name="trending-up" class="h-3.5 w-3.5 text-emerald-500" />,
         },
         {
           id: "launch",
           label: copy.tabs.launch,
-          icon: <Sparkles class="h-3.5 w-3.5 text-amber-500" />,
+          icon: <UiIcon name="sparkles" class="h-3.5 w-3.5 text-amber-500" />,
         },
         {
           id: "pain_point",
           label: copy.tabs.pain_point,
-          icon: <Target class="h-3.5 w-3.5 text-blue-500" />,
+          icon: <UiIcon name="target" class="h-3.5 w-3.5 text-blue-500" />,
         },
         {
           id: "ai_trend",
           label: copy.tabs.ai_trend,
           icon: (
-            <Terminal class="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+            <UiIcon name="terminal" class="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
           ),
         },
       ],
@@ -84,7 +75,7 @@ export function BoardControlsToolbar({
       {/* Mobile search bar */}
       <div className="mb-4 md:hidden">
         <div className="relative">
-          <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <UiIcon name="search" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             ref={mobileSearchRef}
             type="text"
@@ -101,7 +92,7 @@ export function BoardControlsToolbar({
               onClick={() => onSearchChange("")}
               className="absolute right-2.5 top-1/2 inline-flex -translate-y-1/2 items-center justify-center text-slate-400"
             >
-              <X class="h-4 w-4" />
+              <UiIcon name="close" class="h-4 w-4" />
             </button>
           )}
         </div>

@@ -1,6 +1,6 @@
 import type { TargetedEvent } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Bookmark, Download, FileText, Upload } from "lucide-preact";
+import { UiIcon } from "../SignalCardIcons";
 import type { Locale } from "@/i18n/config";
 import { formatTpl } from "@/i18n/format-tpl";
 import type { BoardIslandCopy } from "@/i18n/island-copy";
@@ -144,7 +144,7 @@ export function SavedVaultToolbar({
     <div className="mb-4 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3 dark:border-amber-500/25 dark:bg-amber-950/15">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 tabular-nums dark:text-slate-200">
-          <Bookmark class="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+          <UiIcon name="bookmark" class="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
           {savedItems.length === 1
             ? copy.savedTitleOne
             : formatTpl(copy.savedTitleManyTpl, savedItems.length)}
@@ -165,7 +165,7 @@ export function SavedVaultToolbar({
             onClick={handleExportSavedMarkdown}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
           >
-            <FileText class="h-3.5 w-3.5" />
+            <UiIcon name="file-text" class="h-3.5 w-3.5" />
             <span>{copy.exportMarkdown}</span>
           </button>
 
@@ -175,7 +175,7 @@ export function SavedVaultToolbar({
             onClick={handleExportSavedJson}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
           >
-            <Download class="h-3.5 w-3.5" />
+            <UiIcon name="download" class="h-3.5 w-3.5" />
             <span>{copy.exportJson}</span>
           </button>
 
@@ -184,7 +184,7 @@ export function SavedVaultToolbar({
             onClick={() => backupFileInputRef.current?.click()}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-900 bg-slate-900 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-slate-800 cursor-pointer dark:border-blue-500 dark:bg-blue-600 dark:hover:bg-blue-500"
           >
-            <Upload class="h-3.5 w-3.5" />
+            <UiIcon name="upload" class="h-3.5 w-3.5" />
             <span>{copy.importJson}</span>
           </button>
         </div>

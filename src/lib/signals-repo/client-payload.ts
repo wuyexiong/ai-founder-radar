@@ -12,7 +12,7 @@ import type {
 const CLIENT_EN_CJK_RE =
   /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]/;
 
-function trimSignalItemForClient(
+export function trimSignalItemForClient(
   item: SignalItem,
   locale: Locale
 ): ClientSignalItem {

@@ -118,12 +118,18 @@ export default defineConfig({
         "preact/debug",
         "preact/devtools",
         "preact-render-to-string",
-        "lucide-preact",
         "clsx",
       ],
     },
+    build: {
+      sourcemap: false,
+    },
     environments: {
       ssr: {
+        build: {
+          minify: "esbuild",
+          sourcemap: false,
+        },
         optimizeDeps: {
           include: ["@astrojs/cloudflare/entrypoints/server", "hono"],
         },

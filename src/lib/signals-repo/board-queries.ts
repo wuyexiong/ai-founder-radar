@@ -1,3 +1,4 @@
+import type { D1StatementSpec } from "@/db/d1";
 import { DEFAULT_LOCALE, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 import type { DailyOverview, SignalItem } from "@/types/signal";
@@ -243,65 +244,125 @@ export async function getRadarPayload(
 
   if (d1 && isD1Ready(ctx)) {
     try {
-      const datesRes = await d1.query<D1DailyOverviewRow>(
-        `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
-                summary_note, summary_translations_json, updated_at
-         FROM daily_stats
-         ORDER BY date_key DESC
-         LIMIT ?1`,
-        [ARCHIVE_DATES_LIMIT]
+      const cachedMeta =
+        ctx?.corpusSnapshot !== undefined
+          ? ctx.corpusSnapshot
+          : readCachedCorpusSnapshotSync(ctx);
+      const selectCols = buildNarrowSignalSelectSql(locale);
+      const activeDateSubquery = requestedDate
+        ? `COALESCE((SELECT date_key FROM daily_stats WHERE date_key = ?1 LIMIT 1), (SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 1))`
+        : `(SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT 1)`;
+      const overviewSql = requestedDate
+        ? `SELECT * FROM (
+             SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
+                    summary_note, summary_translations_json, updated_at
+             FROM daily_stats
+             WHERE date_key = ?1
+             LIMIT 1
+           )
+           UNION ALL
+           SELECT * FROM (
+             SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
+                    summary_note, summary_translations_json, updated_at
+             FROM daily_stats
+             ORDER BY date_key DESC
+             LIMIT 1
+           )
+           LIMIT 1`
+        : `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
+                  summary_note, summary_translations_json, updated_at
+           FROM daily_stats
+           ORDER BY date_key DESC
+           LIMIT 1`;
+
+      const batchStmts: D1StatementSpec[] = [
+        {
+          sql: overviewSql,
+          ...(requestedDate ? { params: [requestedDate] } : {}),
+        },
+        {
+          sql: `SELECT ${selectCols}
+                FROM signal_items
+                WHERE date_key = ${activeDateSubquery}
+                ORDER BY score DESC
+                LIMIT ${WORKER_DAILY_SCAN_ITEMS_LIMIT}`,
+          ...(requestedDate ? { params: [requestedDate] } : {}),
+        },
+      ];
+
+      let datesIdx = -1;
+      if (!cachedMeta || cachedMeta.availableDates.length === 0) {
+        datesIdx = batchStmts.length;
+        batchStmts.push({
+          sql: `SELECT date_key FROM daily_stats ORDER BY date_key DESC LIMIT ?1`,
+          params: [ARCHIVE_DATES_LIMIT],
+        });
+      }
+
+      let recentRevIdx = -1;
+      let allRevIdx = -1;
+      if (!isArchiveRoute) {
+        recentRevIdx = batchStmts.length;
+        batchStmts.push({
+          sql: `SELECT ${selectCols}
+                FROM signal_items
+                WHERE (category = 'revenue' OR metric_type = 'revenue')
+                  AND date_key >= date(${activeDateSubquery}, '-7 days')
+                  AND date_key != ${activeDateSubquery}
+                ORDER BY date_key DESC, score DESC
+                LIMIT 60`,
+          ...(requestedDate ? { params: [requestedDate] } : {}),
+        });
+        allRevIdx = batchStmts.length;
+        batchStmts.push({
+          sql: `SELECT ${selectCols}
+                FROM signal_items
+                WHERE (category = 'revenue' OR metric_type = 'revenue')
+                  AND date_key != ${activeDateSubquery}
+                ORDER BY score DESC, date_key DESC
+                LIMIT 5`,
+          ...(requestedDate ? { params: [requestedDate] } : {}),
+        });
+      }
+
+      let hubsIdx = -1;
+      const hasCachedHubs = Boolean(
+        cachedMeta &&
+          (cachedMeta.hubDirectory.topics.length > 0 ||
+            cachedMeta.hubDirectory.sources.length > 0)
       );
-      const overviews = datesRes.results.map(mapD1OverviewRow);
-      if (overviews.length > 0) {
-        const availableDates = overviews.map((o) => o.dateKey);
-        const activeOverview =
-          (requestedDate
-            ? overviews.find((o) => o.dateKey === requestedDate)
-            : undefined) ?? overviews[0]!;
+      if (!hasCachedHubs) {
+        hubsIdx = batchStmts.length;
+        batchStmts.push({
+          sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
+                FROM hub_stats
+                LIMIT 64`,
+        });
+      }
+
+      const batchResults = await d1.batch<Record<string, unknown>>(batchStmts);
+      const rawOverviewRow = batchResults[0]?.results?.[0] as unknown as
+        | D1DailyOverviewRow
+        | undefined;
+      if (rawOverviewRow) {
+        const activeOverview = mapD1OverviewRow(rawOverviewRow);
         const activeDate = activeOverview.dateKey;
-        const selectCols = buildNarrowSignalSelectSql(locale);
+        const availableDates =
+          datesIdx >= 0
+            ? (batchResults[datesIdx]?.results ?? []).map((r) =>
+                String((r as { date_key: string }).date_key)
+              )
+            : [...(cachedMeta?.availableDates ?? [activeDate])];
+        if (!availableDates.includes(activeDate)) {
+          availableDates.unshift(activeDate);
+        }
 
-        const [dayItemsRes, recentRevRes, allRevRes, hubsRes] = await d1.batch<
-          Record<string, unknown>
-        >([
-          {
-            sql: `SELECT ${selectCols}
-                  FROM signal_items
-                  WHERE date_key = ?1
-                  ORDER BY score DESC
-                  LIMIT ?2`,
-            params: [activeDate, WORKER_DAILY_SCAN_ITEMS_LIMIT],
-          },
-          {
-            sql: `SELECT ${selectCols}
-                  FROM signal_items
-                  WHERE (category = 'revenue' OR metric_type = 'revenue')
-                    AND date_key >= date(?1, '-7 days')
-                    AND date_key != ?1
-                  ORDER BY date_key DESC, score DESC
-                  LIMIT 60`,
-            params: [activeDate],
-          },
-          {
-            sql: `SELECT ${selectCols}
-                  FROM signal_items
-                  WHERE (category = 'revenue' OR metric_type = 'revenue')
-                    AND date_key != ?1
-                  ORDER BY score DESC, date_key DESC
-                  LIMIT 5`,
-            params: [activeDate],
-          },
-          {
-            sql: `SELECT hub_key, kind, slug, signal_count, revenue_count, last_modified_date
-                  FROM hub_stats
-                  LIMIT 64`,
-          },
-        ]);
+        const dayItemsRes = batchResults[1];
+        const recentRevRes =
+          recentRevIdx >= 0 ? batchResults[recentRevIdx] : undefined;
+        const allRevRes = allRevIdx >= 0 ? batchResults[allRevIdx] : undefined;
+        const hubsRes = hubsIdx >= 0 ? batchResults[hubsIdx] : undefined;
 
-        const cachedMeta =
-          ctx?.corpusSnapshot !== undefined
-            ? ctx.corpusSnapshot
-            : readCachedCorpusSnapshotSync(ctx);
         const balancedRows = selectBalancedDailyRows(
           (dayItemsRes?.results ?? []) as unknown as NarrowD1SignalRow[],
           WORKER_DAILY_DISPLAY_ITEMS_LIMIT
@@ -355,10 +416,11 @@ export async function getRadarPayload(
           }
         }
 
-        const hubDirectory =
-          parseD1HubStatsRows(
-            (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
-          ) ?? { topics: [], sources: [] };
+        const hubDirectory = hasCachedHubs
+          ? cachedMeta!.hubDirectory
+          : (parseD1HubStatsRows(
+              (hubsRes?.results ?? []) as unknown as D1HubStatRow[]
+            ) ?? { topics: [], sources: [] });
 
         return {
           locale,
@@ -426,23 +488,32 @@ export async function fetchNarrowRawSignalsByIds(
       : null;
     const selectCols = buildNarrowSignalSelectSql(locale);
     const chunkSize = 85;
+    const stmts: D1StatementSpec[] = [];
     for (let i = 0; i < uniqueIds.length; i += chunkSize) {
       const slice = uniqueIds.slice(i, i + chunkSize);
       const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
-      const res = await d1.query<NarrowD1SignalRow>(
-        `SELECT ${selectCols}
-         FROM signal_items
-         WHERE id IN (${placeholders})`,
-        slice
+      stmts.push({
+        sql: `SELECT ${selectCols}
+              FROM signal_items
+              WHERE id IN (${placeholders})`,
+        params: slice,
+      });
+    }
+    const maxBatchStmts = 35;
+    for (let i = 0; i < stmts.length; i += maxBatchStmts) {
+      const batchRes = await d1.batch<NarrowD1SignalRow>(
+        stmts.slice(i, i + maxBatchStmts)
       );
-      for (const row of res.results) {
-        const rec = mapNarrowD1RowToRawRecord(row, locale, {
-          computeFallbackTopics: true,
-        });
-        if (sub8Set?.has(rec.id)) {
-          rec.hasDossier = true;
+      for (const res of batchRes) {
+        for (const row of res.results) {
+          const rec = mapNarrowD1RowToRawRecord(row, locale, {
+            computeFallbackTopics: true,
+          });
+          if (sub8Set?.has(rec.id)) {
+            rec.hasDossier = true;
+          }
+          out[rec.id] = rec;
         }
-        out[rec.id] = rec;
       }
     }
     return out;

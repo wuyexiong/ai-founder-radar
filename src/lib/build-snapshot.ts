@@ -131,16 +131,31 @@ export interface BuildSnapshotData {
 
 let cachedSnapshot: BuildSnapshotData | null = null;
 let injectedPrerenderSnapshot: BuildSnapshotData | null = null;
+const cachedGeoFeedByKey = new Map<
+  string,
+  {
+    latestDateKey: string;
+    availableDates: string[];
+    hubDirectory: HubDirectory;
+    overview: DailyOverview;
+    items: SignalItem[];
+    valuationBenchmark: ValuationBenchmarkSummary;
+  }
+>();
 
 export function clearBuildSnapshotMemoryCache(): void {
   cachedSnapshot = null;
   injectedPrerenderSnapshot = null;
+  cachedGeoFeedByKey.clear();
 }
 
 export function setInjectedBuildSnapshot(
   snapshot: BuildSnapshotData | null | undefined
 ): void {
   if (snapshot && snapshot.version === 1 && snapshot.signalsById) {
+    if (injectedPrerenderSnapshot !== snapshot) {
+      cachedGeoFeedByKey.clear();
+    }
     injectedPrerenderSnapshot = snapshot;
     cachedSnapshot = snapshot;
   }
@@ -665,6 +680,9 @@ export function getSnapshotRecentFeedData(
 } {
   const snap = loadBuildSnapshot();
   const capped = Math.max(1, Math.min(200, Math.floor(limit)));
+  const cacheKey = `${snap.generatedAt}:${snap.activeDate}:${locale}:${capped}`;
+  const memoHit = cachedGeoFeedByKey.get(cacheKey);
+  if (memoHit) return memoHit;
   const recentRaw =
     Array.isArray(snap.recentSignalIds) && snap.recentSignalIds.length > 0
       ? hydrateRecordsById(snap, snap.recentSignalIds).slice(0, capped)
@@ -711,6 +729,9 @@ export function getSnapshotCuratedGeoFeedData(
 } {
   const snap = loadBuildSnapshot();
   const capped = Math.max(1, Math.min(200, Math.floor(limit)));
+  const cacheKey = `${snap.generatedAt}:${snap.activeDate}:${locale}:${capped}`;
+  const memoHit = cachedGeoFeedByKey.get(cacheKey);
+  if (memoHit) return memoHit;
   const poolIds = new Set<string>([
     ...(snap.recentSignalIds ?? []),
     ...(snap.weeklyRevenueLeaderIds ?? []),
@@ -743,7 +764,7 @@ export function getSnapshotCuratedGeoFeedData(
     maxDeals: 8,
   });
 
-  return {
+  const built = {
     latestDateKey: snap.activeDate,
     availableDates: snap.availableDates,
     hubDirectory: snap.hubDirectory,
@@ -763,4 +784,6 @@ export function getSnapshotCuratedGeoFeedData(
     items: curatedItems,
     valuationBenchmark,
   };
+  cachedGeoFeedByKey.set(cacheKey, built);
+  return built;
 }

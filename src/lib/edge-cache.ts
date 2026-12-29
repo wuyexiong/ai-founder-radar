@@ -5,8 +5,11 @@ import {
   isRecentOrNearFutureArchiveDate,
   isValidLocale,
 } from "@/i18n/config";
-import { isValidIsoWeekKey } from "@/lib/revenue-report";
-import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
+import { isValidIsoWeekKey } from "@/lib/revenue-report/iso-week-and-parser";
+import {
+  isValidSourcePlatform,
+  isValidTopicSlug,
+} from "@/lib/seo-taxonomy/types";
 import { extractCanonicalSignalId } from "@/lib/utils";
 
 export const EDGE_TTL_30_DAYS =

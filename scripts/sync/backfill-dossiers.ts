@@ -2,6 +2,7 @@ import type { D1Executor } from "../../src/db/d1";
 import { LOCALES } from "../../src/i18n/config";
 import { distillSignalDossier } from "../../src/lib/ai-distiller";
 import { fetchOfflineDossierEvidence } from "../../src/lib/collectors/dossier-context";
+import { mapWithConcurrency } from "../../src/lib/collectors/shared/http-ssrf";
 import {
   refreshCorpusRuntimeSnapshot,
   upsertSignalDossiersInBatches,
@@ -141,60 +142,78 @@ export async function backfillMissingSignalDossiers(
   console.log(
     `📚 [AI Founder Radar] 开始离线回填 ${pendingRows.length} 条高分信号深度研报（score >= ${minScore}）...`
   );
-  const generated: SignalDossierRecord[] = [];
   const writtenSlugs: string[] = [];
+  const dossierConcurrency = Math.max(
+    1,
+    Math.min(
+      6,
+      Number.parseInt(process.env.DOSSIER_CONCURRENCY ?? "3", 10) || 3
+    )
+  );
+  const flushChunkSize = Math.max(6, dossierConcurrency * 2);
 
-  for (let i = 0; i < pendingRows.length; i++) {
-    const item = mapD1RowToSignalItem(pendingRows[i]!);
-    const meta = item.translations?._meta;
-    try {
-      const evidence = await fetchOfflineDossierEvidence({
-        sourcePlatform: item.sourcePlatform,
-        sourceUrl: item.sourceUrl,
-        productUrl: meta?.productUrl,
-      });
-      const { dossier, usedLlm } = await distillSignalDossier({
-        item: {
-          ...item,
-          ...(meta?.productUrl ? { productUrl: meta.productUrl } : {}),
-        },
-        rawSummary: evidence.contextSnippet || undefined,
-        observedTechStack: evidence.observedTechStack,
-        crossVerifiedPlatforms: meta?.crossVerifiedPlatforms,
-        isMilestoneReentry: meta?.isMilestoneReentry,
-        callIndex: i,
-      });
-      if (!usedLlm) {
-        console.warn(
-          `  ⚠️ [研报回填 ${i + 1}/${pendingRows.length}] LLM 生成不完整，跳过写入: ${item.id}`
-        );
-        continue;
+  for (let offset = 0; offset < pendingRows.length; offset += flushChunkSize) {
+    const slice = pendingRows.slice(offset, offset + flushChunkSize);
+    const chunkDossiers = await mapWithConcurrency(
+      slice,
+      dossierConcurrency,
+      async (rawRow, localIdx) => {
+        const i = offset + localIdx;
+        const item = mapD1RowToSignalItem(rawRow);
+        const meta = item.translations?._meta;
+        try {
+          const evidence = await fetchOfflineDossierEvidence({
+            sourcePlatform: item.sourcePlatform,
+            sourceUrl: item.sourceUrl,
+            productUrl: meta?.productUrl,
+          });
+          const { dossier, usedLlm } = await distillSignalDossier({
+            item: {
+              ...item,
+              ...(meta?.productUrl ? { productUrl: meta.productUrl } : {}),
+            },
+            rawSummary: evidence.contextSnippet || undefined,
+            observedTechStack: evidence.observedTechStack,
+            crossVerifiedPlatforms: meta?.crossVerifiedPlatforms,
+            isMilestoneReentry: meta?.isMilestoneReentry,
+            callIndex: i,
+          });
+          if (!usedLlm) {
+            console.warn(
+              `  ⚠️ [研报回填 ${i + 1}/${pendingRows.length}] LLM 生成不完整，跳过写入: ${item.id}`
+            );
+            return null;
+          }
+          const stackTag =
+            evidence.observedTechStack.length > 0
+              ? ` 🔍[${evidence.observedTechStack.slice(0, 3).join("/")}]`
+              : "";
+          console.log(
+            `  ✓ [研报回填 ${i + 1}/${pendingRows.length}] [${item.score.toFixed(1)}] ${item.titleZh.slice(0, 34)} (${dossier.metrics.profitabilityStatus}, MVP ${dossier.metrics.mvpWeeks}${stackTag})`
+          );
+          return { dossier, slug: item.slug || item.id };
+        } catch (err) {
+          console.warn(
+            `  ⚠️ [研报回填 ${i + 1}/${pendingRows.length}] 单条处理异常已隔离跳过 (${item.id}): ${formatSafeError(err)}`
+          );
+          return null;
+        }
       }
-      generated.push(dossier);
-      writtenSlugs.push(item.slug || item.id);
-      const stackTag =
-        evidence.observedTechStack.length > 0
-          ? ` 🔍[${evidence.observedTechStack.slice(0, 3).join("/")}]`
-          : "";
-      console.log(
-        `  ✓ [研报回填 ${i + 1}/${pendingRows.length}] [${item.score.toFixed(1)}] ${item.titleZh.slice(0, 34)} (${dossier.metrics.profitabilityStatus}, MVP ${dossier.metrics.mvpWeeks}${stackTag})`
-      );
+    );
 
-      if (generated.length >= 5) {
-        await upsertSignalDossiersInBatches(
-          d1,
-          generated.splice(0, generated.length)
-        );
-      }
-    } catch (err) {
-      console.warn(
-        `  ⚠️ [研报回填 ${i + 1}/${pendingRows.length}] 单条处理异常已隔离跳过 (${item.id}): ${formatSafeError(err)}`
+    const validChunk = chunkDossiers.filter(
+      (entry): entry is { dossier: SignalDossierRecord; slug: string } =>
+        entry !== null
+    );
+    if (validChunk.length > 0) {
+      await upsertSignalDossiersInBatches(
+        d1,
+        validChunk.map((e) => e.dossier)
       );
+      for (const e of validChunk) {
+        writtenSlugs.push(e.slug);
+      }
     }
-  }
-
-  if (generated.length > 0) {
-    await upsertSignalDossiersInBatches(d1, generated);
   }
 
   if (writtenSlugs.length > 0) {

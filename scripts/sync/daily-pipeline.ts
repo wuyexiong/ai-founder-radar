@@ -1,5 +1,6 @@
 import type { D1Executor } from "../../src/db/d1";
 import { distillRawItem } from "../../src/lib/ai-distiller";
+import { mapWithConcurrency } from "../../src/lib/collectors/shared/http-ssrf";
 import { sendOpsAlert } from "../../src/lib/ops-alert";
 import { buildSourceBreakdown } from "../../src/lib/sync-health";
 import {
@@ -207,27 +208,36 @@ export async function runDailySyncPipeline(
 
   const newlyDistilled: SignalItem[] = [];
   const newlyDistilledDossierContexts: DistilledDossierContext[] = [];
-  let llmCallIndex = 0;
-  let llmAttempted = 0;
+  const llmConcurrency = Math.max(
+    1,
+    Math.min(6, Number.parseInt(process.env.LLM_CONCURRENCY ?? "3", 10) || 3)
+  );
+  const totalToDistill = candidatePlan.toDistill.length;
+  const distillOutcomes = await mapWithConcurrency(
+    candidatePlan.toDistill,
+    llmConcurrency,
+    async (entry, i) => {
+      const res = await distillRawItem(entry.item, today, i);
+      return { entry, index: i, ...res };
+    }
+  );
+
+  const llmAttempted = distillOutcomes.length;
   let llmFailed = 0;
 
-  for (let i = 0; i < candidatePlan.toDistill.length; i++) {
-    const entry = candidatePlan.toDistill[i]!;
+  for (const { entry, index: i, item, usedLlm } of distillOutcomes) {
     const raw = entry.item;
-
-    llmAttempted++;
-    const { item, usedLlm } = await distillRawItem(raw, today, llmCallIndex++);
     if (!usedLlm) {
       llmFailed++;
       console.warn(
-        `  ⚠️ [${i + 1}/${candidatePlan.toDistill.length}] LLM 提炼失败，拒绝写入未提炼占位数据: ${raw.title.slice(0, 42)}`
+        `  ⚠️ [${i + 1}/${totalToDistill}] LLM 提炼失败，拒绝写入未提炼占位数据: ${raw.title.slice(0, 42)}`
       );
       continue;
     }
 
     if (item.score < 6.3) {
       console.log(
-        `  ⊘ [${i + 1}/${candidatePlan.toDistill.length}] 低分玩具/水贴已过滤 (${item.score.toFixed(1)}): ${raw.title.slice(0, 42)}`
+        `  ⊘ [${i + 1}/${totalToDistill}] 低分玩具/水贴已过滤 (${item.score.toFixed(1)}): ${raw.title.slice(0, 42)}`
       );
       continue;
     }
@@ -267,7 +277,7 @@ export async function runDailySyncPipeline(
         ? ` 🔗${entry.crossVerifiedPlatforms.length}源交叉验证`
         : "";
     console.log(
-      `  ✓ [${i + 1}/${candidatePlan.toDistill.length}] [${item.sourcePlatform} · ${item.score.toFixed(1)}${badgeTag}] ${item.titleZh.slice(0, 36)}`
+      `  ✓ [${i + 1}/${totalToDistill}] [${item.sourcePlatform} · ${item.score.toFixed(1)}${badgeTag}] ${item.titleZh.slice(0, 36)}`
     );
   }
 

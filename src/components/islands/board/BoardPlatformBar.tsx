@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, X } from "lucide-preact";
+import { UiIcon } from "../SignalCardIcons";
 import { formatTpl } from "@/i18n/format-tpl";
 import type { BoardIslandCopy } from "@/i18n/island-copy";
 import type { TabFilter } from "@/lib/radar-view-state";
@@ -170,7 +170,7 @@ export function BoardPlatformBar({
                   <span className="font-mono text-[10px] opacity-70">
                     {count}
                   </span>
-                  {selected && <X class="h-3 w-3 opacity-85" />}
+                  {selected && <UiIcon name="close" class="h-3 w-3 opacity-85" />}
                 </button>
               );
             })}
@@ -184,7 +184,7 @@ export function BoardPlatformBar({
                 {tagsExpanded ? (
                   <>
                     {copy.collapseAngles}
-                    <ChevronUp class="h-3 w-3" />
+                    <UiIcon name="chevron-up" class="h-3 w-3" />
                   </>
                 ) : (
                   <>
@@ -192,7 +192,7 @@ export function BoardPlatformBar({
                       copy.expandAnglesTpl,
                       tagCounts.length - COLLAPSED_TAG_LIMIT
                     )}
-                    <ChevronDown class="h-3 w-3" />
+                    <UiIcon name="chevron-down" class="h-3 w-3" />
                   </>
                 )}
               </button>

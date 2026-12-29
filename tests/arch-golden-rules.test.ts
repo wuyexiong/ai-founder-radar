@@ -242,23 +242,30 @@ describe("Unified Architecture, $0 Golden Rules & Anti-Bloat Modularity Gate", (
     }
 
     const uiFiles = walkFiles(resolve(ROOT, "src"), (r) => /\.(tsx|jsx|astro)$/.test(r));
-    const iconViolations: string[] = [];
+    const lucideImports: string[] = [];
     for (const file of uiFiles) {
       const src = readFileSync(file, "utf8");
-      const match = src.match(/import\s*\{([^}]+)\}\s*from\s*["']lucide-preact["']/);
-      if (!match) continue;
-      const icons = match[1]!
-        .split(",")
-        .map((s) => s.trim().split(/\s+as\s+/).pop() || "")
-        .filter(Boolean);
-      for (const icon of icons) {
-        const re = new RegExp(`<${icon}\\b[^>]*\\bclassName\\s*=`, "g");
-        if (re.test(src)) {
-          iconViolations.push(`${relative(ROOT, file)}: <${icon} className=...>`);
-        }
+      if (/from\s+["']lucide-preact["']/.test(src)) {
+        lucideImports.push(relative(ROOT, file));
       }
     }
-    assert.deepEqual(iconViolations, []);
+    assert.deepEqual(
+      lucideImports,
+      [],
+      "UI components must use zero-JS SVG sprite icons (CardIcon / UiIcon) instead of lucide-preact"
+    );
+
+    const distAstroDir = resolve(ROOT, "dist/client/_astro");
+    if (existsSync(distAstroDir)) {
+      const clientChunks = readdirSync(distAstroDir).filter((f) => f.endsWith(".js"));
+      for (const chunk of clientChunks) {
+        assert.equal(
+          /^(?:dictionaries|createLucideIcon)\./i.test(chunk),
+          false,
+          `dist/client/_astro/${chunk} must not leak 4-locale dictionaries or lucide-preact runtime into client JS`
+        );
+      }
+    }
   });
 
   it("5. 4-Locale Symmetry: guarantees zero CJK leaks across all English (en) dictionaries, islands, docs, and SEO taxonomies", () => {

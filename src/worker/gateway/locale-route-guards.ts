@@ -1,7 +1,10 @@
 import { isPlausibleArchiveDate, type Locale } from "@/i18n/config";
 import { prefersMarkdownOverHtml } from "@/lib/edge-cache";
-import { isValidIsoWeekKey } from "@/lib/revenue-report";
-import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
+import { isValidIsoWeekKey } from "@/lib/revenue-report/iso-week-and-parser";
+import {
+  isValidSourcePlatform,
+  isValidTopicSlug,
+} from "@/lib/seo-taxonomy/types";
 import { extractCanonicalSignalId } from "@/lib/utils";
 import { fastNotFoundResponse } from "./types-and-headers";
 

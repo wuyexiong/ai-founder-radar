@@ -4,7 +4,10 @@ import {
   isValidLocale,
   LOCALE_COOKIE,
 } from "@/i18n/config";
-import { isValidSourcePlatform, isValidTopicSlug } from "@/lib/seo-taxonomy";
+import {
+  isValidSourcePlatform,
+  isValidTopicSlug,
+} from "@/lib/seo-taxonomy/types";
 import { extractCanonicalSignalId } from "@/lib/utils";
 import { readCookieFromHeader } from "@/worker/types";
 import { resolveLocaleRouteFastRejectOrRedirect } from "./locale-route-guards";

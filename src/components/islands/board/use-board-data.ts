@@ -232,6 +232,7 @@ export function useDerivedBoardFilters({
 export function useDeferredBoardItems({
   initialItems,
   deferredItemsUrl,
+  deferredScriptId,
   activeTab,
   defaultTab,
   activePlatform,
@@ -240,14 +241,16 @@ export function useDeferredBoardItems({
 }: {
   initialItems: ClientSignalItem[];
   deferredItemsUrl?: string;
+  deferredScriptId?: string;
   activeTab: TabFilter;
   defaultTab: TabFilter;
   activePlatform: SourcePlatform | null;
   activeTag: string | null;
   searchQuery: string;
 }) {
+  const hasDeferredSource = Boolean(deferredItemsUrl || deferredScriptId);
   const [extraItems, setExtraItems] = useState<ClientSignalItem[]>([]);
-  const [deferredLoaded, setDeferredLoaded] = useState(!deferredItemsUrl);
+  const [deferredLoaded, setDeferredLoaded] = useState(!hasDeferredSource);
   const [deferredLoading, setDeferredLoading] = useState(false);
 
   const deferredSentinelRef = useRef<HTMLDivElement>(null);
@@ -258,15 +261,39 @@ export function useDeferredBoardItems({
     [initialItems, extraItems]
   );
 
-  const ensureDeferredItemsLoaded = () => {
+  const ensureDeferredItemsLoaded = (): ClientSignalItem[] | null => {
     if (
-      !deferredItemsUrl ||
+      !hasDeferredSource ||
       deferredLoaded ||
       deferredFetchStartedRef.current ||
       typeof window === "undefined"
     ) {
-      return;
+      return null;
     }
+
+    if (deferredScriptId && typeof document !== "undefined") {
+      deferredFetchStartedRef.current = true;
+      try {
+        const scriptEl = document.getElementById(deferredScriptId);
+        const rawText = scriptEl?.textContent;
+        if (rawText) {
+          const parsed = JSON.parse(rawText) as {
+            items?: ClientSignalItem[];
+          } | null;
+          if (Array.isArray(parsed?.items)) {
+            setExtraItems(parsed.items);
+            setDeferredLoaded(true);
+            return parsed.items;
+          }
+        }
+      } catch {
+        // ignore malformed inline payload
+      }
+      deferredFetchStartedRef.current = false;
+      if (!deferredItemsUrl) return null;
+    }
+
+    if (!deferredItemsUrl) return null;
     deferredFetchStartedRef.current = true;
     setDeferredLoading(true);
     void fetch(deferredItemsUrl, { method: "GET" })
@@ -286,13 +313,14 @@ export function useDeferredBoardItems({
       .finally(() => {
         setDeferredLoading(false);
       });
+    return null;
   };
 
   const ensureDeferredRef = useRef(ensureDeferredItemsLoaded);
   ensureDeferredRef.current = ensureDeferredItemsLoaded;
 
   useEffect(() => {
-    if (!deferredItemsUrl || deferredLoaded) return;
+    if (!hasDeferredSource || deferredLoaded) return;
     if (
       activeTab !== defaultTab ||
       activePlatform !== null ||
@@ -302,7 +330,7 @@ export function useDeferredBoardItems({
       ensureDeferredRef.current();
     }
   }, [
-    deferredItemsUrl,
+    hasDeferredSource,
     deferredLoaded,
     activeTab,
     defaultTab,
@@ -313,7 +341,7 @@ export function useDeferredBoardItems({
 
   useEffect(() => {
     if (
-      !deferredItemsUrl ||
+      !hasDeferredSource ||
       deferredLoaded ||
       typeof window === "undefined" ||
       typeof IntersectionObserver === "undefined"
@@ -333,10 +361,11 @@ export function useDeferredBoardItems({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [deferredItemsUrl, deferredLoaded]);
+  }, [hasDeferredSource, deferredLoaded]);
 
   return {
     items,
+    hasDeferredSource,
     deferredLoaded,
     deferredLoading,
     deferredSentinelRef,

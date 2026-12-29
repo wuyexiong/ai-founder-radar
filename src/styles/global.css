@@ -43,6 +43,14 @@
     background-color: var(--bg-page);
     color: var(--text-primary);
   }
+
+  .afr-ic {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
 }
 
 .tabular-nums {

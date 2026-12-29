@@ -4,7 +4,7 @@ import {
   isValidLocale,
   type Locale,
 } from "@/i18n/config";
-import { isValidSourcePlatform } from "@/lib/seo-taxonomy";
+import { isValidSourcePlatform } from "@/lib/seo-taxonomy/types";
 import {
   checkSearchMemoryRateLimit,
   isValidSignalCategory,
@@ -12,6 +12,7 @@ import {
   SEARCH_MAX_LIMIT,
   SEARCH_QUERY_MAX_LENGTH,
   searchSignalsCorpus,
+  trimSignalItemForClient,
 } from "@/lib/signals-repo";
 import { RADAR_DEGRADED_HEADER, type HonoAppEnv } from "@/worker/types";
 import {
@@ -23,6 +24,12 @@ import {
 export function registerSignalsAndSearchRoutes(app: Hono<HonoAppEnv>): void {
   // 1. Cross-Archive FTS5 Search API
   app.get("/api/signals/search", async (c) => {
+    const url = new URL(c.req.url);
+    const rawQuery = (url.searchParams.get("q") ?? "").trim();
+    if (rawQuery.length < 2) {
+      return c.json({ ok: true, items: [] }, 200, SEARCH_CACHE_HEADERS);
+    }
+
     const { rateLimitKey } = await resolveClientIpIdentity(
       c.req.raw.headers,
       c.env
@@ -33,12 +40,6 @@ export function registerSignalsAndSearchRoutes(app: Hono<HonoAppEnv>): void {
         429,
         NO_STORE_HEADERS
       );
-    }
-
-    const url = new URL(c.req.url);
-    const rawQuery = (url.searchParams.get("q") ?? "").trim();
-    if (rawQuery.length < 2) {
-      return c.json({ ok: true, items: [] }, 200, SEARCH_CACHE_HEADERS);
     }
 
     const query = rawQuery.slice(0, SEARCH_QUERY_MAX_LENGTH);
@@ -79,11 +80,15 @@ export function registerSignalsAndSearchRoutes(app: Hono<HonoAppEnv>): void {
       headers[RADAR_DEGRADED_HEADER] = "1";
     }
 
+    const trimmedItems = result.items.map((it) =>
+      trimSignalItemForClient(it, locale)
+    );
+
     return c.json(
       {
         ok: true,
-        items: result.items,
-        count: result.items.length,
+        items: trimmedItems,
+        count: trimmedItems.length,
         storageMode: result.storageMode,
       },
       200,

@@ -1,5 +1,5 @@
 import type { RefObject } from "preact";
-import { Loader2 } from "lucide-preact";
+import { UiIcon } from "../SignalCardIcons";
 import { buildLocalePath, type Locale } from "@/i18n/config";
 import { formatTpl } from "@/i18n/format-tpl";
 import type { BoardIslandCopy } from "@/i18n/island-copy";
@@ -16,6 +16,8 @@ import type {
 } from "@/types/signal";
 import { NewsletterCard } from "../NewsletterCard";
 import { SignalCard } from "../SignalCard";
+
+import type { DeferredSeoSignalLink } from "./types";
 
 export interface BoardSignalStreamProps {
   locale: Locale;
@@ -39,7 +41,8 @@ export interface BoardSignalStreamProps {
   crossArchiveMatches: readonly ClientSignalItem[];
   isCrossSearchPending: boolean;
   savedSnapshots: Record<string, ClientSignalItem>;
-  deferredItemsUrl?: string;
+  hasDeferredSource?: boolean;
+  deferredSeoLinks?: readonly DeferredSeoSignalLink[];
   deferredLoaded: boolean;
   deferredLoading: boolean;
   deferredRemainingCount: number;
@@ -73,7 +76,8 @@ export function BoardSignalStream({
   crossArchiveMatches,
   isCrossSearchPending,
   savedSnapshots,
-  deferredItemsUrl,
+  hasDeferredSource,
+  deferredSeoLinks,
   deferredLoaded,
   deferredLoading,
   deferredRemainingCount,
@@ -139,7 +143,7 @@ export function BoardSignalStream({
         </div>
       ) : isCrossSearchPending ? (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white p-10 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-400">
-          <Loader2 class="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
+          <UiIcon name="loader" class="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
           <span>{copy.searchingArchive}</span>
         </div>
       ) : crossArchiveMatches.length === 0 ? (
@@ -222,8 +226,8 @@ export function BoardSignalStream({
         )
       ) : null}
 
-      {/* Deferred homepage remainder auto-load sentinel (loads remaining static JSON on scroll/click) */}
-      {deferredItemsUrl && !deferredLoaded && deferredRemainingCount > 0 && (
+      {/* Deferred board remainder auto-load sentinel (loads static/inline JSON on scroll/click) */}
+      {hasDeferredSource && !deferredLoaded && deferredRemainingCount > 0 && (
         <div
           ref={deferredSentinelRef}
           className="mt-5 rounded-xl border border-slate-200/85 bg-white p-4 text-center dark:border-slate-800 dark:bg-[#111827]"
@@ -235,7 +239,7 @@ export function BoardSignalStream({
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:opacity-60 cursor-pointer dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
           >
             {deferredLoading && (
-              <Loader2 class="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+              <UiIcon name="loader" class="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
             )}
             <span>
               {formatTpl(copy.moreTodayHeadingTpl, deferredRemainingCount)}
@@ -244,6 +248,22 @@ export function BoardSignalStream({
           <p className="mt-1.5 text-[11.5px] text-slate-500 dark:text-slate-400">
             {copy.moreTodaySubnote}
           </p>
+          {deferredSeoLinks && deferredSeoLinks.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 border-t border-slate-100 pt-3 text-[11px] dark:border-slate-800/80">
+              {deferredSeoLinks.map((lnk) => (
+                <a
+                  key={lnk.id}
+                  href={lnk.href}
+                  className="inline-flex max-w-[220px] items-center gap-1 truncate rounded-md border border-slate-200/80 bg-slate-50/70 px-2 py-0.5 text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:text-blue-400"
+                >
+                  <span className="shrink-0 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    {lnk.badge}
+                  </span>
+                  <span className="truncate">{lnk.title}</span>
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -293,7 +313,7 @@ export function BoardSignalStream({
       {/* Cross-archive search loading indicator & matches */}
       {filteredItems.length > 0 && isCrossSearchPending && (
         <div className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-white/80 py-3.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-[#111827]/70 dark:text-slate-400">
-          <Loader2 class="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+          <UiIcon name="loader" class="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
           <span>{copy.searchingArchive}</span>
         </div>
       )}

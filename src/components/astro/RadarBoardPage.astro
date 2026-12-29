@@ -28,6 +28,7 @@ import { resolveTurnstileSiteKey } from "@/lib/runtime-env";
 import { buildHubFaqEntries, type PageSeoMetadata } from "@/lib/seo";
 import {
   HOME_INITIAL_SSR_LIMIT,
+  HUB_ARCHIVE_INITIAL_SSR_LIMIT,
   type RadarPagePayload,
   trimRadarPayloadForClient,
 } from "@/lib/signals-repo";
@@ -35,6 +36,10 @@ import {
   buildSyncDisplayMeta,
   buildSyncTimeHydrateScript,
 } from "@/lib/sync-time";
+import {
+  buildSignalSeoSlug,
+  shouldFollowSignalDetailLink,
+} from "@/lib/utils";
 
 interface Props {
   payload: RadarPagePayload;
@@ -85,21 +90,6 @@ const boardCopy = buildBoardIslandCopy(locale, neededTopics);
 const feedbackCopy = buildFeedbackIslandCopy(locale);
 const xShareCopy = buildXShareIslandCopy(locale);
 
-const shouldDeferHomeRemainder =
-  !isHubPage && !isArchiveRoute && trimmed.items.length > HOME_INITIAL_SSR_LIMIT;
-const initialBoardItems = shouldDeferHomeRemainder
-  ? trimmed.items.slice(0, HOME_INITIAL_SSR_LIMIT)
-  : trimmed.items;
-const deferredItemsUrl = shouldDeferHomeRemainder
-  ? `/${locale}/home-signals.json?d=${encodeURIComponent(activeDate)}`
-  : undefined;
-const deferredRemainingCount = shouldDeferHomeRemainder
-  ? trimmed.items.length - HOME_INITIAL_SSR_LIMIT
-  : 0;
-const deferredFilterCounts = shouldDeferHomeRemainder
-  ? buildDeferredBoardFilterCounts(trimmed.items, "top")
-  : undefined;
-
 const hubTableRows = hub
   ? [...items]
       .sort((a, b) => {
@@ -108,6 +98,64 @@ const hubTableRows = hub
       })
       .slice(0, 8)
   : [];
+const hubTableIds = new Set(hubTableRows.map((r) => r.id));
+
+const shouldDeferHomeRemainder =
+  !isHubPage && !isArchiveRoute && trimmed.items.length > HOME_INITIAL_SSR_LIMIT;
+const shouldDeferInlineRemainder =
+  (isHubPage || isArchiveRoute) &&
+  trimmed.items.length > HUB_ARCHIVE_INITIAL_SSR_LIMIT;
+const ssrSliceLimit = shouldDeferHomeRemainder
+  ? HOME_INITIAL_SSR_LIMIT
+  : shouldDeferInlineRemainder
+    ? HUB_ARCHIVE_INITIAL_SSR_LIMIT
+    : trimmed.items.length;
+
+const initialBoardItems =
+  ssrSliceLimit < trimmed.items.length
+    ? trimmed.items.slice(0, ssrSliceLimit)
+    : trimmed.items;
+const inlineDeferredItems = shouldDeferInlineRemainder
+  ? trimmed.items.slice(HUB_ARCHIVE_INITIAL_SSR_LIMIT)
+  : [];
+const deferredScriptId =
+  inlineDeferredItems.length > 0 ? "afr-board-deferred-items" : undefined;
+const deferredInlineJsonHtml = deferredScriptId
+  ? JSON.stringify({ items: inlineDeferredItems }).replace(/</g, "\\u003c")
+  : null;
+const deferredSeoLinks = shouldDeferInlineRemainder
+  ? inlineDeferredItems
+      .filter((it) => shouldFollowSignalDetailLink(it) && !hubTableIds.has(it.id))
+      .map((it) => {
+        const slug =
+          it.slug ||
+          buildSignalSeoSlug({
+            id: it.id,
+            titleOrig: it.titleOrig,
+            title: it.title,
+            metricsBadge: it.metricsBadge,
+          });
+        return {
+          id: it.id,
+          href: `/${locale}/signal/${encodeURIComponent(slug)}`,
+          title: it.title,
+          badge: it.metricsBadge,
+        };
+      })
+  : undefined;
+
+const deferredItemsUrl = shouldDeferHomeRemainder
+  ? `/${locale}/home-signals.json?d=${encodeURIComponent(activeDate)}`
+  : undefined;
+const deferredRemainingCount =
+  shouldDeferHomeRemainder || shouldDeferInlineRemainder
+    ? trimmed.items.length - ssrSliceLimit
+    : 0;
+const deferredDefaultTab = isHubPage || isArchiveRoute ? "all" : "top";
+const deferredFilterCounts =
+  shouldDeferHomeRemainder || shouldDeferInlineRemainder
+    ? buildDeferredBoardFilterCounts(trimmed.items, deferredDefaultTab)
+    : undefined;
 
 const hubFaqs = hub
   ? buildHubFaqEntries({
@@ -387,6 +435,8 @@ const showDevLocalBadge = storageMode !== "d1" && isDev;
             hubSlug={hub?.slug}
             items={initialBoardItems}
             deferredItemsUrl={deferredItemsUrl}
+            deferredScriptId={deferredScriptId}
+            deferredSeoLinks={deferredSeoLinks}
             deferredRemainingCount={deferredRemainingCount}
             initialTabCounts={deferredFilterCounts?.tabCounts}
             initialPlatformCounts={deferredFilterCounts?.platformCounts}
@@ -395,6 +445,14 @@ const showDevLocalBadge = storageMode !== "d1" && isDev;
             turnstileSiteKey={turnstileSiteKey}
             siteUrl={siteUrl}
           />
+          {deferredScriptId && deferredInlineJsonHtml && (
+            <script
+              type="application/json"
+              id={deferredScriptId}
+              is:inline
+              set:html={deferredInlineJsonHtml}
+            />
+          )}
         </div>
 
         <Sidebar

@@ -4,6 +4,7 @@ import {
   generateDailyEditorialSummary,
 } from "../../src/lib/ai-distiller";
 import { fetchOfflineDossierEvidence } from "../../src/lib/collectors/dossier-context";
+import { mapWithConcurrency } from "../../src/lib/collectors/shared/http-ssrf";
 import {
   buildSignalUpsertStatements,
   executeGroupedStatementsInBatches,
@@ -211,43 +212,55 @@ export async function persistDailySyncResults(
         .filter((c) => c.item.score >= 7.5)
         .sort((a, b) => b.item.score - a.item.score)
         .slice(0, 25);
-      const generatedDossiers: SignalDossierRecord[] = [];
-      for (let i = 0; i < dossierCandidates.length; i++) {
-        const ctxItem = dossierCandidates[i]!;
-        const effectiveSignalId =
-          persistedIdBySourceUrl.get(ctxItem.item.sourceUrl) ?? ctxItem.item.id;
-        const alignedItem =
-          effectiveSignalId === ctxItem.item.id
-            ? ctxItem.item
-            : { ...ctxItem.item, id: effectiveSignalId };
-        try {
-          const evidence = await fetchOfflineDossierEvidence({
-            sourcePlatform: alignedItem.sourcePlatform,
-            sourceUrl: alignedItem.sourceUrl,
-            productUrl: alignedItem.productUrl,
-          });
-          const mergedRawSummary = [ctxItem.rawSummary, evidence.contextSnippet]
-            .filter(Boolean)
-            .join("\n");
-          const { dossier, usedLlm } = await distillSignalDossier({
-            item: alignedItem,
-            rawSummary: mergedRawSummary || undefined,
-            rawMetric: ctxItem.rawMetric,
-            observedTechStack: evidence.observedTechStack,
-            crossVerifiedPlatforms: ctxItem.crossVerifiedPlatforms,
-            isMilestoneReentry: ctxItem.isMilestoneReentry,
-            callIndex: i,
-          });
-          if (usedLlm) {
-            generatedDossiers.push(dossier);
+      const dossierConcurrency = Math.max(
+        1,
+        Math.min(
+          6,
+          Number.parseInt(process.env.DOSSIER_CONCURRENCY ?? "3", 10) || 3
+        )
+      );
+      const dossierOutcomes = await mapWithConcurrency(
+        dossierCandidates,
+        dossierConcurrency,
+        async (ctxItem, i) => {
+          const effectiveSignalId =
+            persistedIdBySourceUrl.get(ctxItem.item.sourceUrl) ??
+            ctxItem.item.id;
+          const alignedItem =
+            effectiveSignalId === ctxItem.item.id
+              ? ctxItem.item
+              : { ...ctxItem.item, id: effectiveSignalId };
+          try {
+            const evidence = await fetchOfflineDossierEvidence({
+              sourcePlatform: alignedItem.sourcePlatform,
+              sourceUrl: alignedItem.sourceUrl,
+              productUrl: alignedItem.productUrl,
+            });
+            const mergedRawSummary = [ctxItem.rawSummary, evidence.contextSnippet]
+              .filter(Boolean)
+              .join("\n");
+            const { dossier, usedLlm } = await distillSignalDossier({
+              item: alignedItem,
+              rawSummary: mergedRawSummary || undefined,
+              rawMetric: ctxItem.rawMetric,
+              observedTechStack: evidence.observedTechStack,
+              crossVerifiedPlatforms: ctxItem.crossVerifiedPlatforms,
+              isMilestoneReentry: ctxItem.isMilestoneReentry,
+              callIndex: i,
+            });
+            return usedLlm ? dossier : null;
+          } catch (err) {
+            console.warn(
+              `  ⚠️ [深度研报] 生成失败已降级跳过 (${alignedItem.id}):`,
+              formatSafeError(err)
+            );
+            return null;
           }
-        } catch (err) {
-          console.warn(
-            `  ⚠️ [深度研报] 生成失败已降级跳过 (${alignedItem.id}):`,
-            formatSafeError(err)
-          );
         }
-      }
+      );
+      const generatedDossiers: SignalDossierRecord[] = dossierOutcomes.filter(
+        (d): d is SignalDossierRecord => d !== null
+      );
       if (generatedDossiers.length > 0) {
         const res = await upsertSignalDossiersInBatches(d1, generatedDossiers);
         if (res.skippedMissingTable) {

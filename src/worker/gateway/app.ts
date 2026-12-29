@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import type { Hono } from "hono";
 import { hasD1Configured } from "@/db/d1";
 import {
   EDGE_VARIANT_CDN_CACHE_CONTROL,
@@ -9,14 +9,6 @@ import {
   resolveEdgeCachePolicy,
   toVersionedEdgeCacheRequest,
 } from "@/lib/edge-cache";
-import {
-  executeWatchdogCheck,
-  resolveScheduledWatchdogMode,
-} from "@/lib/watchdog";
-import { registerApiRoutes } from "@/worker/routes/api";
-import { registerFeedRoutes } from "@/worker/routes/feeds";
-import { registerMarkdownRoutes } from "@/worker/routes/markdown";
-import { registerOgRoutes } from "@/worker/routes/og";
 import {
   RADAR_DEGRADED_HEADER,
   type HonoAppEnv,
@@ -35,49 +27,20 @@ import {
   type ScheduledControllerLike,
 } from "./types-and-headers";
 
-export function createHonoApp(options: {
-  fallbackFetch: FallbackSsrFetch;
-}): Hono<HonoAppEnv> {
-  const app = new Hono<HonoAppEnv>();
-
-  registerApiRoutes(app);
-  registerFeedRoutes(app);
-  registerMarkdownRoutes(app);
-  registerOgRoutes(app);
-
-  // Unknown `/api` or `/api/*` routes return fast JSON 404 without ever booting Astro SSR
-  const apiNotFoundHeaders = {
-    "Cache-Control": "no-store",
-    "CDN-Cache-Control": "no-store",
-    "X-Robots-Tag": "noindex",
-  } as const;
-  app.all("/api", (c) =>
-    c.json({ ok: false, code: "NOT_FOUND" }, 404, apiNotFoundHeaders)
-  );
-  app.all("/api/*", (c) =>
-    c.json({ ok: false, code: "NOT_FOUND" }, 404, apiNotFoundHeaders)
-  );
-
-  app.all("*", (c) => {
-    const execCtx: ExecutionContextLike = (() => {
-      try {
-        return c.executionCtx;
-      } catch {
-        return { waitUntil: () => {} };
-      }
-    })();
-    return options.fallbackFetch(c.req.raw, c.env ?? {}, execCtx);
-  });
-
-  return app;
-}
-
 export function createRadarWorkerGateway(options: {
   fallbackFetch: FallbackSsrFetch;
   isDev?: boolean;
 }) {
   const isDev = Boolean(options.isDev);
-  const app = createHonoApp({ fallbackFetch: options.fallbackFetch });
+  let appPromise: Promise<Hono<HonoAppEnv>> | null = null;
+  const loadOriginApp = (): Promise<Hono<HonoAppEnv>> => {
+    if (!appPromise) {
+      appPromise = import("./origin-router").then(({ createHonoApp }) =>
+        createHonoApp({ fallbackFetch: options.fallbackFetch })
+      );
+    }
+    return appPromise;
+  };
 
   return {
     async fetch(
@@ -88,7 +51,7 @@ export function createRadarWorkerGateway(options: {
       const wrapSec = (res: Response) =>
         decorateWithSecurityHeaders(res, { isDev, requestUrl: request.url });
 
-      // 1. < 0.05ms outer fast-reject & locale-negotiated 307/308 redirects
+      // 1. < 0.05ms outer fast-reject & locale-negotiated 307/308 redirects (0 heavy module imports)
       const fastResponse = resolveOuterFastRejectOrRedirect(
         request,
         isDev,
@@ -139,7 +102,11 @@ export function createRadarWorkerGateway(options: {
       );
       const rawResponse = fastSignalRes
         ? fastSignalRes
-        : await app.fetch(request, env, ctx as ExecutionContext);
+        : await (await loadOriginApp()).fetch(
+            request,
+            env,
+            ctx as ExecutionContext
+          );
 
       // 4. Anti-poisoning guard for degraded fallback (`X-Radar-Degraded: 1`) or 5xx errors
       const isDegraded = rawResponse.headers.get(RADAR_DEGRADED_HEADER) === "1";
@@ -226,12 +193,14 @@ export async function handleRadarScheduled(
   ctx: ExecutionContextLike
 ): Promise<void> {
   const scheduledAt = new Date(controller.scheduledTime);
-  const mode = resolveScheduledWatchdogMode(scheduledAt);
   ctx.waitUntil(
-    executeWatchdogCheck({
-      mode,
-      now: scheduledAt,
-      env,
-    })
+    import("@/lib/watchdog").then(
+      ({ executeWatchdogCheck, resolveScheduledWatchdogMode }) =>
+        executeWatchdogCheck({
+          mode: resolveScheduledWatchdogMode(scheduledAt),
+          now: scheduledAt,
+          env,
+        })
+    )
   );
 }

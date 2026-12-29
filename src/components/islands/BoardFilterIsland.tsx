@@ -45,6 +45,8 @@ export function BoardFilterIsland({
   items: initialItems,
   extraLinkItems = [],
   deferredItemsUrl,
+  deferredScriptId,
+  deferredSeoLinks,
   deferredRemainingCount = 0,
   initialTabCounts,
   initialPlatformCounts,
@@ -90,6 +92,7 @@ export function BoardFilterIsland({
   const deferred = useDeferredBoardItems({
     initialItems,
     deferredItemsUrl,
+    deferredScriptId,
     activeTab,
     defaultTab,
     activePlatform,
@@ -135,7 +138,9 @@ export function BoardFilterIsland({
     isArchiveRoute,
     initialItems,
     items: deferred.items,
-    deferredItemsUrl,
+    deferredItemsUrl: deferred.hasDeferredSource
+      ? (deferredItemsUrl ?? `#${deferredScriptId}`)
+      : undefined,
     deferredLoaded: deferred.deferredLoaded,
     initialPlatformCounts,
     initialDefaultTagCounts,
@@ -181,7 +186,9 @@ export function BoardFilterIsland({
       if (topBtn) {
         ev.preventDefault();
         const targetId = topBtn.getAttribute("data-focus-signal-id") || "";
-        const targetItem = derived.allKnownById.get(targetId);
+        const targetItem =
+          derived.allKnownById.get(targetId) ??
+          deferred.ensureDeferredRef.current()?.find((i) => i.id === targetId);
         if (!targetItem) return;
 
         if (
@@ -407,7 +414,8 @@ export function BoardFilterIsland({
         crossArchiveMatches={archiveSearch.crossArchiveMatches}
         isCrossSearchPending={archiveSearch.isCrossSearchPending}
         savedSnapshots={savedSnapshots}
-        deferredItemsUrl={deferredItemsUrl}
+        hasDeferredSource={deferred.hasDeferredSource}
+        deferredSeoLinks={deferredSeoLinks}
         deferredLoaded={deferred.deferredLoaded}
         deferredLoading={deferred.deferredLoading}
         deferredRemainingCount={deferredRemainingCount}

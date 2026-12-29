@@ -7,15 +7,46 @@ import {
   type EdgeCachePolicy,
   prefersMarkdownOverHtml,
 } from "@/lib/edge-cache";
-import { resolveSignalSlugWithStatus } from "@/lib/signals-repo";
 import { extractCanonicalSignalId } from "@/lib/utils";
-import {
-  renderHubMarkdownTwinResponse,
-  renderSignalMarkdownTwinResponse,
-  renderWeeklyReportMarkdownTwinResponse,
-} from "@/worker/routes/markdown";
 import { RADAR_DEGRADED_HEADER, type WorkerEnv } from "@/worker/types";
 import { fastNotFoundResponse } from "./types-and-headers";
+
+let markdownModulePromise: Promise<
+  typeof import("@/worker/routes/markdown")
+> | null = null;
+function loadMarkdownRoutes() {
+  if (!markdownModulePromise) {
+    markdownModulePromise = import("@/worker/routes/markdown");
+  }
+  return markdownModulePromise;
+}
+
+let detailQueriesPromise: Promise<
+  typeof import("@/lib/signals-repo/detail-queries")
+> | null = null;
+let runtimeCachePromise: Promise<
+  typeof import("@/lib/signals-repo/runtime-cache")
+> | null = null;
+function loadSignalFastPathDeps() {
+  if (!detailQueriesPromise) {
+    detailQueriesPromise = import("@/lib/signals-repo/detail-queries");
+  }
+  if (!runtimeCachePromise) {
+    runtimeCachePromise = import("@/lib/signals-repo/runtime-cache");
+  }
+  return Promise.all([detailQueriesPromise, runtimeCachePromise]);
+}
+
+function serviceUnavailableResponse(isHead: boolean): Response {
+  return new Response(isHead ? null : "Service Temporarily Unavailable", {
+    status: 503,
+    headers: {
+      "Cache-Control": "no-store",
+      "CDN-Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
 
 export function buildInternalCacheResponse(
   response: Response,
@@ -100,6 +131,8 @@ export async function resolveSignalFastPathBeforeAstro(
         isExplicitMd ||
         prefersMarkdownOverHtml(request.headers.get("accept"))
       ) {
+        const { renderWeeklyReportMarkdownTwinResponse } =
+          await loadMarkdownRoutes();
         return renderWeeklyReportMarkdownTwinResponse({
           locale,
           rawWeek: fourthSeg,
@@ -119,6 +152,7 @@ export async function resolveSignalFastPathBeforeAstro(
   if (secondSeg === "topic" || secondSeg === "source") {
     const isExplicitMd = rawSegment!.toLowerCase().endsWith(".md");
     if (isExplicitMd || prefersMarkdownOverHtml(request.headers.get("accept"))) {
+      const { renderHubMarkdownTwinResponse } = await loadMarkdownRoutes();
       return renderHubMarkdownTwinResponse({
         locale,
         kind: secondSeg,
@@ -135,6 +169,7 @@ export async function resolveSignalFastPathBeforeAstro(
 
   // 1. Explicit `/:locale/signal/:id.md` Markdown Twin (30-day public cache)
   if (rawSegment!.toLowerCase().endsWith(".md")) {
+    const { renderSignalMarkdownTwinResponse } = await loadMarkdownRoutes();
     return renderSignalMarkdownTwinResponse({
       locale,
       rawSegment: rawSegment!,
@@ -146,6 +181,7 @@ export async function resolveSignalFastPathBeforeAstro(
 
   // 2. `Accept: text/markdown` content negotiation on `/:locale/signal/:id`
   if (prefersMarkdownOverHtml(request.headers.get("accept"))) {
+    const { renderSignalMarkdownTwinResponse } = await loadMarkdownRoutes();
     return renderSignalMarkdownTwinResponse({
       locale,
       rawSegment: rawSegment!,
@@ -155,9 +191,11 @@ export async function resolveSignalFastPathBeforeAstro(
     });
   }
 
-  // 3. Fast PK/LRU canonical slug guard on ALL `/:locale/signal/:slug` HTML requests:
-  //    Short-circuits legacy `sig-<hash>`, arbitrary `<non-canonical>-sig-<hash>`, and `404` slugs
-  //    in <= 1 scalar PK read without ever booting Astro SSR or running 5-statement detail batches.
+  // 3. Zero-duplicate-RTT canonical slug guard on `/:locale/signal/:slug` HTML requests:
+  //    - Warm isolate LRU hit: 0 D1 reads (< 0.02ms);
+  //    - Bare `sig-<hash>` short link (`decoded === targetId`): 1 scalar PK read -> 308/404/503 (0 Astro SSR boots);
+  //    - Cold isolate `<slug>-sig-<hash>`: 1 single `d1.batch` preloads detail payload once and hands it off
+  //      to `[id].astro` (0 duplicate D1 RTTs on 200 OK, and 0 Astro SSR boots on wrong-prefix 308 / 404!).
   let decoded = rawSegment!;
   try {
     decoded = decodeURIComponent(rawSegment!);
@@ -169,32 +207,63 @@ export async function resolveSignalFastPathBeforeAstro(
     return fastNotFoundResponse(isHead);
   }
 
-  if (decoded === targetId || hasD1Configured(env)) {
-    const lookup = await resolveSignalSlugWithStatus(decoded, { env });
-    if (lookup.status === "not_found") {
+  const d1Configured = hasD1Configured(env);
+  if (decoded === targetId || d1Configured) {
+    const [
+      { resolveSignalDetailPayload, resolveSignalSlugWithStatus },
+      { peekCachedCanonicalSignalSlug, stashPreloadedSignalDetail },
+    ] = await loadSignalFastPathDeps();
+
+    const cachedSlug = peekCachedCanonicalSignalSlug(targetId, { env });
+    if (cachedSlug) {
+      if (cachedSlug !== decoded) {
+        return new Response(null, {
+          status: 308,
+          headers: {
+            Location: `/${locale}/signal/${encodeURIComponent(cachedSlug)}`,
+          },
+        });
+      }
+      return null;
+    }
+
+    if (decoded === targetId) {
+      const lookup = await resolveSignalSlugWithStatus(decoded, { env });
+      if (lookup.status === "not_found") {
+        return fastNotFoundResponse(isHead);
+      }
+      if (lookup.status === "error") {
+        return serviceUnavailableResponse(isHead);
+      }
+      if (lookup.hit.canonicalSlug !== decoded) {
+        const headers: Record<string, string> = {
+          Location: `/${locale}/signal/${encodeURIComponent(lookup.hit.canonicalSlug)}`,
+        };
+        if (lookup.degraded) {
+          headers[RADAR_DEGRADED_HEADER] = "1";
+        }
+        return new Response(null, {
+          status: 308,
+          headers,
+        });
+      }
+      return null;
+    }
+
+    const detailRes = await resolveSignalDetailPayload(locale, decoded, {
+      env,
+    });
+    if (detailRes.status === "not_found") {
       return fastNotFoundResponse(isHead);
     }
-    if (lookup.status === "error") {
-      return new Response(
-        isHead ? null : "Service Temporarily Unavailable",
-        {
-          status: 503,
-          headers: {
-            "Cache-Control": "no-store",
-            "CDN-Cache-Control": "no-store",
-            "X-Robots-Tag": "noindex",
-          },
-        }
-      );
+    if (detailRes.status === "error") {
+      return serviceUnavailableResponse(isHead);
     }
-    if (lookup.hit.canonicalSlug !== decoded) {
-      // Never append untrusted incoming `url.search` into a 30-day cached 308 `Location` header
-      // (prevents arbitrary query-string cache poisoning on query-stripped cache keys).
-      const targetPath = `/${locale}/signal/${encodeURIComponent(lookup.hit.canonicalSlug)}`;
+    if (detailRes.status === "redirect") {
       const headers: Record<string, string> = {
-        Location: targetPath,
+        Location: `/${locale}/signal/${encodeURIComponent(detailRes.canonicalSlug)}`,
       };
-      if (lookup.degraded) {
+      if (detailRes.degraded) {
         headers[RADAR_DEGRADED_HEADER] = "1";
       }
       return new Response(null, {
@@ -202,6 +271,8 @@ export async function resolveSignalFastPathBeforeAstro(
         headers,
       });
     }
+
+    stashPreloadedSignalDetail(locale, decoded, detailRes, { env });
   }
 
   return null;

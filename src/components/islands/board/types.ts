@@ -105,6 +105,13 @@ export interface ResolveTagSelectionParams {
   savedItems: readonly ClientSignalItem[];
 }
 
+export interface DeferredSeoSignalLink {
+  id: string;
+  href: string;
+  title: string;
+  badge: string;
+}
+
 export interface BoardFilterIslandProps {
   locale: Locale;
   activeDate: string;
@@ -115,6 +122,8 @@ export interface BoardFilterIslandProps {
   items: ClientSignalItem[];
   extraLinkItems?: ClientSignalItem[];
   deferredItemsUrl?: string;
+  deferredScriptId?: string;
+  deferredSeoLinks?: readonly DeferredSeoSignalLink[];
   deferredRemainingCount?: number;
   initialTabCounts?: BoardTabCounts;
   initialPlatformCounts?: BoardPlatformCounts;

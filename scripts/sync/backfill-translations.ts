@@ -3,6 +3,7 @@ import {
   generateDailyEditorialSummary,
   translateExistingSignalRow,
 } from "../../src/lib/ai-distiller";
+import { mapWithConcurrency } from "../../src/lib/collectors/shared/http-ssrf";
 import {
   buildSignalUpsertStatements,
   executeGroupedStatementsInBatches,
@@ -64,29 +65,38 @@ export async function backfillMissingTranslations(
       `🌐 检测到库内有 ${missingRows.length} 条历史记录缺少完整英/繁/日多语字段，正在自动补全...`
     );
     const updateGroups: D1StatementSpec[][] = [];
+    const backfillConcurrency = Math.max(
+      1,
+      Math.min(6, Number.parseInt(process.env.LLM_CONCURRENCY ?? "3", 10) || 3)
+    );
+    const outcomes = await mapWithConcurrency(
+      missingRows,
+      backfillConcurrency,
+      async (row, i) => {
+        const tags = parseJsonSafe<string[]>(row.tags_json, []);
+        const existingTranslations = parseJsonSafe<SignalTranslations>(
+          row.translations_json,
+          {}
+        );
+        const result = await translateExistingSignalRow(
+          {
+            titleZh: row.title_zh,
+            titleOrig: row.title_orig,
+            whatItIs: row.what_it_is,
+            businessSignal: row.business_signal,
+            indieTakeaway: row.indie_takeaway,
+            metricsBadge: row.metrics_badge,
+            tags,
+            sourcePlatform: row.source_platform,
+            existingTranslations,
+          },
+          i
+        );
+        return { row, tags, i, result };
+      }
+    );
 
-    for (let i = 0; i < missingRows.length; i++) {
-      const row = missingRows[i]!;
-      const tags = parseJsonSafe<string[]>(row.tags_json, []);
-      const existingTranslations = parseJsonSafe<SignalTranslations>(
-        row.translations_json,
-        {}
-      );
-      const result = await translateExistingSignalRow(
-        {
-          titleZh: row.title_zh,
-          titleOrig: row.title_orig,
-          whatItIs: row.what_it_is,
-          businessSignal: row.business_signal,
-          indieTakeaway: row.indie_takeaway,
-          metricsBadge: row.metrics_badge,
-          tags,
-          sourcePlatform: row.source_platform,
-          existingTranslations,
-        },
-        i
-      );
-
+    for (const { row, tags, i, result } of outcomes) {
       if (result.changed) {
         const meta = computePersistedMetadata({
           id: row.id,

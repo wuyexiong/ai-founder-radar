@@ -17,6 +17,7 @@ import {
   MAX_REPO_MEMORY_CACHE_ENTRIES,
   MAX_SLUG_MEMORY_CACHE_ENTRIES,
   type RepoQueryContext,
+  type SignalDetailResolution,
 } from "./types";
 
 interface MemoryCacheEntry {
@@ -24,15 +25,25 @@ interface MemoryCacheEntry {
   value: unknown;
 }
 
+interface PreloadedDetailEntry {
+  expiresAt: number;
+  value: SignalDetailResolution;
+}
+
+const PRELOADED_DETAIL_HANDOFF_TTL_MS = 1_500;
+const MAX_PRELOADED_DETAIL_ENTRIES = 16;
+
 const repoMemoryCache = new Map<string, MemoryCacheEntry>();
 const slugMemoryCache = new Map<string, string>();
 const nodeInFlightCache = new Map<string, Promise<unknown>>();
+const preloadedDetailHandoffCache = new Map<string, PreloadedDetailEntry>();
 let dossierTableMissingUntil = 0;
 
 export function clearSignalsRepoMemoryCache(): void {
   repoMemoryCache.clear();
   slugMemoryCache.clear();
   nodeInFlightCache.clear();
+  preloadedDetailHandoffCache.clear();
   dossierTableMissingUntil = 0;
 }
 
@@ -89,6 +100,40 @@ export function rememberCanonicalSignalSlug(
     if (oldest !== undefined) slugMemoryCache.delete(oldest);
   }
   slugMemoryCache.set(targetId, canonicalSlug);
+}
+
+export function stashPreloadedSignalDetail(
+  locale: string,
+  decodedSlug: string,
+  resolution: SignalDetailResolution,
+  ctx?: RepoQueryContext
+): void {
+  if (!locale || !decodedSlug || !canUseRepoMemoryCache(ctx)) return;
+  const key = `${locale}:${decodedSlug}:${isD1Ready(ctx) ? "d1" : "local"}`;
+  if (
+    !preloadedDetailHandoffCache.has(key) &&
+    preloadedDetailHandoffCache.size >= MAX_PRELOADED_DETAIL_ENTRIES
+  ) {
+    const oldest = preloadedDetailHandoffCache.keys().next().value;
+    if (oldest !== undefined) preloadedDetailHandoffCache.delete(oldest);
+  }
+  preloadedDetailHandoffCache.set(key, {
+    expiresAt: Date.now() + PRELOADED_DETAIL_HANDOFF_TTL_MS,
+    value: resolution,
+  });
+}
+
+export function consumePreloadedSignalDetail(
+  locale: string,
+  decodedSlug: string,
+  ctx?: RepoQueryContext
+): SignalDetailResolution | null {
+  if (!locale || !decodedSlug || !canUseRepoMemoryCache(ctx)) return null;
+  const key = `${locale}:${decodedSlug}:${isD1Ready(ctx) ? "d1" : "local"}`;
+  const hit = preloadedDetailHandoffCache.get(key);
+  if (!hit) return null;
+  preloadedDetailHandoffCache.delete(key);
+  return hit.expiresAt > Date.now() ? hit.value : null;
 }
 
 export function readCachedCorpusSnapshotSync(

@@ -1,16 +1,6 @@
 import { createPortal } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
-import {
-  ArrowRight,
-  Check,
-  Copy,
-  Download,
-  ExternalLink,
-  Moon,
-  RotateCcw,
-  Sun,
-  X,
-} from "lucide-preact";
+import { UiIcon } from "./SignalCardIcons";
 import type { Locale } from "@/i18n/config";
 import type { XShareIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
@@ -396,7 +386,7 @@ export function XShareModal({
                     : "text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-200"
                 )}
               >
-                <Moon class="h-3 w-3" />
+                <UiIcon name="moon" class="h-3 w-3" />
                 <span>{copy.themeDark}</span>
               </button>
               <button
@@ -409,7 +399,7 @@ export function XShareModal({
                     : "text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-200"
                 )}
               >
-                <Sun class="h-3 w-3" />
+                <UiIcon name="sun" class="h-3 w-3" />
                 <span>{copy.themeLight}</span>
               </button>
             </div>
@@ -420,7 +410,7 @@ export function XShareModal({
               aria-label={copy.closeCta}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 cursor-pointer dark:text-zinc-500 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-200"
             >
-              <X class="h-4 w-4" />
+              <UiIcon name="close" class="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -450,17 +440,17 @@ export function XShareModal({
               >
                 {imageStatus === "copied" ? (
                   <>
-                    <Check class="h-3.5 w-3.5 shrink-0" />
+                    <UiIcon name="check" class="h-3.5 w-3.5 shrink-0" />
                     <span>{copy.copiedImageCta}</span>
                   </>
                 ) : imageStatus === "downloaded" ? (
                   <>
-                    <Check class="h-3.5 w-3.5 shrink-0" />
+                    <UiIcon name="check" class="h-3.5 w-3.5 shrink-0" />
                     <span>{copy.downloadedFallbackCta}</span>
                   </>
                 ) : (
                   <>
-                    <Copy class="h-3.5 w-3.5 shrink-0" />
+                    <UiIcon name="copy" class="h-3.5 w-3.5 shrink-0" />
                     <span>{copy.copyImageCta}</span>
                   </>
                 )}
@@ -473,7 +463,7 @@ export function XShareModal({
                 title={copy.downloadImageCta}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 cursor-pointer dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
-                <Download class="h-3.5 w-3.5" />
+                <UiIcon name="download" class="h-3.5 w-3.5" />
                 <span>{copy.downloadImageCta}</span>
               </button>
             </div>
@@ -525,7 +515,7 @@ export function XShareModal({
                   title={copy.resetDraftCta}
                   className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                 >
-                  <RotateCcw class="h-3 w-3" />
+                  <UiIcon name="rotate-ccw" class="h-3 w-3" />
                   <span className="hidden sm:inline">{copy.resetDraftCta}</span>
                 </button>
               )}
@@ -558,7 +548,7 @@ export function XShareModal({
                       className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700 cursor-pointer dark:text-blue-400 dark:hover:text-blue-300"
                     >
                       <span>{copy.nextStepReplyCta}</span>
-                      <ArrowRight class="h-3 w-3" />
+                      <UiIcon name="arrow-right" class="h-3 w-3" />
                     </button>
                   ) : (
                     modeMeta.tip
@@ -593,12 +583,12 @@ export function XShareModal({
               >
                 {textCopied ? (
                   <>
-                    <Check class="h-3.5 w-3.5" />
+                    <UiIcon name="check" class="h-3.5 w-3.5" />
                     <span>{copy.copiedTextCta}</span>
                   </>
                 ) : (
                   <>
-                    <Copy class="h-3.5 w-3.5" />
+                    <UiIcon name="copy" class="h-3.5 w-3.5" />
                     <span>{copy.copyTextCta}</span>
                   </>
                 )}
@@ -611,7 +601,7 @@ export function XShareModal({
               >
                 <XBrandIcon className="h-3.5 w-3.5" />
                 <span>{copy.postOnXCta}</span>
-                <ExternalLink class="h-3 w-3 opacity-70" />
+                <UiIcon name="external-link" class="h-3 w-3 opacity-70" />
               </button>
             </div>
           </div>

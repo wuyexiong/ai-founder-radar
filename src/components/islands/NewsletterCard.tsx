@@ -1,6 +1,6 @@
 import type { TargetedSubmitEvent } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Mail } from "lucide-preact";
+import { UiIcon } from "./SignalCardIcons";
 import type { Locale } from "@/i18n/config";
 import type { NewsletterIslandCopy } from "@/i18n/island-copy";
 import { trackRadarEvent } from "@/lib/analytics";
@@ -222,7 +222,7 @@ export function NewsletterCard({
               placement === "detail" ? "text-sm sm:text-[15px]" : "text-xs"
             )}
           >
-            <Mail class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+            <UiIcon name="mail" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
             <span>{activeTitle}</span>
           </h2>
           <p

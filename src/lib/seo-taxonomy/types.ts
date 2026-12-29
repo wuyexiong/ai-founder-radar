@@ -34,6 +34,13 @@ export const SOURCE_PLATFORMS: readonly SourcePlatform[] = [
   "appstore",
 ] as const;
 
+export function isValidTopicSlug(
+  value: string | undefined | null
+): value is TopicSlug {
+  if (!value) return false;
+  return (TOPIC_SLUGS as readonly string[]).includes(value);
+}
+
 export function isValidSourcePlatform(
   value: string | undefined | null
 ): value is SourcePlatform {

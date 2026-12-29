@@ -42,13 +42,29 @@ function assembleDictionary(locale: Locale): Dictionary {
   };
 }
 
-export const dictionaries: Record<Locale, Dictionary> = {
-  en: /* @__PURE__ */ assembleDictionary("en"),
-  zh: /* @__PURE__ */ assembleDictionary("zh"),
-  "zh-TW": /* @__PURE__ */ assembleDictionary("zh-TW"),
-  ja: /* @__PURE__ */ assembleDictionary("ja"),
-};
+const cachedDictionaries: Partial<Record<Locale, Dictionary>> = {};
 
 export function getDictionary(locale: Locale): Dictionary {
-  return dictionaries[locale] ?? dictionaries.en;
+  const safeLocale: Locale =
+    locale === "zh" || locale === "zh-TW" || locale === "ja" ? locale : "en";
+  const hit = cachedDictionaries[safeLocale];
+  if (hit) return hit;
+  const built = assembleDictionary(safeLocale);
+  cachedDictionaries[safeLocale] = built;
+  return built;
 }
+
+export const dictionaries: Record<Locale, Dictionary> = {
+  get en() {
+    return getDictionary("en");
+  },
+  get zh() {
+    return getDictionary("zh");
+  },
+  get "zh-TW"() {
+    return getDictionary("zh-TW");
+  },
+  get ja() {
+    return getDictionary("ja");
+  },
+};

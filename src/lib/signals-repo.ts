@@ -19,6 +19,7 @@ export {
 export {
   trimRadarPayloadForClient,
   trimSignalDetailPayloadForClient,
+  trimSignalItemForClient,
 } from "./signals-repo/client-payload";
 export { resolveDailyArchivePayload } from "./signals-repo/daily-queries";
 export {
@@ -72,6 +73,7 @@ export {
   type DailyBalanceCandidate,
   DEGRADED_RESPONSE_HEADER,
   HOME_INITIAL_SSR_LIMIT,
+  HUB_ARCHIVE_INITIAL_SSR_LIMIT,
   HUB_DISPLAY_ITEMS_LIMIT,
   type HubContext,
   type HubDirectory,

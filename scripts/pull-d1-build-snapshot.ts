@@ -12,6 +12,10 @@ import {
   type BuildSnapshotData,
   type InProgressWeekSummary,
 } from "../src/lib/build-snapshot";
+import {
+  CORPUS_RUNTIME_SNAPSHOT_KEY,
+  parseCorpusRuntimeSnapshot,
+} from "../src/lib/corpus-meta";
 import type { LlmsDossierSummary } from "../src/lib/feeds";
 import {
   getIsoWeekInfo,
@@ -143,11 +147,19 @@ function mapFullRowToRawRecord(row: D1FullSignalRow): RawSignalRecord {
 export async function pullSnapshotFromD1(
   d1: D1Executor
 ): Promise<BuildSnapshotData | null> {
-  // Batch 1: daily_stats dates + hub_stats
-  const [dailyRes, hubsRes] = await d1.batch<Record<string, unknown>>([
+  // Batch 1: latest daily_stats summary (LIMIT 1) + narrow PK date list (LIMIT 365) + hub_stats + optional corpus_meta
+  const [latestDailyRes, dateKeysRes, hubsRes] = await d1.batch<
+    Record<string, unknown>
+  >([
     {
       sql: `SELECT date_key, scanned_count, selected_count, estimated_read_minutes,
                    summary_note, summary_translations_json, updated_at
+            FROM daily_stats
+            ORDER BY date_key DESC
+            LIMIT 1`,
+    },
+    {
+      sql: `SELECT date_key
             FROM daily_stats
             ORDER BY date_key DESC
             LIMIT ?1`,
@@ -160,14 +172,23 @@ export async function pullSnapshotFromD1(
     },
   ]);
 
-  const dailyRows = dailyRes?.results ?? [];
-  if (dailyRows.length === 0) {
+  const latestRow = latestDailyRes?.results?.[0];
+  const dateRows = dateKeysRes?.results ?? [];
+  if (!latestRow || dateRows.length === 0) {
     return null;
   }
 
-  const latestRow = dailyRows[0]!;
   const activeDate = String(latestRow.date_key);
-  const availableDates = dailyRows.map((r) => String(r.date_key));
+  const availableDates = dateRows.map((r) => String(r.date_key));
+  const runtimeMetaRow = await d1
+    .first<{ payload_json?: string }>(
+      `SELECT payload_json FROM corpus_meta WHERE meta_key = ?1 LIMIT 1`,
+      [CORPUS_RUNTIME_SNAPSHOT_KEY]
+    )
+    .catch(() => null);
+  const parsedRuntimeMeta = parseCorpusRuntimeSnapshot(
+    runtimeMetaRow?.payload_json
+  );
 
   const hubDirectory =
     parseD1HubStatsRows(
@@ -489,13 +510,39 @@ export async function pullSnapshotFromD1(
               LIMIT ?1`,
         params: [SITEMAP_SIGNALS_LIMIT],
       },
-      {
+    ];
+    let sub8StmtStart = -1;
+    let sub8StmtEnd = -1;
+    if (
+      parsedRuntimeMeta &&
+      Array.isArray(parsedRuntimeMeta.subThresholdDossierIds)
+    ) {
+      const subIds = parsedRuntimeMeta.subThresholdDossierIds;
+      if (subIds.length > 0) {
+        sub8StmtStart = dossierStmts.length;
+        for (let offset = 0; offset < subIds.length; offset += 85) {
+          const slice = subIds.slice(offset, offset + 85);
+          const ph = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+          dossierStmts.push({
+            sql: `SELECT id, seo_slug, date_key, score
+                  FROM signal_items
+                  WHERE id IN (${ph}) AND score < 8.0 AND seo_slug != ''`,
+            params: slice,
+          });
+        }
+        sub8StmtEnd = dossierStmts.length;
+      }
+    } else {
+      sub8StmtStart = dossierStmts.length;
+      dossierStmts.push({
         sql: `SELECT s.id, s.seo_slug, s.date_key, s.score, d.updated_at
               FROM signal_dossiers d
               CROSS JOIN signal_items s ON s.id = d.signal_id
               WHERE s.score < 8.0 AND s.seo_slug != ''`,
-      },
-    ];
+      });
+      sub8StmtEnd = dossierStmts.length;
+    }
+
     const pooledSnapshotIds = Array.from(
       new Set([...recentSignalIds, ...Object.keys(signalsById)])
     );
@@ -514,7 +561,12 @@ export async function pullSnapshotFromD1(
       dossierStmts
     );
     const allUpdatedRes = dossierBatchResults[0];
-    const sub8DossierRes = dossierBatchResults[1];
+    const sub8DossierRows =
+      sub8StmtStart >= 0 && sub8StmtEnd > sub8StmtStart
+        ? dossierBatchResults
+            .slice(sub8StmtStart, sub8StmtEnd)
+            .flatMap((r) => r?.results ?? [])
+        : [];
     const recentMetricsResults = dossierBatchResults.slice(metricsStmtStartIdx);
     for (const row of allUpdatedRes?.results ?? []) {
       const sid = String(row.signal_id ?? "").trim();
@@ -525,12 +577,15 @@ export async function pullSnapshotFromD1(
     }
     const existingIndexableIds = new Set(indexableSignals.map((e) => e.id));
     let mergedSub8Dossiers = false;
-    for (const row of sub8DossierRes?.results ?? []) {
+    for (const row of sub8DossierRows) {
       const sid = String(row.id ?? "").trim();
       const slug = String(row.seo_slug ?? "").trim();
       const dateKey = String(row.date_key ?? "").trim();
       const score = Number(row.score);
-      const updated = String(row.updated_at ?? "").trim();
+      const updated =
+        typeof row.updated_at === "string" && row.updated_at.trim()
+          ? row.updated_at.trim()
+          : (dossierUpdatedAtById.get(sid) ?? "");
       if (
         !sid ||
         !slug ||

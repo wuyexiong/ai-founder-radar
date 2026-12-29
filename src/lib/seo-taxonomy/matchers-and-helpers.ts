@@ -3,6 +3,8 @@ import type { SignalItem, SourcePlatform } from "@/types/signal";
 import { SOURCE_DEFINITIONS } from "./sources";
 import { TOPIC_DEFINITIONS } from "./topic-definitions";
 import {
+  isValidSourcePlatform,
+  isValidTopicSlug,
   SOURCE_PLATFORMS,
   TOPIC_SLUGS,
   type LocalizedHubCopy,
@@ -10,19 +12,7 @@ import {
   type TopicSlug,
 } from "./types";
 
-export function isValidTopicSlug(
-  value: string | undefined | null
-): value is TopicSlug {
-  if (!value) return false;
-  return (TOPIC_SLUGS as readonly string[]).includes(value);
-}
-
-export function isValidSourcePlatform(
-  value: string | undefined | null
-): value is SourcePlatform {
-  if (!value) return false;
-  return (SOURCE_PLATFORMS as readonly string[]).includes(value);
-}
+export { isValidSourcePlatform, isValidTopicSlug };
 
 /**
  * Deterministic, locale-invariant topic classifier:

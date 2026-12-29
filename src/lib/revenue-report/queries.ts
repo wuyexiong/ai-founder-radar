@@ -43,7 +43,9 @@ export async function resolveWeeklyRevenueReportPayload(
   }
 
   try {
-    const [targetRes, weeksRes] = await d1.batch<Record<string, unknown>>([
+    const [targetRes, weeksRes, weekRevIdsRes] = await d1.batch<
+      Record<string, unknown>
+    >([
       {
         sql: `SELECT week_key, start_date, end_date, active_days, report_json,
                      editorial_translations_json, editorial_source, generated_at, updated_at
@@ -57,6 +59,16 @@ export async function resolveWeeklyRevenueReportPayload(
               FROM weekly_revenue_reports
               ORDER BY week_key DESC
               LIMIT 260`,
+      },
+      {
+        sql: `SELECT id
+              FROM signal_items
+              WHERE (category = 'revenue' OR metric_type = 'revenue')
+                AND date_key >= (SELECT start_date FROM weekly_revenue_reports WHERE week_key = ?1 LIMIT 1)
+                AND date_key <= (SELECT end_date FROM weekly_revenue_reports WHERE week_key = ?1 LIMIT 1)
+              ORDER BY date_key DESC, score DESC
+              LIMIT 120`,
+        params: [weekKey],
       },
     ]);
 
@@ -109,22 +121,11 @@ export async function resolveWeeklyRevenueReportPayload(
       if (topic.topSignalId) signalIds.push(topic.topSignalId);
     }
 
-    // Also include any listing-only M&A deals within `[startDate, endDate]` so SSR `[week]`
-    // and SSG `/reports/weekly-revenue` compute identical M&A valuation multiples.
-    if (stored.startDate && stored.endDate) {
-      const weekRevIdsRes = await d1.query<{ id: string }>(
-        `SELECT id
-         FROM signal_items
-         WHERE (category = 'revenue' OR metric_type = 'revenue')
-           AND date_key >= ?1
-           AND date_key <= ?2
-         ORDER BY date_key DESC, score DESC
-         LIMIT 120`,
-        [stored.startDate, stored.endDate]
-      );
-      for (const r of weekRevIdsRes.results) {
-        if (r.id) signalIds.push(String(r.id));
-      }
+    // Include any listing-only M&A deals within `[startDate, endDate]` fetched in the single initial batch
+    // so SSR `[week]` and SSG `/reports/weekly-revenue` compute identical M&A valuation multiples (zero extra RTT).
+    for (const r of weekRevIdsRes?.results ?? []) {
+      const id = String(r.id ?? "").trim();
+      if (id) signalIds.push(id);
     }
 
     const signalsById = await fetchNarrowRawSignalsByIds(signalIds, locale, ctx);

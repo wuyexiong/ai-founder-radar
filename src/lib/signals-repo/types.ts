@@ -171,6 +171,7 @@ export const SITEMAP_SIGNALS_LIMIT = 5000;
 export { INDEXABLE_SIGNAL_MIN_SCORE, isIndexableSignalDetail };
 export const STATIC_PREBUILD_SIGNALS_LIMIT = 60;
 export const HOME_INITIAL_SSR_LIMIT = 15;
+export const HUB_ARCHIVE_INITIAL_SSR_LIMIT = 18;
 
 export const CORPUS_MEMORY_TTL_MS = 60_000;
 export const CORPUS_META_MEMORY_TTL_MS = 10 * 60_000;
