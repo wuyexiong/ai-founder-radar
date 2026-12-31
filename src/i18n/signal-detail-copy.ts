@@ -45,6 +45,15 @@ export interface SignalDetailV2Copy {
   weeklyReportInlineCta: (weekKey: string) => string;
   nicheNewsletterTitle: (nicheLabel: string) => string;
   nicheNewsletterDesc: (nicheLabel: string) => string;
+  nicheWeeklyNewsletterTitle: (nicheLabel: string) => string;
+  nicheWeeklyNewsletterDesc: (nicheLabel: string) => string;
+  similarCasesHeading: (scopeLabel: string) => string;
+  similarCasesSubnote: (scopeLabel: string) => string;
+  matchTagSimilarMrr: string;
+  matchTagSameNiche: string;
+  matchTagSamePlatform: (platformLabel: string) => string;
+  matchTagVerifiedRevenue: string;
+  exploreSourceHubCta: (platformLabel: string) => string;
   submitProductCta: string;
   calcTitleHypothetical: string;
   markdownTwinCta: string;
@@ -88,6 +97,18 @@ const EN_COPY: SignalDetailV2Copy = {
   nicheNewsletterTitle: (niche) => `${niche} Daily Signals`,
   nicheNewsletterDesc: (niche) =>
     `Verified MRR, ${niche} launches, and buyer pain points in 5 min/day.`,
+  nicheWeeklyNewsletterTitle: (niche) =>
+    `Get Monday's ${niche} Verified MRR & Valuation Breakdown`,
+  nicheWeeklyNewsletterDesc: (niche) =>
+    `Every Monday: Top 20 verified Micro-SaaS MRR leaders, ${niche} comps & Ask/ARR multiples. 1 email/week.`,
+  similarCasesHeading: (scope) => `Similar ${scope} & Revenue Cases`,
+  similarCasesSubnote: (scope) =>
+    `Matched by ${scope}, MRR tier, and source platform — compare without leaving the dossier`,
+  matchTagSimilarMrr: "Similar MRR Tier",
+  matchTagSameNiche: "Same Niche",
+  matchTagSamePlatform: (p) => `Same Source · ${p}`,
+  matchTagVerifiedRevenue: "Verified Revenue",
+  exploreSourceHubCta: (p) => `All ${p} →`,
   submitProductCta: "Building an indie tool? Submit free to Daily Radar →",
   calcTitleHypothetical: "SaaS Revenue Estimator",
   markdownTwinCta: ".md",
@@ -140,6 +161,18 @@ const ZH_COPY: SignalDetailV2Copy = {
   nicheNewsletterTitle: (niche) => `追踪更多「${niche}」信号`,
   nicheNewsletterDesc: (niche) =>
     `每天 5 分钟邮件直达：${niche} 实名营收拆解与海外买家痛点。`,
+  nicheWeeklyNewsletterTitle: (niche) =>
+    `每周一领「${niche}」同赛道实名营收 & 估值倍数拆解表`,
+  nicheWeeklyNewsletterDesc: (niche) =>
+    `每周一仅 1 封：精选 ${niche} 新上榜实名 MRR 案例、本周 Top 20 收入榜与卖站估值参考，随时退订。`,
+  similarCasesHeading: (scope) => `同赛道 / 同营收量级相似案例（${scope}）`,
+  similarCasesSubnote: (scope) =>
+    `按 ${scope}、月营收量级与同平台自动匹配，无需返回列表手动重搜`,
+  matchTagSimilarMrr: "同量级 MRR",
+  matchTagSameNiche: "同赛道",
+  matchTagSamePlatform: (p) => `同平台 · ${p}`,
+  matchTagVerifiedRevenue: "实名营收",
+  exploreSourceHubCta: (p) => `全部 ${p} 案例 →`,
   submitProductCta: "也在做独立产品？免费提交到每日雷达 →",
   calcTitleHypothetical: "商业化盈利倒推",
   markdownTwinCta: ".md",
@@ -192,6 +225,18 @@ const ZH_TW_COPY: SignalDetailV2Copy = {
   nicheNewsletterTitle: (niche) => `追蹤更多「${niche}」信號`,
   nicheNewsletterDesc: (niche) =>
     `每天 5 分鐘郵件直達：${niche} 實名營收拆解與海外買家痛點。`,
+  nicheWeeklyNewsletterTitle: (niche) =>
+    `每週一領取「${niche}」同賽道實名營收 & 估值倍數拆解表`,
+  nicheWeeklyNewsletterDesc: (niche) =>
+    `每週一僅 1 封：精選 ${niche} 新上榜實名 MRR 案例、本週 Top 20 收入榜與併購估值參考，隨時退訂。`,
+  similarCasesHeading: (scope) => `同賽道 / 同營收量級相似案例（${scope}）`,
+  similarCasesSubnote: (scope) =>
+    `按 ${scope}、月營收量級與同平台自動匹配，無須返回列表手動重搜`,
+  matchTagSimilarMrr: "同量級 MRR",
+  matchTagSameNiche: "同賽道",
+  matchTagSamePlatform: (p) => `同平台 · ${p}`,
+  matchTagVerifiedRevenue: "實名營收",
+  exploreSourceHubCta: (p) => `全部 ${p} 案例 →`,
   submitProductCta: "也在做獨立產品？免費提交到每日雷達 →",
   calcTitleHypothetical: "商業化獲利倒推",
   markdownTwinCta: ".md",
@@ -244,6 +289,18 @@ const JA_COPY: SignalDetailV2Copy = {
   nicheNewsletterTitle: (niche) => `「${niche}」の新着シグナルを受信`,
   nicheNewsletterDesc: (niche) =>
     `毎日5分で届く：海外 ${niche} の検証済みMRRと顧客課題。`,
+  nicheWeeklyNewsletterTitle: (niche) =>
+    `毎週月曜に「${niche}」の検証済みMRR＆売却倍率まとめを受信`,
+  nicheWeeklyNewsletterDesc: (niche) =>
+    `毎週月曜・週1通のみ：${niche}領域の最新MRR事例と週間Top 20実収益ランキングをお届け。`,
+  similarCasesHeading: (scope) => `同領域・同規模MRRの類似ケース（${scope}）`,
+  similarCasesSubnote: (scope) =>
+    `${scope}・月商レンジ・同一ソースで自動マッチング`,
+  matchTagSimilarMrr: "同規模 MRR",
+  matchTagSameNiche: "同領域",
+  matchTagSamePlatform: (p) => `同ソース · ${p}`,
+  matchTagVerifiedRevenue: "検証済み収益",
+  exploreSourceHubCta: (p) => `${p}一覧 →`,
   submitProductCta: "個人開発プロダクトを無料掲載申請する →",
   calcTitleHypothetical: "商用化MRR逆算",
   markdownTwinCta: ".md",

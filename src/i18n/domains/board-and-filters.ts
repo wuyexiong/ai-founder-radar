@@ -39,6 +39,13 @@ export const BOARD_AND_FILTERS_COPY: Record<Locale, BoardAndFiltersSlice> = {
       emptySearchSubmitDesc:
         "Looking up your own product or an indie tool we missed? Submit it for free editorial review.",
       emptySearchSubmitCta: "Submit a Product Free →",
+      searchAlertBarPrompt: (q) =>
+        `Tracking "${q}"? Get matching verified revenue signals in our Monday digest.`,
+      searchAlertBarBtn: "Track keyword",
+      searchAlertCloseBtn: "Hide",
+      searchAlertTitle: (q) => `Track new "${q}" revenue signals`,
+      searchAlertDesc: (q) =>
+        `We save "${q}" as your focus topic and send Monday's verified MRR & indie launch report (1 email/week, double opt-in).`,
       searchAllScopesCta: "Search all categories & sources",
       resetAll: "Reset all filters",
       searchingArchive: "Searching full historical archive...",
@@ -101,6 +108,13 @@ export const BOARD_AND_FILTERS_COPY: Record<Locale, BoardAndFiltersSlice> = {
       emptySearchSubmitDesc:
         "正在查找你自己的产品或尚未收录的出海工具？可免费提交自荐，过审后将生成专属四语种商业拆解页。",
       emptySearchSubmitCta: "免费提交产品收录 →",
+      searchAlertBarPrompt: (q) =>
+        `正在追踪「${q}」？订阅每周营收榜，优先捕获同赛道新案例。`,
+      searchAlertBarBtn: "追踪该关键词",
+      searchAlertCloseBtn: "收起",
+      searchAlertTitle: (q) => `追踪「${q}」新营收信号`,
+      searchAlertDesc: (q) =>
+        `记录你对「${q}」的持续关注，每周一领实名 MRR 与估值拆解周报（1 封/周，随时退订）。`,
       searchAllScopesCta: "清空分类限制搜全库",
       resetAll: "重置全部筛选条件",
       searchingArchive: "正在跨期检索全量历史归档...",
@@ -161,6 +175,13 @@ export const BOARD_AND_FILTERS_COPY: Record<Locale, BoardAndFiltersSlice> = {
       emptySearchSubmitDesc:
         "正在查找你自己的產品或尚未收錄的出海工具？可免費提交自薦，過審後將生成專屬四語種商業拆解頁。",
       emptySearchSubmitCta: "免費提交產品收錄 →",
+      searchAlertBarPrompt: (q) =>
+        `正在追蹤「${q}」？訂閱每週營收榜，優先捕獲同賽道新案例。`,
+      searchAlertBarBtn: "追蹤此關鍵字",
+      searchAlertCloseBtn: "收合",
+      searchAlertTitle: (q) => `追蹤「${q}」新營收信號`,
+      searchAlertDesc: (q) =>
+        `記錄你對「${q}」的持續關注，每週一領取實名 MRR 與估值拆解週報（1 封/週，隨時退訂）。`,
       searchAllScopesCta: "清除分類限制搜全庫",
       resetAll: "重設所有篩選條件",
       searchingArchive: "正在跨期檢索全量歷史歸檔...",
@@ -221,6 +242,13 @@ export const BOARD_AND_FILTERS_COPY: Record<Locale, BoardAndFiltersSlice> = {
       emptySearchSubmitDesc:
         "ご自身のプロダクトや未掲載の海外個人開発ツールをお探しですか？無料で掲載審査に申請できます。",
       emptySearchSubmitCta: "プロダクトを無料申請する →",
+      searchAlertBarPrompt: (q) =>
+        `「${q}」を継続ウォッチしますか？週次MRRレポートで新着を優先チェック。`,
+      searchAlertBarBtn: "キーワード追跡",
+      searchAlertCloseBtn: "閉じる",
+      searchAlertTitle: (q) => `「${q}」の新着収益シグナルを追跡`,
+      searchAlertDesc: (q) =>
+        `「${q}」を注目テーマとして記録し、毎週月曜の検証済みMRRまとめをお届け（週1通・いつでも解除可）。`,
       searchAllScopesCta: "カテゴリ絞り込みを解除して全件検索",
       resetAll: "すべての条件をリセット",
       searchingArchive: "全期間の過去アーカイブを横断検索中...",

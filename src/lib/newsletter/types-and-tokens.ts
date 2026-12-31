@@ -15,8 +15,18 @@ export const CONFIRM_RESEND_COOLDOWN_MS = 15 * 60 * 1000;
 export const CONFIRM_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 export const SUBSCRIBE_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW = 6;
+export const MAX_NEWSLETTER_INTEREST_QUERY_LENGTH = 60;
 
 export type NewsletterCadence = "daily" | "weekly";
+
+export function normalizeNewsletterInterestQuery(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[\u0000-\u001f\u007f<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_NEWSLETTER_INTEREST_QUERY_LENGTH);
+}
 
 export function normalizeNewsletterCadence(
   raw: unknown,

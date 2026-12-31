@@ -16,6 +16,7 @@ import type {
 } from "@/types/signal";
 import { NewsletterCard } from "../NewsletterCard";
 import { SignalCard } from "../SignalCard";
+import { SearchKeywordAlertBar } from "./SearchKeywordAlertBar";
 
 import type { DeferredSeoSignalLink } from "./types";
 
@@ -88,8 +89,23 @@ export function BoardSignalStream({
   onSearchAllScopes,
   onResetAllFilters,
 }: BoardSignalStreamProps) {
+  const showSearchResultsAlert =
+    trimmedSearch.length >= 2 &&
+    activeTab !== "saved" &&
+    (filteredItems.length > 0 || crossArchiveMatches.length > 0);
+
   return (
     <>
+      {showSearchResultsAlert && (
+        <SearchKeywordAlertBar
+          locale={locale}
+          query={trimmedSearch}
+          mode="results"
+          copy={copy}
+          turnstileSiteKey={turnstileSiteKey}
+        />
+      )}
+
       {/* Main Signal Card stream */}
       {filteredItems.length > 0 ? (
         <div className="flex flex-col gap-3.5">
@@ -177,7 +193,15 @@ export function BoardSignalStream({
               </button>
             </div>
 
-            <div className="mx-auto mt-5 max-w-lg rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/70 via-white to-white p-4 text-left dark:border-blue-500/30 dark:from-blue-950/25 dark:via-slate-900 dark:to-slate-900">
+            <SearchKeywordAlertBar
+              locale={locale}
+              query={trimmedSearch}
+              mode="empty"
+              copy={copy}
+              turnstileSiteKey={turnstileSiteKey}
+            />
+
+            <div className="mx-auto mt-4 max-w-2xl rounded-xl border border-slate-200/85 bg-slate-50/75 px-4 py-3 text-left sm:flex sm:items-center sm:justify-between sm:gap-4 dark:border-slate-800 dark:bg-slate-900/55">
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                 {copy.emptySearchSubmitDesc}
               </p>
@@ -191,7 +215,7 @@ export function BoardSignalStream({
                     query_preview: sanitizeSearchQueryPreview(trimmedSearch),
                   });
                 }}
-                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+                className="mt-2.5 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-400 hover:text-blue-600 sm:mt-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-blue-500/50"
               >
                 <span>{copy.emptySearchSubmitCta}</span>
               </a>

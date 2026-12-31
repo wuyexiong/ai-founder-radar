@@ -67,6 +67,11 @@ export interface Dictionary {
     emptySearchTitle: (query: string) => string;
     emptySearchSubmitDesc: string;
     emptySearchSubmitCta: string;
+    searchAlertBarPrompt: (query: string) => string;
+    searchAlertBarBtn: string;
+    searchAlertCloseBtn: string;
+    searchAlertTitle: (query: string) => string;
+    searchAlertDesc: (query: string) => string;
     searchAllScopesCta: string;
     resetAll: string;
     searchingArchive: string;

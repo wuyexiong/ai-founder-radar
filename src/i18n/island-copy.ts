@@ -141,6 +141,11 @@ export interface BoardIslandCopy {
   emptySearchTitleTpl: string;
   emptySearchSubmitDesc: string;
   emptySearchSubmitCta: string;
+  searchAlertBarPromptTpl: string;
+  searchAlertBarBtn: string;
+  searchAlertCloseBtn: string;
+  searchAlertTitleTpl: string;
+  searchAlertDescTpl: string;
   searchAllScopesCta: string;
   emptyHub: string;
   backToLatest: string;
@@ -339,6 +344,11 @@ export function buildBoardIslandCopy(
     emptySearchTitleTpl: dict.filters.emptySearchTitle("{0}"),
     emptySearchSubmitDesc: dict.filters.emptySearchSubmitDesc,
     emptySearchSubmitCta: dict.filters.emptySearchSubmitCta,
+    searchAlertBarPromptTpl: dict.filters.searchAlertBarPrompt("{0}"),
+    searchAlertBarBtn: dict.filters.searchAlertBarBtn,
+    searchAlertCloseBtn: dict.filters.searchAlertCloseBtn,
+    searchAlertTitleTpl: dict.filters.searchAlertTitle("{0}"),
+    searchAlertDescTpl: dict.filters.searchAlertDesc("{0}"),
     searchAllScopesCta: dict.filters.searchAllScopesCta,
     emptyHub: dict.hub.emptyHub,
     backToLatest: dict.hub.backToLatest,

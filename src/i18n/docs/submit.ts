@@ -29,6 +29,10 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
         "e.g. $4.2k MRR via Stripe, 1,200 paying users, or TrustMRR / App Store link",
       contactEmailLabel: "Founder Contact Email",
       contactEmailPlaceholder: "founder@yourproduct.com",
+      subscribeWeeklyLabel:
+        "Also subscribe to the Weekly Verified MRR Report (Mondays, 1 email/week)",
+      subscribeWeeklyHint:
+        "Get Top 20 verified Micro-SaaS MRR & valuation multiples every Monday. Double opt-in, unsubscribe anytime.",
       badgeBoxBadge: "24H FREE FAST-TRACK · DOFOLLOW",
       badgeBoxTitle: "Embed Badge to Skip the Queue (Free)",
       badgeBoxDesc:
@@ -51,6 +55,10 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       successDesc:
         "Thanks for sharing your product. It has entered our editorial screening queue across all 4 languages.",
       successFastTrackTag: "24h Badge Fast-Track Activated",
+      successNewsletterConfirm:
+        "We also sent a confirmation link to your inbox to activate your Weekly MRR Report subscription.",
+      successNewsletterWaitlist:
+        "You're also on our Weekly MRR Report early-access list — we'll send a confirmation link once mail delivery opens.",
       successBadgePrompt:
         "Want faster review & a dofollow backlink? Add our badge to your site footer:",
       successShareXCta: "Share Submission on X ↗",
@@ -131,6 +139,9 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
         "例如：Stripe 验证 $4.2k MRR、1,200 付费用户，或附 TrustMRR / App Store 链接",
       contactEmailLabel: "创始人联系邮箱",
       contactEmailPlaceholder: "founder@yourproduct.com",
+      subscribeWeeklyLabel: "同时订阅《每周验证营收榜》周报（每周一仅 1 封）",
+      subscribeWeeklyHint:
+        "每周一领 Top 20 实名 MRR 与估值倍数拆解表，需邮箱二次确认，随时一键退订。",
       badgeBoxBadge: "24h 免费极速通道 · Dofollow 外链",
       badgeBoxTitle: "挂上官方徽章，免费免排队优先审核",
       badgeBoxDesc:
@@ -151,6 +162,10 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       successTitle: "已收到你的产品提交！",
       successDesc: "感谢自荐，你的产品已进入四语种商业信号编辑部候选队列。",
       successFastTrackTag: "已进入 24h 徽章极速审核通道",
+      successNewsletterConfirm:
+        "📬 已同步向你的邮箱发送周报确认链接，点击即可激活每周一营收榜推送。",
+      successNewsletterWaitlist:
+        "📬 已同步为你登记《每周验证营收榜》优先候补名单，邮件服务开通后将发送激活链接。",
       successBadgePrompt:
         "想加速过审并拿 Dofollow 外链？现在就把轻量徽章贴到官网页脚：",
       successShareXCta: "在 X 上同步宣传这次提交 ↗",
@@ -227,6 +242,9 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
         "例如：Stripe 驗證 $4.2k MRR、1,200 付費用戶，或附 TrustMRR / App Store 連結",
       contactEmailLabel: "創辦人聯絡信箱",
       contactEmailPlaceholder: "founder@yourproduct.com",
+      subscribeWeeklyLabel: "同時訂閱《每週驗證營收榜》週報（每週一僅 1 封）",
+      subscribeWeeklyHint:
+        "每週一領取 Top 20 實名 MRR 與估值倍數拆解表，需信箱二次確認，隨時一鍵退訂。",
       badgeBoxBadge: "24h 免費極速通道 · Dofollow 外鏈",
       badgeBoxTitle: "掛上官方徽章，免費免排隊優先審核",
       badgeBoxDesc:
@@ -247,6 +265,10 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       successTitle: "已收到你的產品提交！",
       successDesc: "感謝自薦，你的產品已進入四語系商業信號編輯部候選佇列。",
       successFastTrackTag: "已進入 24h 徽章極速審核通道",
+      successNewsletterConfirm:
+        "📬 已同步向你的信箱寄送週報確認連結，點擊即可啟用每週一營收榜推送。",
+      successNewsletterWaitlist:
+        "📬 已同步為你登記《每週驗證營收榜》優先候補名單，郵件服務開通後將寄送啟用連結。",
       successBadgePrompt:
         "想加速過審並取得 Dofollow 外鏈？現在就把輕量徽章貼到官網頁尾：",
       successShareXCta: "在 X 上同步宣傳這次提交 ↗",
@@ -323,6 +345,10 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
         "例: Stripe認証 $4.2k MRR、有料ユーザー1,200名、または TrustMRR / App Store URL",
       contactEmailLabel: "連絡先メールアドレス",
       contactEmailPlaceholder: "founder@yourproduct.com",
+      subscribeWeeklyLabel:
+        "『週間リアルMRR収益まとめ』もあわせて購読する（毎週月曜・週1通のみ）",
+      subscribeWeeklyHint:
+        "毎週月曜に検証済みTop 20 MRRと売却倍率分析をお届け。ダブルオプトイン・いつでも解除可。",
       badgeBoxBadge: "24時間無料優先審査・Dofollowリンク",
       badgeBoxTitle: "公式バッジ掲載で無料ファストトラック",
       badgeBoxDesc:
@@ -345,6 +371,10 @@ export const SUBMIT_DOCS: Record<Locale, SubmitDocCopy> = {
       successDesc:
         "ご投稿ありがとうございます。4言語対応の編集部審査キューへ登録されました。",
       successFastTrackTag: "24時間バッジ優先審査が有効化されました",
+      successNewsletterConfirm:
+        "📬 週次MRRレポートの確認リンクも送信しました。メール内のリンクをクリックして配信を有効化してください。",
+      successNewsletterWaitlist:
+        "📬 週次MRRレポートの先行配信リストにも登録しました。配信開始時に確認リンクをお送りします。",
       successBadgePrompt:
         "優先審査とDofollowリンクをご希望の場合は、フッターにバッジを設置してください：",
       successShareXCta: "X で掲載申請をシェアする ↗",

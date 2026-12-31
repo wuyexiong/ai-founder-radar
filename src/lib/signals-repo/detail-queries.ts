@@ -18,6 +18,7 @@ import {
   buildLocalSignalDetailFallback,
   findLocalRawSignalById,
 } from "./fallback";
+import { rankSimilarPeerRecords } from "./peer-ranking";
 import {
   buildNarrowSignalSelectSql,
   mapNarrowD1RowToRawRecord,
@@ -288,12 +289,22 @@ export async function resolveSignalDetailPayload(
                   FROM (
                     SELECT s.*
                     FROM signal_items s
+                    WHERE s.source_platform = (SELECT source_platform FROM signal_items WHERE id = ?1)
+                      AND s.id != ?1
+                    ORDER BY s.date_key DESC, s.score DESC
+                    LIMIT 4
+                  ) s
+                  UNION ALL
+                  SELECT 3 AS peer_src, ${selectColsAliased}
+                  FROM (
+                    SELECT s.*
+                    FROM signal_items s
                     WHERE s.category = (SELECT category FROM signal_items WHERE id = ?1)
                       AND s.id != ?1
                     ORDER BY s.date_key DESC, s.score DESC
                     LIMIT 4
                   ) s
-                  LIMIT 8`,
+                  LIMIT 14`,
             params: [targetId],
           },
         ];
@@ -377,28 +388,20 @@ export async function resolveSignalDetailPayload(
       const rawPeerRows = (peersRes?.results ?? []) as unknown as Array<
         NarrowD1SignalRow & { peer_src?: number }
       >;
-      const topicPeerRows = rawPeerRows.filter(
+      const topicPeerCount = rawPeerRows.filter(
         (r) => Number(r.peer_src ?? 1) === 1
-      );
-      const relatedRecords = topicPeerRows.map((r) =>
-        mapNarrowD1RowToRawRecord(r, locale)
-      );
+      ).length;
       const relatedScope: "topic" | "category" =
-        relatedRecords.length >= 2 ? "topic" : "category";
+        topicPeerCount >= 2 ? "topic" : "category";
 
-      // Top up from same-category UNION ALL tail (0 rows read on 93%+ of signals where topic peers >= 6!)
-      if (relatedRecords.length < 4) {
-        const existingIds = new Set(relatedRecords.map((r) => r.id));
-        for (const rawCatRow of rawPeerRows) {
-          if (Number(rawCatRow.peer_src ?? 1) === 1) continue;
-          const mapped = mapNarrowD1RowToRawRecord(rawCatRow, locale);
-          if (!existingIds.has(mapped.id)) {
-            existingIds.add(mapped.id);
-            relatedRecords.push(mapped);
-            if (relatedRecords.length >= 6) break;
-          }
-        }
-      }
+      const allCandidateRecords = rawPeerRows.map((r) =>
+        mapNarrowD1RowToRawRecord(r, locale, { computeFallbackTopics: true })
+      );
+      const relatedRecords = rankSimilarPeerRecords(
+        targetRecord,
+        allCandidateRecords,
+        6
+      );
 
       const relatedItems = relatedRecords.map((r) =>
         resolveLocalizedSignal(r, locale)

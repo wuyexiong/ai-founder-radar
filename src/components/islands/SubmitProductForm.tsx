@@ -40,6 +40,7 @@ export function SubmitProductForm({
   const [metricsProof, setMetricsProof] = useState("");
   const [badgeUrl, setBadgeUrl] = useState("");
   const [contactEmail, setContactEmail] = useState("");
+  const [subscribeWeekly, setSubscribeWeekly] = useState(false);
   const [honeypot, setHoneypot] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
@@ -128,6 +129,9 @@ export function SubmitProductForm({
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [submittedFastTrack, setSubmittedFastTrack] = useState(false);
+  const [submittedNewsletterStatus, setSubmittedNewsletterStatus] = useState<
+    "confirmation_required" | "pending_mailer" | "skipped" | "error" | null
+  >(null);
   const [submittedProductName, setSubmittedProductName] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -166,12 +170,14 @@ export function SubmitProductForm({
     setMetricsProof("");
     setBadgeUrl("");
     setContactEmail("");
+    setSubscribeWeekly(false);
     setHoneypot("");
     setTurnstileHighlight(false);
     triggerTurnstileReset();
     setErrorMsg(null);
     setSubmitted(false);
     setSubmittedFastTrack(false);
+    setSubmittedNewsletterStatus(null);
     setSubmittedProductName("");
   };
 
@@ -279,6 +285,7 @@ export function SubmitProductForm({
           metricsProof: metricsProof.trim(),
           ...(trimmedBadgeUrl ? { badgeUrl: trimmedBadgeUrl } : {}),
           contactEmail: trimmedEmail,
+          ...(subscribeWeekly ? { subscribeWeekly: true } : {}),
           locale,
           website: honeypot,
           ...(effectiveToken ? { turnstileToken: effectiveToken } : {}),
@@ -289,16 +296,25 @@ export function SubmitProductForm({
         ok?: boolean;
         code?: string;
         fastTrack?: boolean;
+        newsletterStatus?:
+          | "confirmation_required"
+          | "pending_mailer"
+          | "skipped"
+          | "error";
       } | null;
 
       if (res.ok && data?.ok) {
         shouldResetTurnstile = false;
         const fastTrack = Boolean(data.fastTrack || trimmedBadgeUrl);
+        const nlStatus = data.newsletterStatus ?? "skipped";
         trackRadarEvent("product_submission", {
           locale,
           tier: fastTrack ? "badge_fast_track" : "free",
+          newsletter_opt_in: subscribeWeekly,
+          newsletter_status: nlStatus,
         });
         setSubmittedFastTrack(fastTrack);
+        setSubmittedNewsletterStatus(nlStatus);
         setSubmittedProductName(trimmedName);
         setSubmitted(true);
         return;
@@ -494,6 +510,14 @@ export function SubmitProductForm({
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
             {copy.successDesc}
           </p>
+          {(submittedNewsletterStatus === "confirmation_required" ||
+            submittedNewsletterStatus === "pending_mailer") && (
+            <p className="mt-2.5 rounded-lg border border-blue-200/80 bg-blue-50/90 px-3 py-2 text-xs font-medium text-blue-800 dark:border-blue-500/35 dark:bg-blue-950/45 dark:text-blue-200">
+              {submittedNewsletterStatus === "confirmation_required"
+                ? copy.successNewsletterConfirm
+                : copy.successNewsletterWaitlist}
+            </p>
+          )}
         </div>
 
         {!submittedFastTrack && renderBadgeWidget("success")}
@@ -657,6 +681,29 @@ export function SubmitProductForm({
           className="block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         />
       </div>
+
+      {/* Optional Weekly Verified MRR Report Double Opt-in */}
+      <label
+        htmlFor="submit-subscribe-weekly"
+        className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/55 px-3 py-2.5 transition-colors hover:border-blue-300 dark:border-blue-500/30 dark:bg-blue-950/20 dark:hover:border-blue-500/50"
+      >
+        <input
+          id="submit-subscribe-weekly"
+          name="subscribeWeekly"
+          type="checkbox"
+          checked={subscribeWeekly}
+          onChange={(e) => setSubscribeWeekly(e.currentTarget.checked)}
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer dark:border-slate-600 dark:bg-slate-900"
+        />
+        <span className="min-w-0">
+          <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+            {copy.subscribeWeeklyLabel}
+          </span>
+          <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            {copy.subscribeWeeklyHint}
+          </span>
+        </span>
+      </label>
 
       {turnstileSiteKey && (
         <div

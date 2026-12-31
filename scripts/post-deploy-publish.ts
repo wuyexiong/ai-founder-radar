@@ -686,13 +686,16 @@ export async function runPostDeployPublish(
     env,
   });
 
-  // 7. Cleanup expired unconfirmed pending subscribers (>14 days) using UTC ISO-8601 comparison
+  // 7. Cleanup expired unconfirmed pending subscribers (>14 days) using UTC ISO-8601 comparison.
+  // Preserve `confirm_sent_at IS NULL` early-access waitlist rows until Resend sends them a confirmation link.
   const cutoffIso = new Date(
     Date.now() - 14 * 24 * 60 * 60 * 1000
   ).toISOString();
   await d1.run(
     `DELETE FROM newsletter_subscribers
-     WHERE status = 'pending' AND updated_at < ?1`,
+     WHERE status = 'pending'
+       AND confirm_sent_at IS NOT NULL
+       AND updated_at < ?1`,
     [cutoffIso]
   );
 

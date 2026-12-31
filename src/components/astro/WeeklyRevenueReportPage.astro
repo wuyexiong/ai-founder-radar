@@ -51,6 +51,11 @@ const {
 const copy = getWeeklyReportCopy(locale);
 const feedbackCopy = buildFeedbackIslandCopy(locale);
 const newsletterCopy = buildNewsletterIslandCopy(locale);
+const midTableNewsletterCopy = {
+  ...newsletterCopy,
+  newsletterWeeklyTitle: copy.midTableHookTitle,
+  newsletterWeeklyDesc: copy.midTableHookDesc,
+};
 const siteUrl = getSiteUrl(env);
 const s = report.summary;
 
@@ -463,6 +468,8 @@ const threadText = [
         topicOptions={topicOptions}
         copy={copy.table}
         threadText={threadText}
+        newsletterCopy={midTableNewsletterCopy}
+        turnstileSiteKey={turnstileSiteKey}
       />
     </section>
 

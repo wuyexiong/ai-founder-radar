@@ -58,6 +58,8 @@ export interface WeeklyReportPageCopy {
   takeawaysRuleBadge: string;
   leaderboardHeading: string;
   leaderboardSub: string;
+  midTableHookTitle: string;
+  midTableHookDesc: string;
   nichesHeading: string;
   nichesSub: string;
   nicheColName: string;
@@ -120,6 +122,10 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     leaderboardHeading: "Interactive Verified Revenue Leaderboard",
     leaderboardSub:
       "Filter by cohort, proof source, monthly revenue tier, and niche. Annual ARR/TTM figures are normalized ÷12; Asking Prices and App Store Grossing ranks are excluded from MRR calculations.",
+    midTableHookTitle:
+      "Get Monday's Top 20 Verified MRR & Valuation Multiples Sheet",
+    midTableHookDesc:
+      "Every Monday: Stripe-verified MRR leaders, Acquire P&L multiples & solo teardowns. 1 email/week, zero noise.",
     nichesHeading: "Disclosed Revenue by Niche Category",
     nichesSub:
       "Cross-platform monetization benchmarks across verified revenue signals tracked this week.",
@@ -221,6 +227,9 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     leaderboardHeading: "可筛选真实营收排行榜",
     leaderboardSub:
       "支持按梯队、核验来源、月营收区间与细分赛道实时筛选。年营收 ARR/TTM 按 ÷12 折算月营收，标价/估值与 App Store 畅销榜不混入 MRR 排行。",
+    midTableHookTitle: "每周一直接领完整《本周 20 个实名营收 & 估值倍数拆解表》",
+    midTableHookDesc:
+      "涵盖 Stripe 实连流水、Acquire 并购倍数与一人公司复盘，每周一仅 1 封，随时一键退订。",
     nichesHeading: "细分赛道真实变现分布",
     nichesSub: "跨平台统计本周披露美元营收项目的赛道集中度与独立开发月营收中位数。",
     nicheColName: "细分赛道",
@@ -320,6 +329,9 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     leaderboardHeading: "可篩選真實營收排行榜",
     leaderboardSub:
       "支援按梯隊、核驗來源、月營收區間與細分賽道即時篩選。年營收 ARR/TTM 按 ÷12 折算月營收，標價/估值與 App Store 暢銷榜不混入 MRR 排行。",
+    midTableHookTitle: "每週一直接領取完整《本週 20 個實名營收 & 估值倍數拆解表》",
+    midTableHookDesc:
+      "涵蓋 Stripe 實連流水、Acquire 併購倍數與一人公司復盤，每週一僅 1 封，隨時一鍵退訂。",
     nichesHeading: "細分賽道真實變現分佈",
     nichesSub: "跨平台統計本週揭露美元營收專案的賽道集中度與獨立開發月營收中位數。",
     nicheColName: "細分賽道",
@@ -419,6 +431,10 @@ const WEEKLY_REPORT_COPY: Record<Locale, WeeklyReportPageCopy> = {
     leaderboardHeading: "インタラクティブ実収益ランキング",
     leaderboardSub:
       "規模帯・検証ソース・月商レンジ・カテゴリで即座に絞り込み可能。ARR/TTM は 12 で割って月商換算し、売却希望価格や App Store セールス順位は MRR 集計から分離しています。",
+    midTableHookTitle:
+      "毎週月曜に『今週の検証済みMRR Top 20＆売却倍率レポート』を受信",
+    midTableHookDesc:
+      "Stripe検証済みMRR・Acquire財務倍率・個人開発分析を週1通に凝縮。いつでも解除可能。",
     nichesHeading: "カテゴリ別・実収益分布",
     nichesSub: "今週捕捉した収益開示プロダクトの分野別件数と個人開発帯の中央値 MRR。",
     nicheColName: "カテゴリ",

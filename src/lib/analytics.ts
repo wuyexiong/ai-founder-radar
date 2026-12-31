@@ -19,6 +19,7 @@ export type RadarEventName =
   | "newsletter_cadence_change"
   | "search_query"
   | "search_empty_submit_click"
+  | "search_alert_expand"
   | "saved_export"
   | "saved_import"
   | "feedback_open"

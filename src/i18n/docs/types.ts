@@ -69,6 +69,8 @@ export interface SubmitFormCopy {
   metricsProofPlaceholder: string;
   contactEmailLabel: string;
   contactEmailPlaceholder: string;
+  subscribeWeeklyLabel: string;
+  subscribeWeeklyHint: string;
   badgeBoxBadge: string;
   badgeBoxTitle: string;
   badgeBoxDesc: string;
@@ -87,6 +89,8 @@ export interface SubmitFormCopy {
   successTitle: string;
   successDesc: string;
   successFastTrackTag: string;
+  successNewsletterConfirm: string;
+  successNewsletterWaitlist: string;
   successBadgePrompt: string;
   successShareXCta: string;
   submitAnotherBtn: string;

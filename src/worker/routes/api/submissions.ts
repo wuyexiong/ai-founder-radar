@@ -1,11 +1,19 @@
 import type { Hono } from "hono";
-import { hasD1Configured, resolveD1Executor } from "@/db/d1";
+import {
+  type D1StatementSpec,
+  hasD1Configured,
+  resolveD1Executor,
+} from "@/db/d1";
 import {
   DEFAULT_LOCALE,
   isValidLocale,
   type Locale,
 } from "@/i18n/config";
-import { normalizeAndValidateEmail } from "@/lib/newsletter";
+import {
+  hasResendConfigured,
+  MAX_DAILY_CONFIRM_EMAILS,
+  normalizeAndValidateEmail,
+} from "@/lib/newsletter";
 import { sendOpsAlert } from "@/lib/ops-alert";
 import {
   checkSubmissionMemoryRateLimit,
@@ -19,6 +27,11 @@ import {
 } from "@/lib/submissions";
 import { verifyOptionalTurnstileToken } from "@/lib/turnstile";
 import type { HonoAppEnv } from "@/worker/types";
+import {
+  type D1SubscriberRow,
+  subscribeExistingRecord,
+  subscribeNewRecord,
+} from "./newsletter-store";
 import {
   isHoneypotTriggered,
   jsonBodyErrorResponse,
@@ -167,6 +180,7 @@ export function registerSubmissionsRoutes(app: Hono<HonoAppEnv>): void {
 
       const id = `subp_${crypto.randomUUID()}`;
       const isBadgeFastTrack = badgeUrlRes.value.length > 0;
+      const subscribeWeekly = payload.subscribeWeekly === true;
       try {
         await d1.run(
           `INSERT INTO product_submissions (
@@ -211,6 +225,75 @@ export function registerSubmissionsRoutes(app: Hono<HonoAppEnv>): void {
         );
       }
 
+      // Optional weekly newsletter Double Opt-in (strictly isolated so mailer/D1 issues never break submission)
+      let newsletterStatus:
+        | "skipped"
+        | "confirmation_required"
+        | "pending_mailer"
+        | "error" = "skipped";
+      if (subscribeWeekly) {
+        try {
+          const resendReady = hasResendConfigured(c.env);
+          const subReadStmts: D1StatementSpec[] = [
+            {
+              sql: `SELECT * FROM newsletter_subscribers WHERE email = ?1 LIMIT 1`,
+              params: [contactEmail],
+            },
+          ];
+          if (resendReady) {
+            const todayUtcStartIso = new Date(
+              Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+            ).toISOString();
+            subReadStmts.push({
+              sql: `SELECT 1 FROM newsletter_subscribers
+                    WHERE confirm_sent_at IS NOT NULL AND confirm_sent_at >= ?1
+                    LIMIT ?2`,
+              params: [todayUtcStartIso, MAX_DAILY_CONFIRM_EMAILS],
+            });
+          }
+          const subReads = await d1.batch<Record<string, unknown>>(subReadStmts);
+          const existingSub = (subReads[0]?.results[0] ??
+            null) as unknown as D1SubscriberRow | null;
+          const canSendConfirmNow =
+            resendReady &&
+            subReads.length > 1 &&
+            (subReads[1]?.results.length ?? 0) < MAX_DAILY_CONFIRM_EMAILS;
+
+          const subOutcome = existingSub
+            ? await subscribeExistingRecord({
+                d1,
+                existing: existingSub,
+                email: contactEmail,
+                locale,
+                cadence: "weekly",
+                ipHash,
+                now,
+                nowIso,
+                resendReady,
+                canSendConfirmNow,
+                env: c.env,
+              })
+            : await subscribeNewRecord({
+                d1,
+                email: contactEmail,
+                locale,
+                cadence: "weekly",
+                ipHash,
+                nowIso,
+                canSendConfirmNow,
+                env: c.env,
+              });
+          newsletterStatus =
+            subOutcome.status === 200 ? subOutcome.body.status : "error";
+        } catch (nlErr) {
+          console.warn(
+            "[Submissions] Optional weekly newsletter opt-in failed:",
+            nlErr instanceof Error ? nlErr.message : "unknown error"
+          );
+          newsletterStatus = "error";
+        }
+      }
+
       // Optional non-blocking Ops webhook notification (silently degrades on failure)
       const alertPromise = sendOpsAlert(
         {
@@ -249,7 +332,13 @@ export function registerSubmissionsRoutes(app: Hono<HonoAppEnv>): void {
       }
 
       return c.json(
-        { ok: true, status: "submitted", id, fastTrack: isBadgeFastTrack },
+        {
+          ok: true,
+          status: "submitted",
+          id,
+          fastTrack: isBadgeFastTrack,
+          newsletterStatus,
+        },
         200,
         NO_STORE_HEADERS
       );

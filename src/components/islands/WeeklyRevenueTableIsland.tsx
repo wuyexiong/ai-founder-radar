@@ -1,5 +1,7 @@
+import { Fragment } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import type { Locale } from "@/i18n/config";
+import type { NewsletterIslandCopy } from "@/i18n/island-copy";
 import type { WeeklyReportTableCopy } from "@/i18n/weekly-report-copy";
 import { trackRadarEvent } from "@/lib/analytics";
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -7,6 +9,7 @@ import { formatCompactUsd } from "@/lib/revenue-report/iso-week-and-parser";
 import type { RevenueVerificationTier } from "@/lib/revenue-report/types";
 import { cn, shouldFollowSignalDetailLink } from "@/lib/utils";
 import type { SourcePlatform } from "@/types/signal";
+import { NewsletterCard } from "./NewsletterCard";
 
 export interface ClientWeeklyRevenueRow {
   id: string;
@@ -39,6 +42,8 @@ interface WeeklyRevenueTableIslandProps {
   topicOptions: ClientTopicOption[];
   copy: WeeklyReportTableCopy;
   threadText: string;
+  newsletterCopy?: NewsletterIslandCopy;
+  turnstileSiteKey?: string;
 }
 
 type TierFilter = "indie" | "scale" | "all";
@@ -72,6 +77,8 @@ export function WeeklyRevenueTableIsland({
   topicOptions,
   copy,
   threadText,
+  newsletterCopy,
+  turnstileSiteKey,
 }: WeeklyRevenueTableIslandProps) {
   const hasIndie = rows.some((r) => r.tier === "indie");
   const [tier, setTier] = useState<TierFilter>(hasIndie ? "indie" : "all");
@@ -389,87 +396,102 @@ export function WeeklyRevenueTableIsland({
             </thead>
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80">
               {filteredRows.map((row, idx) => (
-                <tr
-                  key={row.id}
-                  class="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
-                >
-                  <td class="px-3.5 py-3 text-right font-mono text-xs font-bold text-slate-400 tabular-nums dark:text-slate-500">
-                    {idx + 1}
-                  </td>
-                  <td class="max-w-md px-3.5 py-3">
-                    <a
-                      href={`/${locale}/signal/${encodeURIComponent(row.slug)}`}
-                      rel={
-                        !shouldFollowSignalDetailLink(row)
-                          ? "nofollow"
-                          : undefined
-                      }
-                      onClick={() =>
-                        trackRadarEvent("weekly_report_product_click", {
-                          signal_id: row.id,
-                          tier: row.tier,
-                          proof: row.proof,
-                          mrr: row.mrr,
-                          score: row.score,
-                          rank: idx + 1,
-                          week_key: weekKey,
-                          locale,
-                        })
-                      }
-                      class="font-semibold text-slate-900 transition-colors hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400"
-                    >
-                      {row.title}
-                    </a>
-                    <p class="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      {row.biz}
-                    </p>
-                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
+                <Fragment key={row.id}>
+                  <tr class="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                    <td class="px-3.5 py-3 text-right font-mono text-xs font-bold text-slate-400 tabular-nums dark:text-slate-500">
+                      {idx + 1}
+                    </td>
+                    <td class="max-w-md px-3.5 py-3">
+                      <a
+                        href={`/${locale}/signal/${encodeURIComponent(row.slug)}`}
+                        rel={
+                          !shouldFollowSignalDetailLink(row)
+                            ? "nofollow"
+                            : undefined
+                        }
+                        onClick={() =>
+                          trackRadarEvent("weekly_report_product_click", {
+                            signal_id: row.id,
+                            tier: row.tier,
+                            proof: row.proof,
+                            mrr: row.mrr,
+                            score: row.score,
+                            rank: idx + 1,
+                            week_key: weekKey,
+                            locale,
+                          })
+                        }
+                        class="font-semibold text-slate-900 transition-colors hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400"
+                      >
+                        {row.title}
+                      </a>
+                      <p class="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                        {row.biz}
+                      </p>
+                      <div class="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
+                        <span
+                          class={cn(
+                            "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold",
+                            proofBadgeTone(row.proof)
+                          )}
+                        >
+                          {copy.proofLabels[row.proof]}
+                        </span>
+                        <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {row.badge}
+                        </span>
+                      </div>
+                    </td>
+                    <td class="hidden whitespace-nowrap px-3.5 py-3 align-top sm:table-cell">
                       <span
                         class={cn(
-                          "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold",
+                          "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold",
                           proofBadgeTone(row.proof)
                         )}
                       >
                         {copy.proofLabels[row.proof]}
                       </span>
-                      <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {row.badge}
-                      </span>
-                    </div>
-                  </td>
-                  <td class="hidden whitespace-nowrap px-3.5 py-3 align-top sm:table-cell">
-                    <span
-                      class={cn(
-                        "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold",
-                        proofBadgeTone(row.proof)
-                      )}
-                    >
-                      {copy.proofLabels[row.proof]}
-                    </span>
-                    <div class="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                      {platformLabels[row.src] ?? row.src} · {row.date}
-                    </div>
-                  </td>
-                  <td class="whitespace-nowrap px-3.5 py-3 text-right align-top">
-                    <div class="font-mono text-sm font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
-                      {formatCompactUsd(row.mrr)}
-                      <span class="text-[11px] font-medium text-emerald-600/75 dark:text-emerald-400/75">
-                        {copy.perMonthSuffix}
-                      </span>
-                    </div>
-                    {row.profit !== undefined && (
-                      <div class="mt-0.5 font-mono text-[10.5px] text-slate-400 dark:text-slate-500">
-                        {copy.profitPrefix} {formatCompactUsd(row.profit)}
+                      <div class="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                        {platformLabels[row.src] ?? row.src} · {row.date}
                       </div>
+                    </td>
+                    <td class="whitespace-nowrap px-3.5 py-3 text-right align-top">
+                      <div class="font-mono text-sm font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                        {formatCompactUsd(row.mrr)}
+                        <span class="text-[11px] font-medium text-emerald-600/75 dark:text-emerald-400/75">
+                          {copy.perMonthSuffix}
+                        </span>
+                      </div>
+                      {row.profit !== undefined && (
+                        <div class="mt-0.5 font-mono text-[10.5px] text-slate-400 dark:text-slate-500">
+                          {copy.profitPrefix} {formatCompactUsd(row.profit)}
+                        </div>
+                      )}
+                    </td>
+                    <td class="hidden whitespace-nowrap px-3.5 py-3 align-top font-mono text-xs text-slate-600 md:table-cell dark:text-slate-300">
+                      {row.badge}
+                    </td>
+                    <td class="whitespace-nowrap px-3.5 py-3 text-right align-top font-mono text-xs font-bold text-slate-700 tabular-nums dark:text-slate-300">
+                      {row.score.toFixed(1)}
+                    </td>
+                  </tr>
+                  {newsletterCopy &&
+                    idx === Math.min(4, filteredRows.length - 1) && (
+                      <tr data-weekly-top5-newsletter="true">
+                        <td colSpan={6} class="p-3 sm:p-3.5">
+                          <NewsletterCard
+                            copy={newsletterCopy}
+                            locale={locale}
+                            placement="weekly_top5_inline"
+                            defaultCadence="weekly"
+                            variant="strip"
+                            lockCadence
+                            turnstileSiteKey={turnstileSiteKey}
+                          />
+                        </td>
+                      </tr>
                     )}
-                  </td>
-                  <td class="hidden whitespace-nowrap px-3.5 py-3 align-top font-mono text-xs text-slate-600 md:table-cell dark:text-slate-300">
-                    {row.badge}
-                  </td>
-                  <td class="whitespace-nowrap px-3.5 py-3 text-right align-top font-mono text-xs font-bold text-slate-700 tabular-nums dark:text-slate-300">
-                    {row.score.toFixed(1)}
-                  </td>
-                </tr>
+                </Fragment>
               ))}
             </tbody>
           </table>

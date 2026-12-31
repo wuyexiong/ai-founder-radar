@@ -15,6 +15,7 @@ import {
   MAX_DAILY_CONFIRM_EMAILS,
   normalizeAndValidateEmail,
   normalizeNewsletterCadence,
+  normalizeNewsletterInterestQuery,
   SUBSCRIBE_MAX_ATTEMPTS_PER_WINDOW,
   SUBSCRIBE_RATE_WINDOW_MS,
 } from "@/lib/newsletter";
@@ -91,6 +92,9 @@ export function registerNewsletterRoutes(app: Hono<HonoAppEnv>): void {
         ? payload.locale
         : DEFAULT_LOCALE;
     const cadence = normalizeNewsletterCadence(payload.cadence, "daily");
+    const interestQuery = normalizeNewsletterInterestQuery(
+      payload.interestQuery
+    );
 
     const d1 = resolveD1Executor(c.env);
     if (!d1 || !hasD1Configured(c.env)) {
@@ -187,6 +191,7 @@ export function registerNewsletterRoutes(app: Hono<HonoAppEnv>): void {
             email,
             locale,
             cadence,
+            interestQuery,
             ipHash,
             now,
             nowIso,
@@ -199,6 +204,7 @@ export function registerNewsletterRoutes(app: Hono<HonoAppEnv>): void {
             email,
             locale,
             cadence,
+            interestQuery,
             ipHash,
             nowIso,
             canSendConfirmNow,

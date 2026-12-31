@@ -20,6 +20,7 @@ export interface D1SubscriberRow {
   email: string;
   locale: string;
   cadence?: string | null;
+  interest_query?: string | null;
   status: string;
   unsubscribe_token: string;
   confirm_token: string | null;
@@ -38,16 +39,31 @@ export type SubscribeMutationResult =
     }
   | { status: 502; body: { ok: false; code: "DELIVERY_FAILED" } };
 
-async function runWithCadenceFallback<T>(
-  withCadence: () => Promise<T>,
-  withoutCadence: () => Promise<T>
+const MISSING_INTEREST_QUERY_COL_RE =
+  /(?:no such column:\s*|has no column named\s+)interest_query\b/i;
+const MISSING_CADENCE_COL_RE =
+  /(?:no such column:\s*|has no column named\s+)cadence\b/i;
+
+async function runWithOptionalColsFallback<T>(
+  withAll: () => Promise<T>,
+  withCadenceOnly: () => Promise<T>,
+  legacy: () => Promise<T>
 ): Promise<T> {
   try {
-    return await withCadence();
+    return await withAll();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/no such column:\s*cadence/i.test(msg)) {
-      return withoutCadence();
+    if (MISSING_INTEREST_QUERY_COL_RE.test(msg)) {
+      try {
+        return await withCadenceOnly();
+      } catch (err2) {
+        const msg2 = err2 instanceof Error ? err2.message : String(err2);
+        if (MISSING_CADENCE_COL_RE.test(msg2)) return legacy();
+        throw err2;
+      }
+    }
+    if (MISSING_CADENCE_COL_RE.test(msg)) {
+      return legacy();
     }
     throw err;
   }
@@ -61,6 +77,7 @@ export async function subscribeExistingRecord(params: {
   email: string;
   locale: Locale;
   cadence: NewsletterCadence;
+  interestQuery?: string;
   ipHash: string | null;
   now: Date;
   nowIso: string;
@@ -74,6 +91,7 @@ export async function subscribeExistingRecord(params: {
     email,
     locale,
     cadence,
+    interestQuery = "",
     ipHash,
     now,
     nowIso,
@@ -129,9 +147,19 @@ export async function subscribeExistingRecord(params: {
       : existing.unsubscribe_token;
   const nextConfirmToken = generateRandomHexToken(24);
   const nextIpHash = ipHash ?? existing.signup_ip_hash;
+  const nextInterestQuery = interestQuery || (existing.interest_query ?? "");
 
   if (!canSendConfirmNow) {
-    await runWithCadenceFallback(
+    await runWithOptionalColsFallback(
+      () =>
+        d1.run(
+          `UPDATE newsletter_subscribers
+           SET status = 'pending', locale = ?1, cadence = ?2, interest_query = ?3,
+               unsubscribe_token = ?4, confirm_token = ?5, confirm_sent_at = NULL,
+               confirmed_at = NULL, signup_ip_hash = ?6, updated_at = ?7
+           WHERE id = ?8`,
+          [locale, cadence, nextInterestQuery, nextUnsubToken, nextConfirmToken, nextIpHash, nowIso, existing.id]
+        ),
       () =>
         d1.run(
           `UPDATE newsletter_subscribers
@@ -159,7 +187,18 @@ export async function subscribeExistingRecord(params: {
   const cooldownCutoffIso = new Date(
     now.getTime() - CONFIRM_RESEND_COOLDOWN_MS
   ).toISOString();
-  const reserveRes = await runWithCadenceFallback(
+  const reserveRes = await runWithOptionalColsFallback(
+    () =>
+      d1.run(
+        `UPDATE newsletter_subscribers
+         SET status = 'pending', locale = ?1, cadence = ?2, interest_query = ?3,
+             unsubscribe_token = ?4, confirm_token = ?5, confirm_sent_at = ?6,
+             confirmed_at = NULL, signup_ip_hash = ?7, updated_at = ?6
+         WHERE id = ?8
+           AND status != 'active'
+           AND (confirm_sent_at IS NULL OR confirm_sent_at <= ?9)`,
+        [locale, cadence, nextInterestQuery, nextUnsubToken, nextConfirmToken, nowIso, nextIpHash, existing.id, cooldownCutoffIso]
+      ),
     () =>
       d1.run(
         `UPDATE newsletter_subscribers
@@ -169,16 +208,7 @@ export async function subscribeExistingRecord(params: {
          WHERE id = ?7
            AND status != 'active'
            AND (confirm_sent_at IS NULL OR confirm_sent_at <= ?8)`,
-        [
-          locale,
-          cadence,
-          nextUnsubToken,
-          nextConfirmToken,
-          nowIso,
-          nextIpHash,
-          existing.id,
-          cooldownCutoffIso,
-        ]
+        [locale, cadence, nextUnsubToken, nextConfirmToken, nowIso, nextIpHash, existing.id, cooldownCutoffIso]
       ),
     () =>
       d1.run(
@@ -189,15 +219,7 @@ export async function subscribeExistingRecord(params: {
          WHERE id = ?6
            AND status != 'active'
            AND (confirm_sent_at IS NULL OR confirm_sent_at <= ?7)`,
-        [
-          locale,
-          nextUnsubToken,
-          nextConfirmToken,
-          nowIso,
-          nextIpHash,
-          existing.id,
-          cooldownCutoffIso,
-        ]
+        [locale, nextUnsubToken, nextConfirmToken, nowIso, nextIpHash, existing.id, cooldownCutoffIso]
       )
   );
   if ((reserveRes.meta?.changes ?? 0) === 0) {
@@ -247,20 +269,38 @@ export async function subscribeNewRecord(params: {
   email: string;
   locale: Locale;
   cadence: NewsletterCadence;
+  interestQuery?: string;
   ipHash: string | null;
   nowIso: string;
   canSendConfirmNow: boolean;
   env?: WorkerEnv;
 }): Promise<SubscribeMutationResult> {
-  const { d1, email, locale, cadence, ipHash, nowIso, canSendConfirmNow, env } =
-    params;
+  const {
+    d1,
+    email,
+    locale,
+    cadence,
+    interestQuery = "",
+    ipHash,
+    nowIso,
+    canSendConfirmNow,
+    env,
+  } = params;
 
   const newSubId = `sub_${crypto.randomUUID()}`;
   const unsubscribeToken = generateRandomHexToken(24);
   const confirmToken = generateRandomHexToken(24);
 
   if (!canSendConfirmNow) {
-    await runWithCadenceFallback(
+    await runWithOptionalColsFallback(
+      () =>
+        d1.run(
+          `INSERT OR IGNORE INTO newsletter_subscribers (
+             id, email, locale, cadence, interest_query, status, unsubscribe_token,
+             confirm_token, confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, NULL, NULL, ?8, ?9, ?9)`,
+          [newSubId, email, locale, cadence, interestQuery, unsubscribeToken, confirmToken, ipHash, nowIso]
+        ),
       () =>
         d1.run(
           `INSERT OR IGNORE INTO newsletter_subscribers (
@@ -282,7 +322,15 @@ export async function subscribeNewRecord(params: {
   }
 
   // Atomically claim the unique email row BEFORE sending via Resend to prevent double-send races.
-  const insertReserve = await runWithCadenceFallback(
+  const insertReserve = await runWithOptionalColsFallback(
+    () =>
+      d1.run(
+        `INSERT OR IGNORE INTO newsletter_subscribers (
+           id, email, locale, cadence, interest_query, status, unsubscribe_token,
+           confirm_token, confirm_sent_at, confirmed_at, signup_ip_hash, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, NULL, ?9, ?8, ?8)`,
+        [newSubId, email, locale, cadence, interestQuery, unsubscribeToken, confirmToken, nowIso, ipHash]
+      ),
     () =>
       d1.run(
         `INSERT OR IGNORE INTO newsletter_subscribers (

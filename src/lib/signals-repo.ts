@@ -23,6 +23,11 @@ export {
 } from "./signals-repo/client-payload";
 export { resolveDailyArchivePayload } from "./signals-repo/daily-queries";
 export {
+  classifyPeerMatchReason,
+  type PeerMatchReason,
+  rankSimilarPeerRecords,
+} from "./signals-repo/peer-ranking";
+export {
   getSignalDetailPayload,
   resolveSignalCanonicalSlugById,
   resolveSignalDetailPayload,

@@ -20,7 +20,11 @@ export type NewsletterPlacement =
   | "inline"
   | "detail"
   | "detail_rail"
-  | "weekly_revenue_report";
+  | "detail_teardown_inline"
+  | "weekly_revenue_report"
+  | "weekly_top5_inline"
+  | "search_results_bar"
+  | "search_empty_state";
 
 type SubscribeUiStatus =
   | "idle"
@@ -38,14 +42,22 @@ export function NewsletterCard({
   locale,
   placement = "sidebar",
   defaultCadence = "weekly",
+  variant = "card",
+  lockCadence = false,
+  interestQuery,
   turnstileSiteKey,
 }: {
   copy: NewsletterIslandCopy;
   locale: Locale;
   placement?: NewsletterPlacement;
   defaultCadence?: NewsletterCadence;
+  variant?: "card" | "strip";
+  lockCadence?: boolean;
+  interestQuery?: string;
   turnstileSiteKey?: string;
 }) {
+  const isStrip = variant === "strip";
+  const trimmedInterest = (interestQuery ?? "").trim().slice(0, 60);
   const [cadence, setCadence] = useState<NewsletterCadence>(defaultCadence);
   const [emailInput, setEmailInput] = useState("");
   const [honeypot, setHoneypot] = useState("");
@@ -172,6 +184,7 @@ export function NewsletterCard({
           email: trimmed,
           locale,
           cadence,
+          ...(trimmedInterest ? { interestQuery: trimmedInterest } : {}),
           website: honeypot,
           ...(effectiveToken ? { turnstileToken: effectiveToken } : {}),
         }),
@@ -197,6 +210,7 @@ export function NewsletterCard({
           locale,
           placement,
           cadence,
+          has_interest_query: Boolean(trimmedInterest),
           result: nextStatus,
         });
       } else if (res.status === 429 || data?.code === "RATE_LIMITED") {
@@ -252,42 +266,62 @@ export function NewsletterCard({
   const activeDesc =
     cadence === "weekly" ? copy.newsletterWeeklyDesc : copy.newsletterDesc;
 
+  const isWideHorizontal = isStrip || placement === "detail";
+
   return (
     <div
       data-newsletter-card={placement}
+      data-newsletter-variant={variant}
       data-newsletter-cadence={cadence}
       className={cn(
         "border",
-        placement === "detail"
-          ? "rounded-2xl border-blue-200/90 bg-gradient-to-br from-blue-50/75 via-white to-white p-5 sm:p-6 dark:border-blue-500/30 dark:from-blue-950/25 dark:via-[#111827] dark:to-[#111827]"
-          : placement === "detail_rail"
-            ? "rounded-2xl border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-[#111827]"
-            : placement === "inline"
-              ? "rounded-xl border-blue-200/90 bg-gradient-to-br from-blue-50/70 to-white p-4 dark:border-blue-500/30 dark:from-blue-950/25 dark:to-[#111827]"
-              : "rounded-xl border-blue-200/80 bg-gradient-to-br from-blue-50/50 via-white to-white p-4 shadow-2xs dark:border-blue-500/30 dark:from-blue-950/20 dark:via-[#111827] dark:to-[#111827]"
+        isStrip
+          ? "rounded-xl border-emerald-200/90 bg-gradient-to-r from-emerald-50/80 via-blue-50/45 to-white p-4 sm:px-5 sm:py-4 dark:border-emerald-500/30 dark:from-emerald-950/30 dark:via-blue-950/20 dark:to-[#111827]"
+          : placement === "detail"
+            ? "rounded-2xl border-blue-200/90 bg-gradient-to-br from-blue-50/75 via-white to-white p-5 sm:p-6 dark:border-blue-500/30 dark:from-blue-950/25 dark:via-[#111827] dark:to-[#111827]"
+            : placement === "detail_rail"
+              ? "rounded-2xl border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-[#111827]"
+              : placement === "inline"
+                ? "rounded-xl border-blue-200/90 bg-gradient-to-br from-blue-50/70 to-white p-4 dark:border-blue-500/30 dark:from-blue-950/25 dark:to-[#111827]"
+                : "rounded-xl border-blue-200/80 bg-gradient-to-br from-blue-50/50 via-white to-white p-4 shadow-2xs dark:border-blue-500/30 dark:from-blue-950/20 dark:via-[#111827] dark:to-[#111827]"
       )}
     >
       <div
         className={cn(
-          placement === "detail" &&
+          isWideHorizontal &&
             !isCompletedState &&
-            "sm:flex sm:items-center sm:justify-between sm:gap-6"
+            "sm:flex sm:items-center sm:justify-between sm:gap-5"
         )}
       >
-        <div className={cn(placement === "detail" ? "sm:max-w-lg" : "")}>
-          <h2
-            className={cn(
-              "mb-1 flex items-center gap-1.5 font-bold text-slate-900 dark:text-white",
-              placement === "detail" ? "text-sm sm:text-[15px]" : "text-xs"
+        <div className={cn(isWideHorizontal ? "min-w-0 sm:flex-1" : "")}>
+          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+            <h2
+              className={cn(
+                "flex items-center gap-1.5 font-bold text-slate-900 dark:text-white",
+                isWideHorizontal ? "text-sm sm:text-[14.5px]" : "text-xs"
+              )}
+            >
+              <UiIcon
+                name="mail"
+                class={cn(
+                  "h-4 w-4 shrink-0",
+                  isStrip
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-blue-600 dark:text-blue-400"
+                )}
+              />
+              <span>{activeTitle}</span>
+            </h2>
+            {lockCadence && cadence === "weekly" && (
+              <span className="inline-flex items-center rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                {copy.newsletterWeeklyLabel}
+              </span>
             )}
-          >
-            <UiIcon name="mail" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-            <span>{activeTitle}</span>
-          </h2>
+          </div>
           <p
             className={cn(
-              "text-xs text-slate-500 dark:text-slate-400",
-              placement === "detail" && !isCompletedState
+              "text-xs leading-relaxed text-slate-600 dark:text-slate-300",
+              isWideHorizontal && !isCompletedState
                 ? "mb-3 sm:mb-0"
                 : "mb-2.5"
             )}
@@ -296,7 +330,7 @@ export function NewsletterCard({
           </p>
         </div>
 
-        {!isCompletedState && placement !== "detail" && (
+        {!isCompletedState && !lockCadence && !isWideHorizontal && (
           <div
             role="radiogroup"
             aria-label="Newsletter cadence"
@@ -391,10 +425,10 @@ export function NewsletterCard({
             onSubmit={handleSubmit}
             className={cn(
               "space-y-1.5",
-              placement === "detail" && "sm:w-80 sm:shrink-0"
+              isWideHorizontal && "sm:w-80 sm:shrink-0"
             )}
           >
-            {placement === "detail" && (
+            {!lockCadence && isWideHorizontal && (
               <div
                 role="radiogroup"
                 aria-label="Newsletter cadence"
@@ -483,8 +517,8 @@ export function NewsletterCard({
                 }}
                 placeholder="you@example.com"
                 className={cn(
-                  "flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs focus:border-blue-500 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900",
-                  placement === "detail" ? "h-9" : "h-8"
+                  "flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs focus:border-blue-500 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900",
+                  isWideHorizontal ? "h-9" : "h-8 bg-slate-50"
                 )}
               />
               <button
@@ -492,7 +526,7 @@ export function NewsletterCard({
                 disabled={status === "submitting"}
                 className={cn(
                   "shrink-0 rounded-lg bg-slate-900 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500 cursor-pointer",
-                  placement === "detail" ? "h-9 px-3.5" : "h-8 px-3"
+                  isWideHorizontal ? "h-9 px-3.5" : "h-8 px-3"
                 )}
               >
                 {status === "submitting"

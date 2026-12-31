@@ -18,7 +18,6 @@ import {
 import { getDictionary } from "@/i18n/dictionaries";
 import {
   buildDetailPrimaryActionsCopy,
-  buildDetailRelatedSectionCopy,
   buildFeedbackIslandCopy,
   buildNewsletterIslandCopy,
   buildXShareIslandCopy,
@@ -47,6 +46,7 @@ import {
   buildSignalFactSheet,
 } from "@/lib/signal-intel";
 import {
+  classifyPeerMatchReason,
   resolveSignalDetailPayload,
   trimSignalDetailPayloadForClient,
 } from "@/lib/signals-repo";
@@ -123,7 +123,6 @@ const {
   hubDirectory,
   latestDateKey,
   storedDossier,
-  relatedScope,
   primaryTopicSlug,
 } = payload;
 
@@ -206,23 +205,14 @@ const nicheHubHref = activePrimaryTopic
   : `/${locale}/source/${item.sourcePlatform}`;
 
 const primaryActionsCopy = buildDetailPrimaryActionsCopy(locale);
-const baseRelatedCopy = buildDetailRelatedSectionCopy(locale);
-const relatedSectionCopy =
-  relatedScope === "topic" && primaryTopicCopy
-    ? {
-        ...baseRelatedCopy,
-        relatedHeading: v2.relatedTopicHeading(primaryTopicCopy.label),
-        relatedSubnote: v2.relatedTopicSubnote(primaryTopicCopy.label),
-      }
-    : baseRelatedCopy;
 
 const baseNewsletterCopy = buildNewsletterIslandCopy(locale);
 const contextualNewsletterCopy = {
   ...baseNewsletterCopy,
   newsletterTitle: v2.nicheNewsletterTitle(nicheLabel),
   newsletterDesc: v2.nicheNewsletterDesc(nicheLabel),
-  newsletterWeeklyTitle: v2.nicheNewsletterTitle(nicheLabel),
-  newsletterWeeklyDesc: v2.nicheNewsletterDesc(nicheLabel),
+  newsletterWeeklyTitle: v2.nicheWeeklyNewsletterTitle(nicheLabel),
+  newsletterWeeklyDesc: v2.nicheWeeklyNewsletterDesc(nicheLabel),
 };
 const feedbackCopy = buildFeedbackIslandCopy(locale);
 const xShareCopy = buildXShareIslandCopy(locale);
@@ -288,15 +278,9 @@ const scoreRows: Array<{ label: string; score: number }> = [
 ];
 
 const peerComparisonRows = [item, ...payload.relatedItems.slice(0, 4)];
-const heroPeers = [...payload.relatedItems]
-  .sort((a, b) => {
-    const aRev = a.metricType === "revenue" || a.category === "revenue" ? 1 : 0;
-    const bRev = b.metricType === "revenue" || b.category === "revenue" ? 1 : 0;
-    if (bRev !== aRev) return bRev - aRev;
-    return b.score - a.score;
-  })
-  .slice(0, 3);
-const relatedCards = trimmed.relatedItems.slice(0, 3);
+const heroPeers = payload.relatedItems.slice(0, 3);
+const similarCaseCards = payload.relatedItems.slice(0, 3);
+const sourceHubHref = `/${locale}/source/${item.sourcePlatform}`;
 
 const isoWeek = getIsoWeekInfo(item.dateKey);
 const showWeeklyReportLink = Boolean(isoWeek);
@@ -808,7 +792,148 @@ const effectiveCalcCopy =
             </div>
           </section>
 
-          {/* 2. Same-Niche Peer Comparison Table */}
+          {/* 1b. Contextual Mid-Page Weekly Revenue Hook (Right below Commercial Breakdown) */}
+          <div data-detail-mid-newsletter="true">
+            <NewsletterCard
+              client:visible
+              copy={contextualNewsletterCopy}
+              locale={locale}
+              placement="detail_teardown_inline"
+              defaultCadence="weekly"
+              variant="strip"
+              lockCadence
+              turnstileSiteKey={turnstileSiteKey}
+            />
+          </div>
+
+          {/* 2. Prominent Pure-SSR Similar Niche / Similar MRR Cases (3 Cards, 0 Client JS) */}
+          {
+            similarCaseCards.length > 0 && (
+              <section
+                id="similar-cases"
+                data-similar-revenue-cards="true"
+                aria-labelledby="similar-cases-heading"
+                class="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800 dark:bg-[#111827]"
+              >
+                <div class="mb-4 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2
+                      id="similar-cases-heading"
+                      class="text-sm font-bold tracking-tight text-slate-900 sm:text-[15px] dark:text-white"
+                    >
+                      {v2.similarCasesHeading(nicheLabel)}
+                    </h2>
+                    <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {v2.similarCasesSubnote(nicheLabel)}
+                    </p>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-3 text-xs">
+                    <a
+                      href={nicheHubHref}
+                      class="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                    >
+                      {v2.peerExploreHubCta(nicheLabel)}
+                    </a>
+                    {activePrimaryTopic && (
+                      <a
+                        href={sourceHubHref}
+                        class="font-medium text-slate-600 hover:text-blue-600 hover:underline dark:text-slate-300 dark:hover:text-blue-400"
+                      >
+                        {v2.exploreSourceHubCta(sourceCopy.shortLabel)}
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {similarCaseCards.map((card) => {
+                    const cardSlug =
+                      card.slug ||
+                      buildSignalSeoSlug({
+                        id: card.id,
+                        titleOrig: card.titleOrig,
+                        title: card.title,
+                        metricsBadge: card.metricsBadge,
+                      });
+                    const cardHref = `/${locale}/signal/${encodeURIComponent(cardSlug)}`;
+                    const cardSrc = PLATFORM_META[card.sourcePlatform] ?? {
+                      label: card.sourcePlatform,
+                      dotClass: "bg-slate-400",
+                    };
+                    const matchReason = classifyPeerMatchReason(item, card);
+                    const matchLabel =
+                      matchReason === "similar_mrr"
+                        ? v2.matchTagSimilarMrr
+                        : matchReason === "same_platform"
+                          ? v2.matchTagSamePlatform(cardSrc.label)
+                          : matchReason === "verified_revenue"
+                            ? v2.matchTagVerifiedRevenue
+                            : v2.matchTagSameNiche;
+                    const cardBadgeCls =
+                      card.metricType === "revenue"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                        : card.metricType === "pain"
+                          ? "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
+                          : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300";
+
+                    return (
+                      <a
+                        href={cardHref}
+                        rel={
+                          !shouldFollowSignalDetailLink(card)
+                            ? "nofollow"
+                            : undefined
+                        }
+                        data-detail-signal-id={card.id}
+                        data-detail-peer-placement="similar_cards"
+                        class="group flex flex-col justify-between rounded-xl border border-slate-200/85 bg-slate-50/60 p-3.5 transition-all hover:border-blue-300 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-blue-500/40 dark:hover:bg-slate-900/90"
+                      >
+                        <div>
+                          <div class="flex flex-wrap items-center justify-between gap-1.5">
+                            <span
+                              class={cn(
+                                "inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums",
+                                cardBadgeCls
+                              )}
+                            >
+                              {card.metricsBadge}
+                            </span>
+                            <span class="rounded bg-slate-200/75 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {matchLabel}
+                            </span>
+                          </div>
+
+                          <h3 class="mt-2 line-clamp-2 text-[13px] font-bold leading-snug text-slate-900 transition-colors group-hover:text-blue-600 dark:text-white dark:group-hover:text-blue-400">
+                            {card.title}
+                          </h3>
+                          <p class="mt-1.5 line-clamp-2 text-[11.5px] leading-relaxed text-slate-500 dark:text-slate-400">
+                            {card.businessSignal || card.whatItIs}
+                          </p>
+                        </div>
+
+                        <div class="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2 text-[11px] text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+                          <span class="inline-flex items-center gap-1.5 truncate font-medium">
+                            <span
+                              class={cn(
+                                "h-1.5 w-1.5 shrink-0 rounded-full",
+                                cardSrc.dotClass
+                              )}
+                            />
+                            <span class="truncate">{cardSrc.label}</span>
+                          </span>
+                          <span class="shrink-0 font-mono font-semibold text-slate-700 tabular-nums dark:text-slate-300">
+                            {card.score.toFixed(1)}
+                          </span>
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
+              </section>
+            )
+          }
+
+          {/* 3. Same-Niche Peer Comparison Table */}
           {
             peerComparisonRows.length > 1 && (
               <section
@@ -955,21 +1080,6 @@ const effectiveCalcCopy =
             )
           }
 
-          {/* 3. Related Same-Niche Signal Cards */}
-          {
-            relatedCards.length > 0 && (
-              <SignalDetailActions
-                client:visible
-                section="related"
-                locale={locale}
-                relatedItems={relatedCards}
-                latestDateKey={latestDateKey}
-                copy={relatedSectionCopy}
-                siteUrl={siteUrl}
-              />
-            )
-          }
-
           {/* 4. Compact Reference Section (Fact Sheet + 1:1 GEO FAQ) */}
           <div
             class="rounded-2xl border border-slate-200/80 bg-white/80 p-5 sm:p-6 dark:border-slate-800/90 dark:bg-[#111827]/75"
@@ -1097,15 +1207,6 @@ const effectiveCalcCopy =
             copy={effectiveCalcCopy}
             signalId={item.id}
             locale={locale}
-          />
-
-          {/* 3. Contextual Niche Newsletter */}
-          <NewsletterCard
-            client:visible
-            copy={contextualNewsletterCopy}
-            locale={locale}
-            placement="detail_rail"
-            turnstileSiteKey={turnstileSiteKey}
           />
 
           <a
